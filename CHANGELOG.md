@@ -4,6 +4,24 @@ All notable changes to the Multi-Zone Climate Scheduler Card are documented here
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- **Apply no longer asks you to clean up a helper that Home Assistant already removed.** Home
+  Assistant deletes a helper when the entity it reads from leaves the registry, so removing a
+  zone's running sensor (zone removal, teardown, or switching a zone to `power_entity`) takes
+  that zone's `runtime_today` sensor with it before its own delete row runs. The executor used
+  to report that row as "no owning config entry found; remove it manually" and count it as
+  skipped; it now recognises a sensor that is gone from both the registry and the state machine,
+  or an entry delete that returns 404, as already removed and counts it as deleted. A real
+  failure on the delete still stops the run and rolls back as before.
+
+### Changed
+- Documentation for `power_entity` now says what actually happens when you switch an existing
+  zone over: deleting its running sensor plans **two** creates (running + `runtime_today`), both
+  return under their original entity ids, and the runtime history carries on. A Troubleshooting
+  entry walks through it.
+
 ## [0.7.7] - 2026-09-02
 
 ### Changed

@@ -848,16 +848,28 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext):
         // WS call does not exist; without this, zone removal and teardown could
         // never remove these sensors).
         let entryId: string | undefined;
+        let registryRead = false;
         try {
           const entries = (await hass.callWS!({
             type: 'config/entity_registry/get_entries',
             entity_ids: [a.id],
           })) as Record<string, { config_entry_id?: string } | null>;
           entryId = entries?.[a.id]?.config_entry_id;
+          registryRead = true;
         } catch {
           entryId = undefined;
         }
         if (!entryId) {
+          // Home Assistant removes a helper whose SOURCE entity leaves the
+          // registry (a history_stats runtime sensor reads the running sensor
+          // this same plan deleted a row earlier), so a dependent sensor can be
+          // gone before its own delete row runs. Gone from the registry AND the
+          // state machine = already removed, not a manual job (backlog 58).
+          if (registryRead && !hass.states[a.id]) {
+            result.deleted++;
+            ctx.log(`Already removed ${a.id} - Home Assistant deleted it together with its source helper`);
+            continue;
+          }
           result.skipped++;
           ctx.log(`SKIP delete ${a.id} - no owning config entry found; remove it manually`);
           continue;
@@ -875,7 +887,18 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext):
           continue;
         }
         ctx.log(`snapshot ${a.id}: config entry ${entryId} (${entryDomain})`);
-        await hass.callApi!('DELETE', `config/config_entries/entry/${entryId}`);
+        try {
+          await hass.callApi!('DELETE', `config/config_entries/entry/${entryId}`);
+        } catch (e) {
+          // The registry still listed the entry a moment ago but HA's own
+          // source-tracking removal landed first (same cascade as above, the
+          // racing shape). A definite 404 is "already gone"; anything else is
+          // a real failure and rolls back like before.
+          if (!isNotFound(e)) throw e;
+          result.deleted++;
+          ctx.log(`Already removed ${a.id} - config entry ${entryId} was gone before the delete (removed with its source helper)`);
+          continue;
+        }
       } else {
         const { domain } = splitId(a.id);
         // Storage id via the registry (0.7.7 review E3): after an entity

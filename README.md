@@ -597,7 +597,7 @@ display:                              # optional, presentation only
 | `zones[].entity` | string | — | Any `climate.*` entity. |
 | `zones[].room_sensors` | list | — | Temperature sensors shown as deviation chips. Each item is either an entity id or `{entity, name, last_seen}` when you want a different label than the entity's friendly name, or a last-seen companion. |
 | `zones[].room_sensors[].last_seen` | string | — | Optional timestamp entity carrying when the sensor's device last actually reported (e.g. a Zigbee2MQTT `_last_seen` entity). When set and reporting, it joins the stale check for that row and shows an age label; if it goes missing or unavailable the row quietly falls back to the standard check, with no age shown. The editor can suggest matches. Without it the row behaves exactly as before. |
-| `zones[].power_entity` | string | — | Optional power sensor (W) for the zone's equipment. When set, the provisioned running-detection uses power draw (>100 W) OR an hvac-active setpoint-delta check instead of `hvac_action` - for brands that never report `hvac_action` (some mini-splits). In `heat_cool` mode only the power branch applies (the setpoint is a pair). Applies when the running sensor is created; an existing sensor keeps its detection until deleted and re-applied. |
+| `zones[].power_entity` | string | — | Optional power sensor (W) for the zone's equipment. When set, the provisioned running-detection uses power draw (>100 W) OR an hvac-active setpoint-delta check instead of `hvac_action` - for brands that never report `hvac_action` (some mini-splits). In `heat_cool` mode only the power branch applies (the setpoint is a pair). Applies when the running sensor is created; an existing sensor keeps its detection until deleted and re-applied. Deleting it also removes that zone's `runtime_today` helper (Home Assistant removes a helper whose source entity is deleted), so the next preview shows **two** creates for the zone; both come back under the same entity ids and the runtime history continues. |
 | `seasons[].key` | string | — | **Required.** Fixed id used in this season's entity names. Choose it once and leave it — changing it renames every object for that season. |
 | `seasons[].name` | string | — | Display name. Safe to rename at any time; the `key` is what entity ids use. |
 | `seasons[].default_mode` | enum | — | `cool`, `heat`, `heat_cool`, or `off`. |
@@ -667,6 +667,14 @@ still active — see [the warning above](#turn-off-your-thermostats-own-schedule
 
 **Runtime says "learning" forever.** You need a weather entity configured, and enough warm days
 for the nightly learning to run. It skips mild days by design.
+
+**I set `power_entity` on a zone and its running sensor did not change.** The power heuristic
+is applied when the running sensor is *created*; an existing sensor keeps whatever detection it
+was created with. To switch it: delete that zone's `binary_sensor.<prefix>_<zone>_running`
+helper in Home Assistant (Settings → Devices & services → Helpers), then run the preview. Expect
+**two** creates for the zone, not one: Home Assistant removes the `runtime_today` helper along
+with the running sensor it reads from. Apply recreates both under their original entity ids, so
+the runtime history carries on with a gap of a few minutes.
 
 **Apply says an automation was "kept".** That automation was hand-edited, so the card left it
 alone on purpose — the **Objects** tab marks it *Customized*. Delete it manually if you want a

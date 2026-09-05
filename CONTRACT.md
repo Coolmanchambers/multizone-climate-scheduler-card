@@ -91,7 +91,9 @@ never collide in HA's name→object_id slugification (S12c incident rule).
   power branch applies, the setpoint being a pair; the choice is CREATION-only
   meta, never compared) [adopted if pre-existing]
 - `sensor.climate_<zone>_runtime_today` (history_stats; feeds today's figure and the learning
-  automation. The runtime drawer's PAST days come from the running sensor's raw recorder history
+  automation. Home Assistant removes this entry by itself when the running sensor it reads is
+  deleted (helper source-entity tracking), so deleting a running sensor plans BOTH as creates
+  and the executor treats the vanished entry as already removed, never as a manual job. The runtime drawer's PAST days come from the running sensor's raw recorder history
   - history_stats entries carry no state_class, so they have no long-term statistics to read)
 - `sensor.climate_<zone>_runtime_mirror` (template mirroring runtime_today's value with
   `state_class: measurement`, added post-v0.7.2: it exists solely so long-term statistics accrue -
