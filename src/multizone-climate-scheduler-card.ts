@@ -32,6 +32,8 @@ import {
   selectOption,
   setZoneEnabled,
   fetchDailyRuntimeFromHistory,
+  fetchDailyRuntimeFromStatistics,
+  type LtsResult,
   fetchDayHistory,
   scanCompetingWriters,
 } from './ha-adapter';
@@ -46,6 +48,7 @@ import {
   type DailyRuntimeDay,
 } from './lib/segments';
 import { computeVerdict } from './lib/verdict';
+import { summarizeLts } from './lib/runtime-lts';
 import {
   resolveTheme,
   serializeCustomTheme,
@@ -112,6 +115,9 @@ const ZONE_WATCH: ZoneClass[] = [
   'running_sensor',
   'runtime_today',
   'expected_runtime',
+  // 42b: the 30-day view checks the mirror exists (its "not created yet"
+  // state must clear on the hass update that follows an Apply).
+  'runtime_mirror',
   'applied_block_marker',
   'zone_enabled',
   'room_override_timer',
@@ -244,6 +250,11 @@ export class MzcsCard extends LitElement {
   /** pending day-granularity change (draft; applied on Save) */
   @state() private _schedGran?: DayGranularity;
   @state() private _rtOpen = false;
+  /** Runtime drawer range (backlog 42b): 10 days from the recorder, 30 from long-term statistics. */
+  @state() private _rtRange: 10 | 30 = 10;
+  @state() private _rt30?: LtsResult;
+  private _rt30LoadedFor?: string;
+  private _rt30LoadedDay?: number;
   /**
    * Runtime reads are stored as ONE discriminated value each, not as a data
    * field beside an error field. The paired form let three code paths clear one
@@ -1779,6 +1790,17 @@ export class MzcsCard extends LitElement {
       ${this._rtOpen
         ? html`
             <div class="schedbody">
+              <div class="chips" style="margin-bottom:6px;">
+                <button class=${this._rtRange === 10 ? 'chip mode-on' : 'chip'} @click=${() => (this._rtRange = 10)}>
+                  10 days
+                </button>
+                <button class=${this._rtRange === 30 ? 'chip mode-on' : 'chip'} @click=${() => (this._rtRange = 30)}>
+                  30 days
+                </button>
+              </div>
+              ${this._rtRange === 30
+                ? this._render30(zone, dayKey)
+                : html`
               ${this._renderPill(zone, 'Today', Number.isFinite(todayHours) ? todayHours : 0, todayStart, true)}
               ${days.map((d) =>
                 this._renderPill(
@@ -1818,9 +1840,91 @@ export class MzcsCard extends LitElement {
               <p class="muted" style="font-size:10px;margin:6px 0 0;">
                 Tap a day for its run segments and setpoint changes.
               </p>
+                  `}
             </div>
           `
         : nothing}
+    `;
+  }
+
+  /**
+   * 30-day view from the runtime MIRROR's long-term statistics (backlog 42b).
+   * Keyed on the mirror id AND the local day like the 10-day view (0.7.7 C3),
+   * so a wall tablet that never reloads still rolls over at midnight. Every
+   * empty state names what is missing; none of them promises that time alone
+   * will fill it in - the 0.7.2 "statistics build up" message did exactly
+   * that, for a sensor that could never have statistics.
+   */
+  private _render30(zone: ZoneConfig, dayKey: number) {
+    const hass = this.hass;
+    if (!hass) return nothing;
+    const mirrorId = zoneEntityId('runtime_mirror', this._prefix, slugify(zone.name));
+    if (!entityExists(hass, mirrorId)) {
+      return html`<p class="muted" style="font-size:11px;margin:6px 0;">
+        This zone has no runtime mirror sensor yet, so there are no long-term statistics to
+        show. Run <b>Apply</b> from the gear panel; statistics begin on the day the sensor
+        exists.
+      </p>`;
+    }
+    if (this._rt30LoadedFor !== mirrorId || this._rt30LoadedDay !== dayKey) {
+      this._rt30LoadedFor = mirrorId;
+      this._rt30LoadedDay = dayKey;
+      this._rt30 = undefined;
+      queueMicrotask(() =>
+        void fetchDailyRuntimeFromStatistics(hass, mirrorId, 30).then((d) => {
+          // Zone switched or the day rolled while in flight: drop the stale answer.
+          if (this._rt30LoadedFor === mirrorId && this._rt30LoadedDay === dayKey) this._rt30 = d;
+        }),
+      );
+    }
+    const res = this._rt30;
+    if (!res) return html`<p class="muted" style="font-size:11px;">Loading…</p>`;
+    if (!res.ok) {
+      return html`<p class="rt-fail">
+        Could not read long-term statistics, so the 30-day view is unknown rather than empty.
+        ${res.error}
+      </p>`;
+    }
+    if (!res.statsKnown) {
+      return html`<p class="muted" style="font-size:11px;margin:6px 0;">
+        Home Assistant holds no long-term statistics for this zone's runtime mirror yet. It
+        writes them hourly once the sensor exists with <code>state_class: measurement</code>;
+        if this persists past a day, check the sensor under Developer tools.
+      </p>`;
+    }
+    const summary = summarizeLts(res.rows);
+    if (!summary) {
+      return html`<p class="muted" style="font-size:11px;margin:6px 0;">
+        Statistics exist but no complete day yet - the first full day appears after midnight.
+      </p>`;
+    }
+    const scale = Math.max(summary.max, 1);
+    const fmtDay = (t: number) =>
+      new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    return html`
+      <div class="cols" role="img" aria-label="Daily runtime, last ${summary.count} days">
+        ${res.rows.map(
+          (r) => html`<span
+            class="col"
+            title="${fmtDay(r.day)}: ${formatHoursQuarter(r.hours)}"
+            style="height: ${Math.max(6, (r.hours / scale) * 64).toFixed(0)}px"
+          ></span>`,
+        )}
+      </div>
+      <div class="axis">
+        <span>${fmtDay(summary.first)}</span>
+        <span>${fmtDay(summary.last)}</span>
+      </div>
+      <p class="muted" style="font-size:11px;margin:6px 0 0;">
+        ${summary.count} of 30 days · Avg <b class="rt-b">${formatHoursQuarter(summary.avg)}</b> ·
+        Max <b class="rt-b">${formatHoursQuarter(summary.max)}</b>
+      </p>
+      <p class="muted" style="font-size:10px;margin:6px 0 0;">
+        From long-term statistics, kept beyond the recorder window${summary.count < 30
+          ? html` · statistics begin ${fmtDay(summary.first)}`
+          : nothing}. Days without a statistic are left out, not drawn as zero. Tap a day in
+        the 10-day view for its run segments.
+      </p>
     `;
   }
 

@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## [Unreleased]
 
+### Added
+- **A 30-day runtime view, from long-term statistics.** The runtime drawer gains a
+  10 days / 30 days toggle. The 30-day view reads the daily statistics of each zone's runtime
+  mirror sensor (added in 0.7.3 for exactly this), so it reaches past the recorder's purge
+  window and keeps growing for as long as the sensor exists. A day's value is that day's
+  maximum of the mirror, which is the day's total. The view says plainly when the mirror
+  sensor is missing, when Home Assistant has not recorded statistics for it yet, and when a
+  read failed - none of those are shown as an empty chart. Days without a statistic are left
+  out rather than drawn as zero, and today is shown in the header, not as a finished column.
+  Tapping a day for its run segments stays in the 10-day view, which is the recorder data.
+
 ### Fixed
 - **Apply no longer asks you to clean up a helper that Home Assistant already removed.** Home
   Assistant deletes a helper when the entity it reads from leaves the registry, so removing a

@@ -463,6 +463,67 @@ export async function fetchDailyRuntimeFromHistory(
   }
 }
 
+import { ltsWindowStart, localDayStart, normalizeLtsRows } from './lib/runtime-lts';
+import type { LtsDay } from './lib/runtime-lts';
+
+/**
+ * A long-term-statistics read. `statsKnown` is whether Home Assistant holds
+ * ANY statistics for the sensor - the proof that the source exists. Without it
+ * an empty answer cannot be told apart from "this sensor never had a
+ * state_class", which is exactly how the 0.7.2 "statistics build up as days
+ * accumulate" message lied for months.
+ */
+export type LtsResult =
+  | { ok: true; rows: LtsDay[]; statsKnown: boolean }
+  | { ok: false; error: string };
+
+/**
+ * Daily runtime for the last `days` days from the runtime MIRROR's long-term
+ * statistics (backlog 42b). Day = that day's statistics max, because the
+ * mirror copies runtime_today, which climbs from 0 at midnight. Today's bucket
+ * is excluded (it is "so far"; the drawer header shows it live).
+ */
+export async function fetchDailyRuntimeFromStatistics(
+  hass: HassLike,
+  mirrorSensorId: string,
+  days: number,
+  // Injectable for tests ONLY (see fetchDailyRuntimeFromHistory).
+  nowMs: number = Date.now(),
+): Promise<LtsResult> {
+  if (!hass.callWS) {
+    return { ok: false, error: 'This Home Assistant connection cannot read statistics.' };
+  }
+  let metaError: string | undefined;
+  let statsKnown = false;
+  try {
+    const meta = (await hass.callWS({
+      type: 'recorder/get_statistics_metadata',
+      statistic_ids: [mirrorSensorId],
+    })) as unknown;
+    statsKnown = Array.isArray(meta) && meta.length > 0;
+  } catch (e) {
+    metaError = errorText(e);
+  }
+  try {
+    const res = (await hass.callWS({
+      type: 'recorder/statistics_during_period',
+      start_time: new Date(ltsWindowStart(nowMs, days)).toISOString(),
+      statistic_ids: [mirrorSensorId],
+      period: 'day',
+      types: ['max'],
+    })) as Record<string, Array<{ start?: number | string | null; max?: number | null }>> | null;
+    const rows = normalizeLtsRows(res?.[mirrorSensorId] ?? [], localDayStart(nowMs));
+    if (rows.length > 0) statsKnown = true;
+    if (metaError !== undefined && rows.length === 0) {
+      // Neither proof arrived: unknown, not empty.
+      return { ok: false, error: metaError };
+    }
+    return { ok: true, rows, statsKnown };
+  } catch (e) {
+    return { ok: false, error: errorText(e) };
+  }
+}
+
 /**
  * Home Assistant rejects a websocket command with whatever it likes: an Error,
  * an object carrying `message` or `code`, or - when a sleeping tablet drops its

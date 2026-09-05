@@ -128,6 +128,14 @@
     "state": "6.27",
     "attributes": { "friendly_name": "Climate Upstairs Runtime Today", "unit_of_measurement": "h" }
   },
+  "sensor.climate_upstairs_runtime_mirror": {
+    "state": "1.5",
+    "attributes": {
+      "friendly_name": "Climate Upstairs runtime mirror",
+      "unit_of_measurement": "h",
+      "state_class": "measurement"
+    }
+  },
   "automation.climate_schedule_engine": {
     "state": "on",
     "attributes": { "friendly_name": "Climate: schedule engine", "id": "climate_mzcs_engine" }

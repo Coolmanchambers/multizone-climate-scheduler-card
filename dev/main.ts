@@ -125,7 +125,7 @@ document.getElementById('mount')!.appendChild(card);
 
 // Shot mode (docs screenshots): `#shot=<view>` hides the harness chrome and
 // pre-opens one panel so a headless capture gets a clean, real render.
-// Views: main | controls | schedule | runtime | setup
+// Views: main | controls | schedule | runtime | runtime30 | setup
 const shot = new URLSearchParams(location.hash.slice(1)).get('shot');
 if (shot) {
   document.querySelectorAll('h1, .controls, pre').forEach((el) => el.remove());
@@ -162,6 +162,10 @@ if (shot) {
     c._zoneIndex = 1;
     if (shot === 'controls') c._ctrlOpen = true;
     if (shot === 'runtime') c._rtOpen = true;
+    if (shot === 'runtime30') {
+      c._rtOpen = true;
+      c._rtRange = 30;
+    }
     if (shot === 'setup') c._setupOpen = true;
     if (shot.startsWith('tab-')) {
       c._setupOpen = true;

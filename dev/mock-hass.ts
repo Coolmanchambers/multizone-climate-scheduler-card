@@ -353,12 +353,21 @@ export class MockHass implements HassLike {
       }
       return out;
     }
+    if (t === 'recorder/get_statistics_metadata') {
+      // Only sensors that exist have statistics - the 42b source-existence proof.
+      const ids = (msg.statistic_ids as string[]) ?? [];
+      return ids
+        .filter((id) => this.states[id] !== undefined)
+        .map((id) => ({ statistic_id: id, unit_of_measurement: 'h', has_mean: true, has_sum: false }));
+    }
     if (t === 'recorder/statistics_during_period') {
       const ids = (msg.statistic_ids as string[]) ?? [];
       const out: Record<string, Array<{ start: number; max: number }>> = {};
       const today = new Date();
       today.setHours(0, 0, 0, 0);
-      const vals = [9.5, 10.25, 11.5, 9.5, 9.25, 9.5];
+      // Enough days for the 30-day chart to look like one (42b); deliberately
+      // short of 30 so the 'statistics begin' caption renders in the harness.
+      const vals = [9.5, 10.25, 11.5, 9.5, 9.25, 9.5, 8, 7.75, 10, 11, 12.25, 9, 6.5, 7, 8.25, 9.75, 10.5, 11, 9.5, 8.5];
       for (const id of ids) {
         out[id] = vals.map((v, i) => ({
           start: today.getTime() - (i + 1) * 86400000,

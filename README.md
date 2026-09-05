@@ -87,7 +87,7 @@ or you want the card to control equipment directly (it never does — automation
 | Visual schedule editor | Runtime history |
 |---|---|
 | <img src="docs/schedule.png" alt="Schedule editor with Every day, Weekday-Weekend and Individual days chips above colored temperature strips for weekdays and weekend" width="380"> | <img src="docs/runtime.png" alt="Runtime drawer showing daily HVAC runtime for the recent days the recorder holds, the oldest day marked as partial" width="380"> |
-| Colored temperature strips per season. Tap a block to edit it. Switch between one schedule for every day, weekday/weekend, or all seven days. | Daily runtime per zone for the recent days your recorder still holds (up to 10). Tap a day to see its individual run segments and setpoint changes. |
+| Colored temperature strips per season. Tap a block to edit it. Switch between one schedule for every day, weekday/weekend, or all seven days. | Daily runtime per zone: the last 10 days from your recorder, with a tap on any day for its individual run segments and setpoint changes, or 30 days from long-term statistics, which keep growing beyond the recorder's purge window. |
 
 | Change-set preview | Managed objects |
 |---|---|
@@ -515,7 +515,7 @@ everything else).
 | Run the fan for a bit | Expand **Mode** → tap **15m / 30m / 60m**. It shuts off automatically. |
 | Switch seasons | Gear icon → **Zones** tab → **Active season**. |
 | Stop all automation immediately | Gear icon → **Zones** tab → switch the zone (or the master) **Off**. |
-| See how much the system ran | Tap the **Runtime ·** row; tap a day for its individual runs. |
+| See how much the system ran | Tap the **Runtime ·** row; tap a day for its individual runs. Switch to **30 days** for the long-term view (from the day the runtime mirror sensor was created). |
 | See every card-editor setting and its current value | Gear icon → **Config** tab (read-only; it tells you where to edit). |
 | Change the look | Gear icon → **Theme** tab. |
 | See everything the card manages | Gear icon → **Objects** tab. |
