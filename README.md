@@ -262,7 +262,9 @@ this point your house still behaves exactly as it did before.
 
 Tap the **Next ·** row to open the schedule editor. Pick your granularity (every day /
 weekday·weekend / individual days), then tap any block to set its time, name, and temperature.
-Changes stage locally until you press **Save**.
+Changes stage locally until you press **Save**. If you have unsaved edits that only exist under
+the current grouping, switching grouping is refused until you save or discard them, so nothing
+you typed is silently dropped.
 
 <p align="center">
   <img src="docs/schedule.png" alt="The schedule editor with granularity chips and colored temperature strips for weekdays and weekend" width="420">
@@ -592,7 +594,7 @@ display:                              # optional, presentation only
 
 | Key | Type | Default | Notes |
 |---|---|---|---|
-| `prefix` | string | `climate` | Lowercase letters, digits and underscores. The visual editor slugifies what you type; hand-written YAML is used as-is, so keep to that shape. |
+| `prefix` | string | `climate` | Lowercase letters, digits and underscores. The visual editor slugifies what you type; hand-written YAML is used as-is, so keep to that shape. Running two cards? Give each a prefix that is not another card's prefix plus `_` plus the start of one of that card's zone names: `climate` with a zone *House X* and `climate_house` with a zone *X* generate the same entity ids and would share (and delete) each other's objects. |
 | `zones[].name` | string | — | Display name; also determines the zone's entity ids. |
 | `zones[].entity` | string | — | Any `climate.*` entity. |
 | `zones[].room_sensors` | list | — | Temperature sensors shown as deviation chips. Each item is either an entity id or `{entity, name, last_seen}` when you want a different label than the entity's friendly name, or a last-seen companion. |
@@ -674,7 +676,9 @@ was created with. To switch it: delete that zone's `binary_sensor.<prefix>_<zone
 helper in Home Assistant (Settings → Devices & services → Helpers), then run the preview. Expect
 **two** creates for the zone, not one: Home Assistant removes the `runtime_today` helper along
 with the running sensor it reads from. Apply recreates both under their original entity ids, so
-the runtime history carries on with a gap of a few minutes.
+the runtime history carries on with a gap of a few minutes. Between the delete and the Apply the
+card hides that zone's Runtime row, because the sensor it reads does not exist yet; it returns
+with the Apply.
 
 **Apply says an automation was "kept".** That automation was hand-edited, so the card left it
 alone on purpose — the **Objects** tab marks it *Customized*. Delete it manually if you want a

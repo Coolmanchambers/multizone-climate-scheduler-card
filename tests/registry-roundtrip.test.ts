@@ -42,7 +42,12 @@ function appliedRegistry(input: ProvisionInput): HassLike {
     const dot = d.id.indexOf('.');
     const domain = d.id.slice(0, dot);
     const objectId = d.id.slice(dot + 1);
-    states[d.id] = { state: '0', attributes: { friendly_name: d.spec.name } };
+    // input_text helpers expose their cap as a state attribute; the executor
+    // creates them with the spec's max (backlog 55), so the read-back matches.
+    states[d.id] = {
+      state: '0',
+      attributes: { friendly_name: d.spec.name, ...(typeof d.spec.max === 'number' ? { max: d.spec.max } : {}) },
+    };
     if (domain in lists) {
       // One adopted helper whose STORAGE id differs from its entity object_id
       // (created under another name, entity renamed to the contract id), with

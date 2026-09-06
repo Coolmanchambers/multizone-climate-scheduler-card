@@ -7,6 +7,7 @@ import {
   parseEntityId,
   automationUniqueId,
   resolveSeasonKey,
+  seasonKeyProvisioned,
   automationAlias,
   RESERVED_SLUGS,
   type ZoneClass,
@@ -203,5 +204,24 @@ describe('resolveSeasonKey (item 39)', () => {
   it('the resolved key builds the id that exists, not one that does not', () => {
     const key = resolveSeasonKey([{ name: 'Summer' }], 'Summer');
     expect(zoneScheduleId('climate', 'zone_a', key)).toBe('schedule.climate_zone_a_undefined');
+  });
+});
+
+describe('seasonKeyProvisioned (backlog 49: freeze by suffix, not by current zone names)', () => {
+  it('freezes a key that any schedule under the prefix carries, whatever the zone slug is', () => {
+    const ids = ['schedule.climate_old_zone_name_summer', 'sensor.other'];
+    expect(seasonKeyProvisioned(ids, 'climate', 'summer')).toBe(true);
+    // the renamed-zone case: the current config's slug is NOT in the id
+    expect(seasonKeyProvisioned(ids, 'climate', 'winter')).toBe(false);
+  });
+  it('is scoped to the prefix and needs a zone segment between prefix and key', () => {
+    expect(seasonKeyProvisioned(['schedule.climate_house_x_summer'], 'climate', 'summer')).toBe(true);
+    expect(seasonKeyProvisioned(['schedule.house_x_summer'], 'climate', 'summer')).toBe(false);
+    expect(seasonKeyProvisioned(['schedule.climate_summer'], 'climate', 'summer')).toBe(false);
+    expect(seasonKeyProvisioned(['schedule.climate__summer'], 'climate', 'summer')).toBe(false);
+  });
+  it('an empty key is never frozen; a suffix match over-freezes in the safe direction', () => {
+    expect(seasonKeyProvisioned(['schedule.climate_a_summer'], 'climate', '')).toBe(false);
+    expect(seasonKeyProvisioned(['schedule.climate_a_late_summer'], 'climate', 'summer')).toBe(true);
   });
 });

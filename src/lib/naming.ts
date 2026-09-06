@@ -224,3 +224,24 @@ export function parseEntityId(
   }
   return null;
 }
+
+/**
+ * Whether a season key is already baked into ANY schedule entity under this
+ * prefix (`schedule.<prefix>_<anything>_<key>`), so the editor must freeze it.
+ *
+ * Probing with the CURRENT config's zone names missed after a zone rename:
+ * on a single-zone install the rename made every probe miss, the key
+ * unfroze, a season rename re-derived it, and the next dry-run planned the
+ * real season schedules for deletion (backlog 49). Matching on the suffix
+ * alone over-freezes at worst (`_summer` also matches `_late_summer`) - the
+ * safe direction: a frozen key can never delete anything.
+ */
+export function seasonKeyProvisioned(stateIds: Iterable<string>, prefix: string, key: string): boolean {
+  if (!key) return false;
+  const head = `schedule.${prefix}_`;
+  const tail = `_${key}`;
+  for (const id of stateIds) {
+    if (id.startsWith(head) && id.endsWith(tail) && id.length > head.length + tail.length) return true;
+  }
+  return false;
+}

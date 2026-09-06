@@ -12,22 +12,58 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
   mirror sensor (added in 0.7.3 for exactly this), so it reaches past the recorder's purge
   window and keeps growing for as long as the sensor exists. A day's value is that day's
   maximum of the mirror, which is the day's total. The view says plainly when the mirror
-  sensor is missing, when Home Assistant has not recorded statistics for it yet, and when a
-  read failed - none of those are shown as an empty chart. Days without a statistic are left
-  out rather than drawn as zero, and today is shown in the header, not as a finished column.
-  Tapping a day for its run segments stays in the 10-day view, which is the recorder data.
+  sensor is missing, when Home Assistant has not recorded statistics for it yet, when statistics
+  exist but no day has completed, and when a read failed (with a Retry) - none of those are
+  shown as an empty chart. Days without a statistic are left out rather than drawn as zero, and
+  the current day is shown in the header, not as a finished column: a day counts as finished
+  when Home Assistant's own bucket for it has ended, so a viewer in a different time zone from
+  the server never sees the running day as complete. Tapping a day for its run segments stays
+  in the 10-day view, which is the recorder data.
 
 ### Fixed
+- **A zone rename no longer unfreezes season keys.** The editor decides whether a season's key
+  is frozen by checking for that season's schedules in Home Assistant, and it did so using the
+  zone names in the current configuration - so after a zone was renamed, every check missed, the
+  key thawed, and renaming the season would have re-derived it and planned the real season
+  schedules for deletion (the preview showed it; nothing was deleted silently). The check now
+  looks at every schedule under the prefix, whatever the zone was called when it was created.
+- **An adopted sensor that belongs to another integration is shown as kept, not as a Delete.**
+  When a zone that adopted such a sensor is removed, Apply always refused to delete it (deleting
+  its config entry would take that whole integration down), but the preview kept planning the
+  delete, so the install could never read all-Unchanged. The preview now lists it under
+  Unchanged as *kept (foreign integration)*.
+- **Switching how days are grouped no longer drops an edit made under the current grouping.** An
+  edited set that only exists under the drafted grouping (a weekend edited after switching an
+  every-day schedule to weekday/weekend) was silently discarded by the next switch. The switch
+  now refuses with a note until you save or discard.
+- **A day's run segments cover the whole local day on DST days.** The drill-in ended the day
+  24 hours after midnight, so a 25-hour day lost its last hour and a 23-hour day borrowed the
+  next day's first hour.
+- **Two adjacent ranges with identical settings, as HA's own schedule editor can store them, no
+  longer show the schedule as "unsaved".** The card regenerates them as one range; the
+  comparison now merges such ranges on both sides before deciding whether anything changed.
 - **Apply no longer asks you to clean up a helper that Home Assistant already removed.** Home
-  Assistant deletes a helper when the entity it reads from leaves the registry, so removing a
-  zone's running sensor (zone removal, teardown, or switching a zone to `power_entity`) takes
-  that zone's `runtime_today` sensor with it before its own delete row runs. The executor used
-  to report that row as "no owning config entry found; remove it manually" and count it as
-  skipped; it now recognises a sensor that is gone from both the registry and the state machine,
-  or an entry delete that returns 404, as already removed and counts it as deleted. A real
-  failure on the delete still stops the run and rolls back as before.
+  Assistant deletes a helper when the entity it reads from leaves the registry, so when Apply
+  removes a zone's running sensor (zone removal or teardown) that zone's `runtime_today` sensor
+  goes with it before its own delete row runs. The executor used to report that row as "no
+  owning config entry found; remove it manually" and count it as skipped; it now checks the
+  entity live and, when it is gone from both the registry and the state machine, or when Home
+  Assistant answers the entry delete with its own "invalid entry" not-found, counts it as
+  already removed. A real failure on the delete, including a bare 404 that does not carry that
+  message, still stops the run and rolls back as before. (Switching a zone to `power_entity`
+  is a different flow: you delete the running sensor by hand and the next preview shows two
+  creates, see the Troubleshooting entry.)
 
 ### Changed
+- **Text helpers now carry their length cap in the card's spec, so older installs self-heal.**
+  Home Assistant caps a text helper at 100 characters unless told otherwise, and the card only
+  set a larger cap at creation from 0.7.7 on. The per-zone applied-block markers, the off-peak
+  "paused on" helper and the theme helper created before that are still capped at 100, which
+  is why a custom theme could not be saved on such installs. The cap (255) is now part of what
+  the dry-run compares, so **an install with helpers created before 0.7.7 plans exactly one
+  Update per text helper on its next dry-run** (for a three-zone install with off-peak: five).
+  Apply raises the cap; the stored values are untouched; the install then reads all-Unchanged
+  again. New installs are unaffected.
 - Documentation for `power_entity` now says what actually happens when you switch an existing
   zone over: deleting its running sensor plans **two** creates (running + `runtime_today`), both
   return under their original entity ids, and the runtime history carries on. A Troubleshooting

@@ -27,7 +27,12 @@ are contract-side: they document shipped v0.7.0 behavior; no object shapes chang
 - Label on every provisioned object: `mzcs`. **No automation category is assigned** - category
   assignment is deferred post-v1 (§5). An earlier draft of this line promised one; the code never
   set it, and §5 is the section that governs.
-- Entity prefix: user-chosen in wizard, default `climate` (examples below use it)
+- Entity prefix: user-chosen in wizard, default `climate` (examples below use it).
+  **Namespace rule for multiple instances:** ids are `{prefix}_{zone}_{class}`, so prefix
+  `climate` + zone `house_x` and prefix `climate_house` + zone `x` are the SAME ids. No prefix
+  may equal another instance's prefix + `_` + the head of one of that instance's zone slugs;
+  the card cannot see another instance's config, so this is a user rule, not a guard
+  (backlog 56).
 
 ## 2. Zones and day-type granularity
 
@@ -279,6 +284,11 @@ Every wizard apply (first run or any later structural edit) = diff → categoriz
 explicit confirm → freshness gate (replan against the live registry; refuse on drift) →
 ordered apply with rollback list → verify replan. No silent writes, ever. Adopt labels only;
 a divergent display name then converges via an explicit Edit on the following apply.
+Unchanged may carry an annotated row, `kept (foreign integration)`: a managed sensor no longer
+desired whose config entry belongs to another integration is never planned for deletion (the
+executor would refuse it), so it is listed as kept and the install still reads all-Unchanged.
+`input_text` helpers carry their cap in the spec (`max: 255`, since the release after 0.7.7);
+helpers created earlier at Home Assistant's default 100 plan exactly one Update each, once.
 
 ## 8b. Competing-writer scan (advisory, added post-v0.7.2)
 
@@ -293,8 +303,8 @@ change-set rule above.
 ## 9. Non-goals (v1)
 
 Card never executes schedules (backend automations do). No vendor temp-sensor access (API
-limitation). No runtime data beyond the recorder window - daily totals and segment detail both
-read raw recorder history, so both end where the purge does. (A mirror sensor carrying a
-state_class, which would accrue true long-term statistics, is future provisioning work.)
+limitation). Segment detail (tap a day) reads raw recorder history and ends where the purge
+does; daily totals beyond that window come from the runtime mirror's long-term statistics
+(shipped: mirror 0.7.3, 30-day view after 0.7.7) and carry no per-run detail.
 Mini-split hero parity (zone on hold). Graph-based schedule editor (v1.x backlog, kneave/climate-scheduler MIT
 patterns).

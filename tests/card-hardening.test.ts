@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { normalizeCardConfig } from '../src/types';
 import { serializeCustomTheme, customSeedFrom, THEME_PRESETS } from '../src/lib/theme';
 import type { MzcsCardConfig } from '../src/types';
@@ -67,8 +68,8 @@ describe('C1: the theme helper can hold every custom theme', () => {
     }
   });
 
-  it('the executor creates input_text helpers with max 255 (creation-only, never in spec)', () => {
-    expect(EXEC_SRC).toMatch(/if \(domain === 'input_text'\) Object\.assign\(body, \{ max: 255 \}\);/);
+  it('the executor creates input_text helpers with the spec cap, 255 by default (backlog 55: the cap IS in spec now)', () => {
+    expect(EXEC_SRC).toMatch(/if \(domain === 'input_text'\) Object\.assign\(body, \{ max: typeof spec\.max === 'number' \? spec\.max : 255 \}\);/);
   });
 
   it('a refused theme write is caught and shown, never an unhandled rejection', () => {
@@ -91,7 +92,7 @@ describe('C2/C3: runtime drawer freshness and zone isolation', () => {
     const rt = bodyOf('private _renderRuntime');
     expect(rt).toContain('this._rtLoadedFor !== runningId || this._rtLoadedDay !== dayKey');
     const od = bodyOf('private async _openDay');
-    expect(od).toContain('this._rtDayCache.has(dayStart) && dayStart + 86_400_000 <= Date.now()');
+    expect(od).toContain('this._rtDayCache.has(dayStart) && dayClose <= Date.now()');
   });
 
   it('an external schedule edit re-reads the week when nothing is drafted', () => {
@@ -124,5 +125,19 @@ describe('C4/C7: steering unit gate, block-name bound, setConfig resets', () => 
   it('the next-block off-peak preview caps a heat_cool adjustment at the deadband like hc_adj', () => {
     const sched = bodyOf('private _renderSchedule');
     expect(sched).toContain('Math.max(0, Math.min(offPeak.offset, (next.cool_temp - next.heat_temp - 2) / 2))');
+  });
+});
+
+describe('backlog 52: granularity switch refuses rather than drops an edit made under the drafted grouping', () => {
+  it('_switchGranularity checks edited sets against the STORED detection and refuses with a notice', () => {
+    const src = readFileSync(resolve(__dirname, '../src/multizone-climate-scheduler-card.ts'), 'utf8');
+    const body = src.slice(src.indexOf('private _switchGranularity('), src.indexOf('private async _saveSchedDrafts('));
+    expect(body).toContain('this._activeDet(week).granularity !== storedDet.granularity && this._schedEdited.size > 0');
+    expect(body).toContain('Save or discard your edits before switching how days are grouped.');
+    // the refusal returns BEFORE the transition is computed
+    expect(body.indexOf('Save or discard your edits')).toBeLessThan(body.indexOf('transitionSets('));
+    // ...and only for a REAL change: a no-op edit must not dead-end the drawer (QA 2026-09-05)
+    expect(body).toContain('const dirty = draftsChangeWeek(week, this._activeDet(week), this._schedDrafts, this._schedEdited);');
+    expect(body.indexOf('const dirty = draftsChangeWeek(')).toBeLessThan(body.indexOf('Save or discard your edits'));
   });
 });

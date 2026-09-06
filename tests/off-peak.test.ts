@@ -175,10 +175,10 @@ describe('no absolute clamp, DELIBERATELY (maintainer decision 2026-08-30, devia
 });
 
 describe('inventory and cross-variant properties', () => {
-  it('the pause helper is name-only in spec and seeds nothing', () => {
+  it('the pause helper is name + cap (255) in spec and seeds nothing', () => {
     const inv = inventoryFor(canonicalInput(OFF_PEAK));
     const pause = inv.find((o) => o.id === 'input_text.climate_off_peak_paused_on')!;
-    expect(pause.spec).toEqual({ name: 'Climate off peak paused on' });
+    expect(pause.spec).toEqual({ name: 'Climate off peak paused on', max: 255 });
     expect(pause.meta).toBeUndefined();
   });
 

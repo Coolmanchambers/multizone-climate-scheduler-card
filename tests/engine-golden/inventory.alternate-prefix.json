@@ -51,7 +51,8 @@
     "id": "input_text.hvac_zone_one_applied_block",
     "kind": "helper",
     "spec": {
-      "name": "Hvac Zone One applied block"
+      "name": "Hvac Zone One applied block",
+      "max": 255
     }
   },
   {
@@ -617,7 +618,8 @@
     "id": "input_text.hvac_zone_two_applied_block",
     "kind": "helper",
     "spec": {
-      "name": "Hvac Zone Two applied block"
+      "name": "Hvac Zone Two applied block",
+      "max": 255
     }
   },
   {
@@ -1183,7 +1185,8 @@
     "id": "input_text.hvac_zone_three_applied_block",
     "kind": "helper",
     "spec": {
-      "name": "Hvac Zone Three applied block"
+      "name": "Hvac Zone Three applied block",
+      "max": 255
     }
   },
   {
@@ -1861,7 +1864,8 @@
     "id": "input_text.hvac_theme",
     "kind": "helper",
     "spec": {
-      "name": "Hvac theme"
+      "name": "Hvac theme",
+      "max": 255
     }
   },
   {

@@ -14,7 +14,7 @@ import {
 import { buildDesired, plan } from '../src/lib/provisioning';
 import { resolveEcoPreset } from '../src/types';
 import { fetchExisting } from '../src/registry-read';
-import type { Plan, PlanAction } from '../src/lib/provisioning';
+import type { Plan, PlanAction, ExistingObject } from '../src/lib/provisioning';
 import type { HassLike } from '../src/ha-types';
 
 const ZONES: ZoneRef[] = [
@@ -692,8 +692,15 @@ describe('config-entry sensor deletion (teardown / zone removal)', () => {
   // source entity leaves the registry, so deleting a zone's running sensor
   // takes its history_stats runtime sensor with it before that sensor's own
   // delete row runs. Two shapes: the registry already reflects the cascade,
-  // or the registry still lists the entry and the DELETE itself 404s.
+  // or the registry still lists the entry and the DELETE itself answers
+  // "Invalid entry specified". The fake NEVER mutates hass.states in place -
+  // the real frontend hands the executor an immutable snapshot (QA
+  // 2026-09-05, three reviewers): absence is proven by GET states/<id> -> 404.
   describe('58: a dependent helper HA removed with its source is "already removed", not a manual job', () => {
+    const NOT_FOUND = { status_code: 404, body: { message: 'Entity not found.' } };
+    const PROXY_404 = { status_code: 404, body: '<html>Not Found</html>' };
+    const SERVER_500 = { status_code: 500, body: { message: 'Integration not found' } };
+    const ENTRY_GONE = { status_code: 404, body: { message: 'Invalid entry specified' } };
     async function seeded() {
       const { hass, calls, reg } = fakeHass();
       const seed = emptyPlan();
@@ -706,33 +713,47 @@ describe('config-entry sensor deletion (teardown / zone removal)', () => {
           name: 'Climate Upstairs runtime today',
           model: 'history_stats',
         }),
+        create('sensor.climate_upstairs_expected_runtime', 'template_sensor', {
+          name: 'Climate Upstairs expected runtime',
+          model: 'k_x_cdd',
+        }),
       );
       await executePlan(hass, seed, ctx());
       const runningEntry = reg.get('binary_sensor.climate_upstairs_running')!;
       const runtimeEntry = reg.get('sensor.climate_upstairs_runtime_today')!;
-      expect(runningEntry).toBeTruthy();
-      expect(runtimeEntry).toBeTruthy();
-      expect(runningEntry).not.toBe(runtimeEntry);
+      const expectedEntry = reg.get('sensor.climate_upstairs_expected_runtime')!;
+      expect(runningEntry && runtimeEntry && expectedEntry).toBeTruthy();
+      expect(new Set([runningEntry, runtimeEntry, expectedEntry]).size).toBe(3);
+      // The Apply-time snapshot: every delete row's entity is present in it and
+      // STAYS present for the whole run, exactly like the real frontend.
       hass.states['binary_sensor.climate_upstairs_running'] = { state: 'off', attributes: {} };
       hass.states['sensor.climate_upstairs_runtime_today'] = { state: '0', attributes: {} };
+      hass.states['sensor.climate_upstairs_expected_runtime'] = { state: '1', attributes: {} };
       const p = emptyPlan();
       p.delete.push(
         { op: 'delete', id: 'binary_sensor.climate_upstairs_running', kind: 'template_sensor' },
         { op: 'delete', id: 'sensor.climate_upstairs_runtime_today', kind: 'stats_sensor' },
       );
-      return { hass, calls, reg, runningEntry, runtimeEntry, p };
+      return { hass, calls, reg, runningEntry, runtimeEntry, expectedEntry, p };
     }
 
-    it('registry already reflects the cascade: counted as deleted, logged as already removed, run ok', async () => {
+    it('registry already reflects the cascade: absence proven LIVE, counted as deleted, run ok', async () => {
       const { hass, calls, reg, runningEntry, runtimeEntry, p } = await seeded();
       const inner = hass.callApi!;
+      const gone = new Set<string>();
+      const stateReads: string[] = [];
       hass.callApi = async (method, path, data) => {
+        if (method === 'GET' && path.startsWith('states/')) {
+          stateReads.push(path);
+          if (gone.has(path.slice('states/'.length))) throw NOT_FOUND;
+          return { state: '0' };
+        }
         const r = await inner(method, path, data);
         if (method === 'DELETE' && path.endsWith(`/${runningEntry}`)) {
-          // HA: source entity removed -> dependent history_stats entry removed too
+          // HA: source entity removed -> dependent history_stats entry AND its
+          // entity removed. The executor's states snapshot is NOT touched.
           reg.delete('sensor.climate_upstairs_runtime_today');
-          delete hass.states['sensor.climate_upstairs_runtime_today'];
-          delete hass.states['binary_sensor.climate_upstairs_running'];
+          gone.add('sensor.climate_upstairs_runtime_today');
         }
         return r;
       };
@@ -741,19 +762,73 @@ describe('config-entry sensor deletion (teardown / zone removal)', () => {
       expect(res.ok).toBe(true);
       expect(res.deleted).toBe(2);
       expect(res.skipped).toBe(0);
+      expect(hass.states['sensor.climate_upstairs_runtime_today']).toBeDefined(); // snapshot untouched
       expect(calls.filter((c) => c.key === `DELETE config/config_entries/entry/${runningEntry}`)).toHaveLength(1);
       expect(calls.some((c) => c.key === `DELETE config/config_entries/entry/${runtimeEntry}`)).toBe(false);
+      expect(stateReads).toContain('states/sensor.climate_upstairs_runtime_today');
       expect(log.some((l) => l.startsWith('Already removed sensor.climate_upstairs_runtime_today'))).toBe(true);
       expect(log.some((l) => l.includes('remove it manually'))).toBe(false);
     });
 
-    it('racing shape: registry still lists the entry but the DELETE 404s: also already removed, run ok', async () => {
+    it('a sensor with no entry that STILL EXISTS live is the manual case, unchanged (YAML helper)', async () => {
+      const { hass, reg, p } = await seeded();
+      reg.delete('sensor.climate_upstairs_runtime_today'); // no owning entry...
+      const inner = hass.callApi!;
+      hass.callApi = async (method, path, data) =>
+        method === 'GET' && path.startsWith('states/') ? { state: '0' } : inner(method, path, data); // ...but alive
+      const log: string[] = [];
+      const res = await executePlan(hass, p, ctx(log));
+      expect(res.ok).toBe(true);
+      expect(res.deleted).toBe(1);
+      expect(res.skipped).toBe(1);
+      expect(log.some((l) => l.includes('SKIP delete sensor.climate_upstairs_runtime_today - no owning config entry'))).toBe(true);
+    });
+
+    it('a live state read answered by a proxy 404 or a 500 that merely says "not found" is NOT gone: manual path (round-2 LOW)', async () => {
+      for (const answer of [PROXY_404, SERVER_500]) {
+        const { hass, reg, p } = await seeded();
+        reg.delete('sensor.climate_upstairs_runtime_today');
+        const inner = hass.callApi!;
+        hass.callApi = async (method, path, data) => {
+          if (method === 'GET' && path.startsWith('states/')) throw answer;
+          return inner(method, path, data);
+        };
+        const log: string[] = [];
+        const res = await executePlan(hass, p, ctx(log));
+        expect(res.deleted).toBe(1);
+        expect(res.skipped).toBe(1);
+        expect(log.some((l) => l.startsWith('Already removed'))).toBe(false);
+        expect(log.some((l) => l.includes('remove it manually'))).toBe(true);
+      }
+    });
+
+    it('a FAILED registry read is never "already removed", even when the live state read says gone (mutation M2/M4)', async () => {
+      const { hass, p } = await seeded();
+      const innerWS = hass.callWS!;
+      hass.callWS = async (msg) => {
+        if (msg.type === 'config/entity_registry/get_entries' && (msg.entity_ids as string[])[0] === 'sensor.climate_upstairs_runtime_today') {
+          throw new Error('registry unavailable');
+        }
+        return innerWS(msg);
+      };
+      const inner = hass.callApi!;
+      hass.callApi = async (method, path, data) => {
+        if (method === 'GET' && path.startsWith('states/')) throw NOT_FOUND;
+        return inner(method, path, data);
+      };
+      const log: string[] = [];
+      const res = await executePlan(hass, p, ctx(log));
+      expect(res.deleted).toBe(1);
+      expect(res.skipped).toBe(1);
+      expect(log.some((l) => l.startsWith('Already removed'))).toBe(false);
+      expect(log.some((l) => l.includes('remove it manually'))).toBe(true);
+    });
+
+    it('racing shape: registry still lists the entry but HA answers "Invalid entry specified": already removed, run ok', async () => {
       const { hass, runningEntry, runtimeEntry, p } = await seeded();
       const inner = hass.callApi!;
       hass.callApi = async (method, path, data) => {
-        if (method === 'DELETE' && path.endsWith(`/${runtimeEntry}`)) {
-          throw { status_code: 404, body: { message: 'Invalid entry specified' } };
-        }
+        if (method === 'DELETE' && path.endsWith(`/${runtimeEntry}`)) throw ENTRY_GONE;
         return inner(method, path, data);
       };
       const log: string[] = [];
@@ -765,8 +840,23 @@ describe('config-entry sensor deletion (teardown / zone removal)', () => {
       expect(log.some((l) => l.includes(`config entry ${runningEntry}`) && l.startsWith('snapshot'))).toBe(true);
     });
 
-    it('a non-404 failure on the entry delete is still a real error that rolls back (unchanged)', async () => {
+    it('a bare 404 without HA\'s unknown-entry message (a proxy answering for the endpoint) is a real failure that rolls back (QA LOW-2)', async () => {
       const { hass, runtimeEntry, p } = await seeded();
+      const inner = hass.callApi!;
+      hass.callApi = async (method, path, data) => {
+        if (method === 'DELETE' && path.endsWith(`/${runtimeEntry}`)) throw { status_code: 404, body: '<html>Not Found</html>' };
+        return inner(method, path, data);
+      };
+      const log: string[] = [];
+      const res = await executePlan(hass, p, ctx(log));
+      expect(res.ok).toBe(false);
+      expect(log.some((l) => l.includes('ERROR during delete'))).toBe(true);
+      expect(log.some((l) => l.startsWith('Already removed'))).toBe(false);
+    });
+
+    it('a non-404 failure on row 2 of 3 stops the run: row 3 is never processed (mutation M7)', async () => {
+      const { hass, calls, runtimeEntry, expectedEntry, p } = await seeded();
+      p.delete.push({ op: 'delete', id: 'sensor.climate_upstairs_expected_runtime', kind: 'template_sensor' });
       const inner = hass.callApi!;
       hass.callApi = async (method, path, data) => {
         if (method === 'DELETE' && path.endsWith(`/${runtimeEntry}`)) throw new Error('boom');
@@ -776,6 +866,8 @@ describe('config-entry sensor deletion (teardown / zone removal)', () => {
       const res = await executePlan(hass, p, ctx(log));
       expect(res.ok).toBe(false);
       expect(log.some((l) => l.includes('ERROR during delete: boom'))).toBe(true);
+      expect(calls.some((c) => c.key === `DELETE config/config_entries/entry/${expectedEntry}`)).toBe(false);
+      expect(log.some((l) => l.includes('sensor.climate_upstairs_expected_runtime'))).toBe(false);
     });
   });
 });
@@ -1415,5 +1507,87 @@ describe('0.7.7 review E1: objects of a zone REMOVED from the config are still s
       expect(existing.map((e) => e.id).filter((id) => id.includes('zone_two'))).toEqual([]);
       expect(existing.some((e) => e.id === OTHER_INSTANCE)).toBe(false);
     }
+  });
+});
+
+describe('backlog 50: fetchExisting marks a managed sensor whose config entry is foreign', () => {
+  function hassFor(domain: string | null, opts: { entriesThrow?: boolean } = {}): HassLike {
+    return {
+      states: {
+        'binary_sensor.climate_upstairs_running': { state: 'off', attributes: { friendly_name: 'Climate Upstairs running' } },
+        'binary_sensor.climate_downstairs_running': { state: 'off', attributes: { friendly_name: 'Climate Downstairs running' } },
+      },
+      callService: async () => undefined,
+      callWS: async (msg) => {
+        const t = String(msg.type);
+        if (t === 'config/entity_registry/get_entries') {
+          const ids = (msg.entity_ids as string[]) ?? [];
+          return Object.fromEntries(
+            ids.map((id) => [
+              id,
+              id.includes('upstairs')
+                ? { labels: ['mzcs'], config_entry_id: 'e_up' }
+                : { labels: ['mzcs'], config_entry_id: 'e_down' },
+            ]),
+          );
+        }
+        if (t === 'config_entries/get') {
+          if (opts.entriesThrow) throw new Error('nope');
+          return [
+            { entry_id: 'e_up', domain: domain ?? 'template' },
+            { entry_id: 'e_down', domain: 'template' },
+          ];
+        }
+        if (t.endsWith('/list')) return [];
+        return {};
+      },
+    };
+  }
+  const zones = ['upstairs', 'downstairs'];
+  const seasons = ['summer', 'winter'];
+  const up = (xs: ExistingObject[]) => xs.find((e) => e.id === 'binary_sensor.climate_upstairs_running')!;
+  const down = (xs: ExistingObject[]) => xs.find((e) => e.id === 'binary_sensor.climate_downstairs_running')!;
+
+  it('a foreign-domain entry is foreignEntry=true and plans as kept; an own-domain entry stays deletable', async () => {
+    const existing = await fetchExisting(hassFor('smartthings'), 'climate', zones, seasons);
+    expect(up(existing).foreignEntry).toBe(true);
+    expect(down(existing).foreignEntry).toBe(false);
+    // spec is untouched by the flag (extraction parity with buildDesired)
+    expect(up(existing).spec).toEqual({ name: 'Climate Upstairs running' });
+    const p = plan([], existing);
+    expect(p.delete.map((d) => d.id)).toEqual(['binary_sensor.climate_downstairs_running']);
+    expect(p.noop).toEqual([
+      { op: 'noop', id: 'binary_sensor.climate_upstairs_running', kind: 'template_sensor', kept: 'foreign integration' },
+    ]);
+  });
+
+  it('an unreadable config_entries list makes no claim: foreignEntry undefined, delete planned as before (executor E2 still guards)', async () => {
+    const existing = await fetchExisting(hassFor('smartthings', { entriesThrow: true }), 'climate', zones, seasons);
+    expect(up(existing).foreignEntry).toBeUndefined();
+    expect(plan([], existing).delete).toHaveLength(2);
+  });
+});
+
+describe('backlog 55: the executor writes the text cap from the spec', () => {
+  it('create sends max from the spec (255) and an Update forwards max to input_text/update', async () => {
+    const { hass, calls } = fakeHass();
+    const seed = emptyPlan();
+    seed.create.push(create('input_text.climate_upstairs_applied_block', 'helper', { name: 'Climate Upstairs applied block', max: 255 }));
+    await executePlan(hass, seed, ctx());
+    const created = calls.find((c) => c.key === 'input_text/create')!;
+    expect(created.data?.max).toBe(255);
+    const p = emptyPlan();
+    p.update.push({
+      op: 'update',
+      id: 'input_text.climate_upstairs_applied_block',
+      kind: 'helper',
+      spec: { name: 'Climate Upstairs applied block', max: 255 },
+      from: { name: 'Climate Upstairs applied block', max: 100 },
+    });
+    const res = await executePlan(hass, p, ctx());
+    expect(res.updated).toBe(1);
+    const upd = calls.find((c) => c.key === 'input_text/update')!;
+    expect(upd.data?.max).toBe(255);
+    expect(upd.data?.name).toBe('Climate Upstairs applied block');
   });
 });

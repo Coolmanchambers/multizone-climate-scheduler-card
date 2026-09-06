@@ -76,6 +76,34 @@ interface RegistryFacts {
    * storage join goes through it, so a renamed entity never reads a
    * different user's item). Absent for YAML helpers and unknown entities. */
   uniqueId?: string;
+  /** Owning config entry of a flow-created entity (backlog 50: its domain
+   * decides whether a no-longer-desired sensor is a delete or a keep). */
+  configEntryId?: string;
+}
+
+/** Config-entry domains the executor creates itself and may therefore delete (mirrors provision-exec). */
+const DELETABLE_ENTRY_DOMAINS = new Set(['template', 'history_stats', 'statistics']);
+
+/**
+ * entry_id -> domain for the given entries, from ONE `config_entries/get`
+ * read. Unreadable = empty map = no claim either way (the executor's own E2
+ * gate still refuses the delete at Apply time).
+ */
+async function entryDomainsFor(hass: HassLike, entryIds: Set<string>): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (!hass.callWS || entryIds.size === 0) return out;
+  try {
+    const all = (await hass.callWS({ type: 'config_entries/get' })) as Array<{ entry_id?: string; domain?: string }>;
+    if (!Array.isArray(all)) return out;
+    for (const e of all) {
+      if (typeof e?.entry_id === 'string' && entryIds.has(e.entry_id) && typeof e.domain === 'string' && e.domain) {
+        out.set(e.entry_id, e.domain);
+      }
+    }
+  } catch {
+    // unreadable
+  }
+  return out;
 }
 
 async function registryFor(hass: HassLike, entityIds: string[]): Promise<Map<string, RegistryFacts>> {
@@ -85,12 +113,15 @@ async function registryFor(hass: HassLike, entityIds: string[]): Promise<Map<str
     const res = (await hass.callWS({
       type: 'config/entity_registry/get_entries',
       entity_ids: entityIds,
-    })) as Record<string, { labels?: string[]; unique_id?: string } | null>;
+    })) as Record<string, { labels?: string[]; unique_id?: string; config_entry_id?: string } | null>;
     for (const [id, entry] of Object.entries(res ?? {})) {
       if (!entry) continue;
       out.set(id, {
         labels: entry.labels ?? [],
         ...(typeof entry.unique_id === 'string' && entry.unique_id ? { uniqueId: entry.unique_id } : {}),
+        ...(typeof entry.config_entry_id === 'string' && entry.config_entry_id
+          ? { configEntryId: entry.config_entry_id }
+          : {}),
       });
     }
   } catch {
@@ -270,6 +301,15 @@ export async function fetchExisting(
       // schedule editor after provisioning; the wizard's week is a creation
       // seed (meta), so a re-run Apply never stomps user schedule edits.
       spec = { name: cfg.name };
+    } else if (c.id.startsWith('input_text.') && st) {
+      // Backlog 55: the text cap is part of the spec (255) so pre-0.7.7 helpers
+      // created at HA's default 100 plan ONE Update each and self-heal on
+      // Apply. `max` is a state attribute on every input_text (UI or YAML).
+      const max = st.attributes.max;
+      spec = {
+        name: st.attributes.friendly_name ?? c.id,
+        ...(typeof max === 'number' && Number.isFinite(max) ? { max } : {}),
+      };
     } else if (st) {
       spec = { name: st.attributes.friendly_name ?? c.id };
     }
@@ -279,6 +319,27 @@ export async function fetchExisting(
       spec,
       managed: (registry.get(c.id)?.labels ?? []).includes(MZCS_LABEL),
     });
+  }
+
+  // Adopted foreign sensors (backlog 50): a MANAGED flow-created sensor whose
+  // config entry belongs to an integration this card never creates is
+  // reported as foreignEntry, so plan() keeps it instead of planning a delete
+  // the executor would refuse every time (permanent Delete row, canary never
+  // all-Unchanged). One config_entries/get read, only when there is a managed
+  // sensor with an entry to check. Reporting-only: never in spec.
+  const sensorEntries = new Set<string>();
+  for (const o of out) {
+    if ((o.kind === 'template_sensor' || o.kind === 'stats_sensor') && o.managed) {
+      const entryId = registry.get(o.id)?.configEntryId;
+      if (entryId) sensorEntries.add(entryId);
+    }
+  }
+  const domains = await entryDomainsFor(hass, sensorEntries);
+  for (const o of out) {
+    if (o.kind !== 'template_sensor' && o.kind !== 'stats_sensor') continue;
+    const entryId = registry.get(o.id)?.configEntryId;
+    const domain = entryId ? domains.get(entryId) : undefined;
+    if (domain !== undefined) o.foreignEntry = !DELETABLE_ENTRY_DOMAINS.has(domain);
   }
 
   // Automations: match by the unique-id-bearing attributes.id on automation

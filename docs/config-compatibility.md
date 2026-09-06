@@ -75,6 +75,11 @@ An old shape and its modern equivalent must produce:
 If they cannot, it is not a migration. It is a breaking change, and it needs an explicit decision
 plus a changelog line stating **"every existing install will plan exactly N Updates"**.
 
+Declared instances of that rule so far (not config migrations - spec changes, recorded here so the
+canary history stays explainable): 0.7.7 moved the engine and learning signatures (two Updates per
+install); the release after 0.7.7 added `max: 255` to every `input_text` spec (one Update per text
+helper created before 0.7.7, when the executor still left Home Assistant's default cap of 100).
+
 This is the rule with teeth. A generated automation carries its own content signature, so any drift
 in what a config produces makes every install that never touched anything plan work it did not ask
 for. A healthy install settles to an all-Unchanged dry-run, and it has to stay that way across

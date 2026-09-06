@@ -20,6 +20,8 @@ export interface LtsDay {
 export interface RawStatRow {
   /** Epoch ms on current cores; older cores sent an ISO string. */
   start?: number | string | null;
+  /** Bucket end, same encoding as start. Present on current cores. */
+  end?: number | string | null;
   max?: number | null;
 }
 
@@ -51,15 +53,23 @@ function parseStart(v: RawStatRow['start']): number | undefined {
  * Statistics rows -> complete days, oldest first.
  *
  * Drops rows without a finite non-negative max, rows whose start cannot be
- * parsed, and TODAY's bucket - today's max is "so far" and the drawer header
- * already shows it live; drawing it as a finished column would understate the
- * day. Duplicate day buckets keep the later value.
+ * parsed, and every UNFINISHED bucket - the current day's max is "so far" and
+ * the drawer header already shows it live; drawing it as a finished column
+ * would understate the day. A bucket is finished when its own `end` has
+ * passed `nowMs`: Home Assistant buckets days in ITS time zone while the
+ * browser's midnight may differ, so comparing starts against the browser's
+ * "today" drew the server's running day as complete for viewers in another
+ * zone (QA 2026-09-05). Rows without `end` (older cores) fall back to the
+ * browser-local rule. Duplicate day buckets keep the later value.
  */
-export function normalizeLtsRows(rows: RawStatRow[], todayStart: number): LtsDay[] {
+export function normalizeLtsRows(rows: RawStatRow[], todayStart: number, nowMs?: number): LtsDay[] {
   const byDay = new Map<number, number>();
   for (const r of rows ?? []) {
     const day = parseStart(r?.start);
-    if (day === undefined || day >= todayStart) continue;
+    if (day === undefined) continue;
+    const end = parseStart(r?.end);
+    const finished = end !== undefined && nowMs !== undefined ? end <= nowMs : day < todayStart;
+    if (!finished) continue;
     const max = r?.max;
     if (typeof max !== 'number' || !Number.isFinite(max) || max < 0) continue;
     byDay.set(day, max);

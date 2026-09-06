@@ -152,6 +152,47 @@ function isNotFound(e: unknown): boolean {
   return /\b404\b|not.found/i.test(errText(e));
 }
 
+/**
+ * True only for Home Assistant's own "this config entry does not exist"
+ * answer to an entry DELETE (`UnknownEntry` -> 404 "Invalid entry specified").
+ * A 404 without that message is not evidence the entry is gone - a reverse
+ * proxy answering 404 for the whole endpoint must fail the run, not report a
+ * completed delete.
+ */
+function isEntryGone(e: unknown): boolean {
+  if (!isNotFound(e)) return false;
+  const body = (e as { body?: unknown } | null | undefined)?.body;
+  const text = `${errText(e)} ${typeof body === 'string' ? body : body ? JSON.stringify(body) : ''}`;
+  return /invalid entry/i.test(text);
+}
+
+/**
+ * Live existence check for one entity, for the delete branch: `GET states/<id>`
+ * answers 404 "Entity not found." when the state machine has no such entity.
+ * Only THAT answer counts as gone (same discipline as isEntryGone: a proxy's
+ * 404 page or a 500 whose text happens to say "not found" is not evidence);
+ * success or any other answer counts as "still exists" so the caller falls
+ * back to the manual-cleanup note - the safe direction.
+ */
+async function entityStillExists(hass: HassLike, entityId: string): Promise<boolean> {
+  if (!hass.callApi) return true;
+  try {
+    await hass.callApi('GET', `states/${entityId}`);
+    return true;
+  } catch (e) {
+    return !isEntityMissing(e);
+  }
+}
+
+/** HA's own answer for a missing entity on `GET states/<id>`: 404 + "Entity not found". */
+function isEntityMissing(e: unknown): boolean {
+  const status = (e as { status_code?: number; status?: number } | null | undefined);
+  if (!(status && (status.status_code === 404 || status.status === 404))) return false;
+  const body = (e as { body?: unknown } | null | undefined)?.body;
+  const text = `${errText(e)} ${typeof body === 'string' ? body : body ? JSON.stringify(body) : ''}`;
+  return /entity not found/i.test(text);
+}
+
 function splitId(entityId: string): { domain: string; objectId: string } {
   const dot = entityId.indexOf('.');
   return { domain: entityId.slice(0, dot), objectId: entityId.slice(dot + 1) };
@@ -535,7 +576,7 @@ async function createOne(
     // 12-token custom theme (102 characters), so custom themes could never be
     // saved on an executor-provisioned install, and the composed applied-block
     // marker (0.7.7) needs headroom for long block names (0.7.7 review C1).
-    if (domain === 'input_text') Object.assign(body, { max: 255 });
+    if (domain === 'input_text') Object.assign(body, { max: typeof spec.max === 'number' ? spec.max : 255 });
     if (domain === 'input_number') {
       Object.assign(body, {
         min: spec.min ?? 0,
@@ -865,7 +906,10 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext):
           // this same plan deleted a row earlier), so a dependent sensor can be
           // gone before its own delete row runs. Gone from the registry AND the
           // state machine = already removed, not a manual job (backlog 58).
-          if (registryRead && !hass.states[a.id]) {
+          // The state machine is asked LIVE: `hass.states` here is the snapshot
+          // captured when Apply started and the frontend never mutates it, so
+          // it would still show the sensor (QA 2026-09-05, three reviewers).
+          if (registryRead && !(await entityStillExists(hass, a.id))) {
             result.deleted++;
             ctx.log(`Already removed ${a.id} - Home Assistant deleted it together with its source helper`);
             continue;
@@ -892,9 +936,11 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext):
         } catch (e) {
           // The registry still listed the entry a moment ago but HA's own
           // source-tracking removal landed first (same cascade as above, the
-          // racing shape). A definite 404 is "already gone"; anything else is
-          // a real failure and rolls back like before.
-          if (!isNotFound(e)) throw e;
+          // racing shape). Only HA's OWN unknown-entry answer counts as "already
+          // gone" - a bare 404 could be a proxy answering for the whole
+          // endpoint (QA 2026-09-05 LOW-2); anything else is a real failure
+          // and rolls back like before.
+          if (!isEntryGone(e)) throw e;
           result.deleted++;
           ctx.log(`Already removed ${a.id} - config entry ${entryId} was gone before the delete (removed with its source helper)`);
           continue;

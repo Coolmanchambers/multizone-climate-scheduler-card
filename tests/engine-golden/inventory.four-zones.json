@@ -51,7 +51,8 @@
     "id": "input_text.climate_zone_one_applied_block",
     "kind": "helper",
     "spec": {
-      "name": "Climate Zone One applied block"
+      "name": "Climate Zone One applied block",
+      "max": 255
     }
   },
   {
@@ -617,7 +618,8 @@
     "id": "input_text.climate_zone_two_applied_block",
     "kind": "helper",
     "spec": {
-      "name": "Climate Zone Two applied block"
+      "name": "Climate Zone Two applied block",
+      "max": 255
     }
   },
   {
@@ -1183,7 +1185,8 @@
     "id": "input_text.climate_zone_three_applied_block",
     "kind": "helper",
     "spec": {
-      "name": "Climate Zone Three applied block"
+      "name": "Climate Zone Three applied block",
+      "max": 255
     }
   },
   {
@@ -1749,7 +1752,8 @@
     "id": "input_text.climate_zone_four_applied_block",
     "kind": "helper",
     "spec": {
-      "name": "Climate Zone Four applied block"
+      "name": "Climate Zone Four applied block",
+      "max": 255
     }
   },
   {
@@ -2427,7 +2431,8 @@
     "id": "input_text.climate_theme",
     "kind": "helper",
     "spec": {
-      "name": "Climate theme"
+      "name": "Climate theme",
+      "max": 255
     }
   },
   {

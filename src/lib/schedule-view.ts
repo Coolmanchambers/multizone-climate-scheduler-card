@@ -349,40 +349,90 @@ export function draftsChangeWeek(
   week: Week,
   det: DetectedSets,
   drafts: Map<string, ScheduleBlock[]>,
+  /** Set keys the user actually edited (as opposed to drafted by a granularity switch). */
+  edited: Iterable<string> = [],
 ): boolean {
   if (drafts.size === 0) return false;
+  const editedKeys = new Set(edited);
   let out: Week = week;
+  const editedDays = new Set<DayKey>();
   for (const [key, days] of Object.entries(det.sets)) {
     const blocks = drafts.get(key);
     if (blocks) out = replaceSetBlocks(out, days, blocks);
+    if (editedKeys.has(key)) for (const d of days) editedDays.add(d);
   }
-  return !weeksEqual(out, week);
+  // Two normalisations, applied to BOTH sides (backlog 52, QA 2026-09-05):
+  // - ranges are compared in time order (HA's storage order is not meaningful);
+  // - for a day the user did NOT edit, adjacent ranges with identical data are
+  //   merged before comparing - HA's native editor can store a day split that
+  //   way, and a drafted-but-untouched copy must not read as "unsaved".
+  // A day the user DID edit compares range-for-range, so removing or moving
+  // a redundant split block is a real, saveable change (the QA refutation of
+  // the all-coalesced version: an edit the card displayed was not saveable).
+  for (const day of ALL_DAYS) {
+    const a = sortRanges(out[day] ?? []);
+    const b = sortRanges(week[day] ?? []);
+    const edited = editedDays.has(day);
+    if (!rangesEqual(edited ? a : coalesceRanges(a), edited ? b : coalesceRanges(b))) return true;
+  }
+  return false;
+}
+
+function sortRanges(ranges: TimeRange[]): TimeRange[] {
+  return [...ranges].sort((x, y) => x.from.localeCompare(y.from));
+}
+
+/** Merge adjacent ranges whose data is identical (see draftsChangeWeek). Expects time order. */
+export function coalesceRanges(ranges: TimeRange[]): TimeRange[] {
+  const out: TimeRange[] = [];
+  for (const r of ranges) {
+    const prev = out[out.length - 1];
+    if (prev && prev.to === r.from && sameData(prev, r)) {
+      out[out.length - 1] = { ...prev, to: r.to };
+    } else {
+      out.push(r);
+    }
+  }
+  return out;
+}
+
+function coalesceWeek(week: Week): Week {
+  const out: Week = {};
+  for (const day of ALL_DAYS) {
+    const ranges = week[day];
+    if (ranges) out[day] = coalesceRanges(ranges);
+  }
+  return out;
 }
 
 /** Structural comparison of two weeks, per day and per range. */
 export function weeksEqual(a: Week, b: Week): boolean {
   for (const day of ALL_DAYS) {
-    const ra = a[day] ?? [];
-    const rb = b[day] ?? [];
-    if (ra.length !== rb.length) return false;
-    for (let i = 0; i < ra.length; i++) {
-      const x = ra[i]!;
-      const y = rb[i]!;
-      if (x.from !== y.from || x.to !== y.to) return false;
-      // Field-wise, not JSON.stringify: regenerating ranges from blocks can
-      // reorder keys or add an explicit undefined, and neither is a change the
-      // user made.
-      const dx = dataOf(x);
-      const dy = dataOf(y);
-      if (
-        dx.time !== dy.time ||
-        (dx.name ?? '') !== (dy.name ?? '') ||
-        (dx.mode ?? null) !== (dy.mode ?? null) ||
-        (dx.cool_temp ?? null) !== (dy.cool_temp ?? null) ||
-        (dx.heat_temp ?? null) !== (dy.heat_temp ?? null)
-      ) {
-        return false;
-      }
+    if (!rangesEqual(a[day] ?? [], b[day] ?? [])) return false;
+  }
+  return true;
+}
+
+/** Structural comparison of one day's ranges, in the order given. */
+export function rangesEqual(ra: TimeRange[], rb: TimeRange[]): boolean {
+  if (ra.length !== rb.length) return false;
+  for (let i = 0; i < ra.length; i++) {
+    const x = ra[i]!;
+    const y = rb[i]!;
+    if (x.from !== y.from || x.to !== y.to) return false;
+    // Field-wise, not JSON.stringify: regenerating ranges from blocks can
+    // reorder keys or add an explicit undefined, and neither is a change the
+    // user made.
+    const dx = dataOf(x);
+    const dy = dataOf(y);
+    if (
+      dx.time !== dy.time ||
+      (dx.name ?? '') !== (dy.name ?? '') ||
+      (dx.mode ?? null) !== (dy.mode ?? null) ||
+      (dx.cool_temp ?? null) !== (dy.cool_temp ?? null) ||
+      (dx.heat_temp ?? null) !== (dy.heat_temp ?? null)
+    ) {
+      return false;
     }
   }
   return true;

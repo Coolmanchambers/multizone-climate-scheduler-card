@@ -9,7 +9,7 @@ import type { MzcsCardConfig, ZoneConfig, SeasonConfig, BlockMode, LastSeenMode 
 import { normalizeCardConfig, normalizeRoomSensors, tidyRoomSensorRow, resolveDisplay, DEFAULT_AGEING_MINUTES, DEFAULT_STALE_HOURS } from './types';
 import { lastSeenSuggestion, planBulkLastSeen, applyBulkLastSeen, withLastSeen, type BulkLastSeenRow } from './lib/last-seen';
 import { defaultSeasons } from './lib/provisioning';
-import { slugify, RESERVED_SLUGS } from './lib/naming';
+import { slugify, RESERVED_SLUGS, seasonKeyProvisioned } from './lib/naming';
 import { EDITOR_TYPE } from './const';
 
 declare global {
@@ -115,9 +115,10 @@ export class MzcsCardEditor extends LitElement {
     const c = this._config;
     if (!hass || !c) return true;
     const prefix = c.prefix ?? 'climate';
-    return (c.zones ?? []).some(
-      (z) => z.name && !!hass.states[`schedule.${prefix}_${slugify(z.name)}_${key}`],
-    );
+    // By suffix over EVERY schedule under the prefix, not by the current
+    // zone names: a zone rename made every name-based probe miss and the key
+    // unfroze (backlog 49).
+    return seasonKeyProvisioned(Object.keys(hass.states), prefix, key);
   }
 
   private _emit(patch: Partial<MzcsCardConfig>): void {

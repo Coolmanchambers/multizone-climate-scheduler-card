@@ -841,7 +841,13 @@ export class MzcsCard extends LitElement {
                       ? html`<ul class="plan-list ${cls}">
                           ${items.map((a) => html`<li>${a.id}</li>`)}
                         </ul>`
-                      : nothing}
+                      : label === 'Unchanged' && items.some((a) => 'kept' in a && a.kept)
+                        ? html`<ul class="plan-list ${cls}">
+                            ${items
+                              .filter((a) => 'kept' in a && a.kept)
+                              .map((a) => html`<li>${a.id} · kept (${'kept' in a ? a.kept : ''})</li>`)}
+                          </ul>`
+                        : nothing}
                   `,
                 )}
               </div>
@@ -1880,9 +1886,21 @@ export class MzcsCard extends LitElement {
     const res = this._rt30;
     if (!res) return html`<p class="muted" style="font-size:11px;">Loading…</p>`;
     if (!res.ok) {
+      // A failed read stays failed until the zone or the day changes; offer a
+      // retry so a dropped socket does not pin the view (QA 2026-09-05).
       return html`<p class="rt-fail">
         Could not read long-term statistics, so the 30-day view is unknown rather than empty.
         ${res.error}
+        <button
+          class="chip"
+          style="margin-left:6px;"
+          @click=${() => {
+            this._rt30LoadedFor = undefined;
+            this._rt30 = undefined;
+          }}
+        >
+          Retry
+        </button>
       </p>`;
     }
     if (!res.statsKnown) {
@@ -1941,13 +1959,19 @@ export class MzcsCard extends LitElement {
     this._rtDaysOpen = new Set(this._rtDaysOpen).add(dayStart);
     // Completed days are cached for good; today's detail is still accruing,
     // so re-read it on every open (0.7.7 review C3).
-    if (this._rtDayCache.has(dayStart) && dayStart + 86_400_000 <= Date.now()) return;
+    // The day ends at the NEXT LOCAL MIDNIGHT, not 24 h later: a DST day is
+    // 23 or 25 hours long, and a fixed 24 h either cut its last hour off or
+    // pulled the next day's first hour in (backlog 52).
+    const nextMidnight = new Date(dayStart);
+    nextMidnight.setDate(nextMidnight.getDate() + 1);
+    const dayClose = nextMidnight.getTime();
+    if (this._rtDayCache.has(dayStart) && dayClose <= Date.now()) return;
     if (!this.hass) return;
     this._rtDayLoading = new Set(this._rtDayLoading).add(dayStart);
     try {
       const slug = slugify(zone.name);
       const runningId = zoneEntityId('running_sensor', this._prefix, slug);
-      const dayEnd = Math.min(dayStart + 86_400_000, Date.now());
+      const dayEnd = Math.min(dayClose, Date.now());
       const [runRes, setRes] = await Promise.all([
         fetchDayHistory(this.hass, runningId, dayStart, dayEnd),
         fetchDayHistory(this.hass, zone.entity, dayStart, dayEnd, 'temperature'),
@@ -1969,7 +1993,7 @@ export class MzcsCard extends LitElement {
         segs: extractRunSegments(runPts, dayStart, dayEnd),
         bubs: extractSetpointChanges(setPts),
         start: dayStart,
-        end: dayStart + 86_400_000,
+        end: dayClose,
       };
       // The tab handler clears the cache synchronously on a zone switch; a
       // read still in flight for the OLD zone must not land in the new zone's
@@ -2119,6 +2143,8 @@ export class MzcsCard extends LitElement {
     this._schedEdited = new Set();
     this._schedSel = undefined;
     this._schedGran = undefined;
+    // A refusal notice refers to edits that no longer exist (QA 2026-09-05).
+    this._schedNotice = undefined;
   }
 
   /** Set structure honoring a pending granularity change (CONTRACT §2 / G2). */
@@ -2145,6 +2171,29 @@ export class MzcsCard extends LitElement {
     // reopening the drawer. Deriving from the stored week makes switching
     // idempotent and non-destructive.
     const storedDet = detectSets(week);
+    // An edited set that only exists under the CURRENT (drafted) grouping -
+    // e.g. a weekend edited after switching a stored every-day schedule to
+    // weekday/weekend - has no place in the stored detection below and used
+    // to be dropped silently (backlog 52). Refuse rather than lose it.
+    // The transition below is computed from the STORED week, so any unsaved
+    // change that lives only in the drafted grouping would be lost by it:
+    // an edit on a set that is not in the stored detection (backlog 52), and
+    // also an edit made under the stored grouping and then carried by a
+    // first switch - after which the drafts hold only the new grouping's
+    // keys, so a second switch fell back to stored and dropped it silently
+    // (QA 2026-09-05 round 2, pre-existing). Whenever the current grouping
+    // differs from the stored one, a REAL change refuses the switch. Only a
+    // real change: a nudge and its undo also mark a set edited, but
+    // Save/Discard render on `dirty`, so refusing on the edited flag alone
+    // dead-ended the drawer. Edits that changed nothing are forgotten.
+    if (this._activeDet(week).granularity !== storedDet.granularity && this._schedEdited.size > 0) {
+      const dirty = draftsChangeWeek(week, this._activeDet(week), this._schedDrafts, this._schedEdited);
+      if (dirty) {
+        this._schedNotice = 'Save or discard your edits before switching how days are grouped.';
+        return;
+      }
+      this._schedEdited = new Set([...this._schedEdited].filter((k) => k in storedDet.sets));
+    }
     const curSets: Record<string, ScheduleBlock[]> = {};
     for (const [k, days] of Object.entries(storedDet.sets)) {
       // A set the user actually edited still wins over the stored value.
@@ -2554,7 +2603,7 @@ export class MzcsCard extends LitElement {
       // when there was something to lose, and cleared otherwise so the notice
       // cannot resurface later against a different zone's schedule.
       this._schedNotice =
-        this._schedWeek && draftsChangeWeek(this._schedWeek, this._activeDet(this._schedWeek), this._schedDrafts)
+        this._schedWeek && draftsChangeWeek(this._schedWeek, this._activeDet(this._schedWeek), this._schedDrafts, this._schedEdited)
           ? 'Unsaved schedule edits were discarded (zone or season changed).'
           : undefined;
       this._schedLoadedFor = schedId;
@@ -2602,7 +2651,7 @@ export class MzcsCard extends LitElement {
     // "Would saving change anything", not "do drafts exist". A granularity
     // switch clones values without altering them, and calling that unsaved told
     // users a running schedule was not running (QA S1).
-    const unsaved = week ? draftsChangeWeek(week, this._activeDet(week), this._schedDrafts) : false;
+    const unsaved = week ? draftsChangeWeek(week, this._activeDet(week), this._schedDrafts, this._schedEdited) : false;
     return html`
       <button
         class="schedrow ${unsaved ? 'unsaved' : ''}"
@@ -2668,7 +2717,7 @@ export class MzcsCard extends LitElement {
     let hi = temps.length ? Math.max(...temps) : 80;
     if (hi - lo < 6) { const mid = (hi + lo) / 2; lo = mid - 3; hi = mid + 3; }
     const small = det.granularity === 'days';
-    const dirty = draftsChangeWeek(week, this._activeDet(week), this._schedDrafts);
+    const dirty = draftsChangeWeek(week, this._activeDet(week), this._schedDrafts, this._schedEdited);
     // Schedules with OFF gaps (authored in HA's native grid editor) are shown
     // read-only: the card's contiguous block model would silently convert the
     // inactive periods into active coverage on save (QA-R A1-3).

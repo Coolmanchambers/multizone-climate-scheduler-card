@@ -137,6 +137,14 @@ export interface ExistingObject {
    * undefined = not an automation, or not determinable.
    */
   pristine?: boolean;
+  /**
+   * Flow-created sensors only: the owning config entry belongs to an
+   * integration this card never creates (an adopted foreign sensor). Such an
+   * object is never planned for deletion - the executor would refuse anyway
+   * (E2) - it is reported as kept instead (backlog 50). Reporting only -
+   * NEVER part of `spec`. undefined = not a sensor, or not determinable.
+   */
+  foreignEntry?: boolean;
 }
 
 export type PlanAction =
@@ -144,7 +152,20 @@ export type PlanAction =
   | { op: 'adopt'; id: string; kind: ObjectKind; spec: Record<string, unknown> }
   | { op: 'update'; id: string; kind: ObjectKind; spec: Record<string, unknown>; from: Record<string, unknown> }
   | { op: 'delete'; id: string; kind: ObjectKind }
-  | { op: 'noop'; id: string; kind: ObjectKind };
+  | {
+      op: 'noop';
+      id: string;
+      kind: ObjectKind;
+      /**
+       * Why an object we manage but no longer desire is NOT a delete: its
+       * config entry belongs to another integration (an adopted sensor), and
+       * deleting the entry would take that integration down. The executor
+       * always refused these (0.7.7 review E2); showing them as a permanent
+       * Delete row made a healthy install never read all-Unchanged (backlog
+       * 50). Reporting only - never part of the plan's id shape.
+       */
+      kept?: string;
+    };
 
 export interface Plan {
   create: Array<Extract<PlanAction, { op: 'create' }>>;
@@ -367,7 +388,9 @@ export function buildDesired(input: ProvisionInput): DesiredObject[] {
     out.push({
       id: zoneEntityId('applied_block_marker', p, z.slug),
       kind: 'helper',
-      spec: { name: `${label} ${z.name} applied block` },
+      // Backlog 55: the cap is part of the spec so pre-0.7.7 helpers (HA default
+      // 100) plan one Update each and self-heal; the composed marker needs it.
+      spec: { name: `${label} ${z.name} applied block`, max: 255 },
     });
     // CONTRACT §7c: spec is config-only (name) - NEVER state/initial. Reconfiguration
     // must be unable to flip a user's enable choice; creation defaults to off.
@@ -476,7 +499,7 @@ export function buildDesired(input: ProvisionInput): DesiredObject[] {
     out.push({
       id: globalEntityId('off_peak_paused_on', p),
       kind: 'helper',
-      spec: { name: `${label} off peak paused on` },
+      spec: { name: `${label} off peak paused on`, max: 255 },
     });
   }
   out.push({
@@ -508,7 +531,8 @@ export function buildDesired(input: ProvisionInput): DesiredObject[] {
   out.push({
     id: globalEntityId('theme', p),
     kind: 'helper',
-    spec: { name: `${label} theme` },
+    // Backlog 55: 255 so a 12-token custom theme (102 chars) can be saved.
+    spec: { name: `${label} theme`, max: 255 },
   });
 
   // Signatures of the current-generation automation payloads. A live automation
@@ -621,7 +645,11 @@ export function plan(desired: DesiredObject[], existing: ExistingObject[]): Plan
   // the executor mid-run (0.7.7 refutation MED-1).
   for (const e of byId.values()) {
     if (e.managed && !desiredIds.has(e.id)) {
-      out.delete.push({ op: 'delete', id: e.id, kind: e.kind });
+      if (e.foreignEntry) {
+        out.noop.push({ op: 'noop', id: e.id, kind: e.kind, kept: 'foreign integration' });
+      } else {
+        out.delete.push({ op: 'delete', id: e.id, kind: e.kind });
+      }
     }
   }
   return out;

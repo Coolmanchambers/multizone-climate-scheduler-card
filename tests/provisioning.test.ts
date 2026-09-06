@@ -6,6 +6,7 @@ import {
   actionable,
   type ProvisionInput,
   type ExistingObject,
+  planIdShape,
 } from '../src/lib/provisioning';
 import { transitionSets, type ScheduleBlock } from '../src/lib/schedule-ranges';
 
@@ -250,7 +251,9 @@ describe('extraction parity contract (every compared spec key is registry-readab
     { match: (id) => id.startsWith('timer.'), keys: ['name', 'restore'] },
     { match: (id) => id.startsWith('schedule.'), keys: ['name'] },
     { match: (id) => id.startsWith('automation:'), keys: ['alias', 'sig'] },
-    { match: () => true, keys: ['name'] }, // sensors, input_text, input_boolean: friendly_name only
+    // input_text: name + max (backlog 55 - `max` is a state attribute on every input_text)
+    { match: (id) => id.startsWith('input_text.'), keys: ['name', 'max'] },
+    { match: () => true, keys: ['name'] }, // sensors, input_boolean: friendly_name only
   ];
   it('all desired specs (steering on) stay within the readable key sets', () => {
     const input = baseInput();
@@ -360,5 +363,59 @@ describe('0.7.7 review: message-only guards for never-provisionable configs', ()
 
   it('the canonical config still builds (the guards are inert on valid input)', () => {
     expect(() => buildDesired(baseInput())).not.toThrow();
+  });
+});
+
+describe('backlog 50: a managed sensor owned by a foreign integration is kept, never planned for delete', () => {
+  const foreign: ExistingObject = {
+    id: 'binary_sensor.climate_studio_running',
+    kind: 'template_sensor',
+    spec: { name: 'Climate Studio running' },
+    managed: true,
+    foreignEntry: true,
+  };
+  it('plans a kept noop (with the reason) instead of a delete', () => {
+    const p = plan([], [foreign]);
+    expect(p.delete).toEqual([]);
+    expect(p.noop).toEqual([{ op: 'noop', id: foreign.id, kind: 'template_sensor', kept: 'foreign integration' }]);
+    expect(actionable(p)).toHaveLength(0);
+  });
+  it('the same object without the flag is still a delete (behaviour unchanged for own sensors)', () => {
+    const own = { ...foreign, foreignEntry: false };
+    const unknown = { ...foreign };
+    delete (unknown as Partial<ExistingObject>).foreignEntry;
+    expect(plan([], [own]).delete).toHaveLength(1);
+    expect(plan([], [unknown]).delete).toHaveLength(1);
+  });
+  it('kept rows never enter the plan id shape (the freshness gate ignores them)', () => {
+    expect(planIdShape(plan([], [foreign]))).toBe(planIdShape(plan([], [])));
+  });
+});
+
+describe('backlog 55: input_text helpers carry max 255 in spec; pre-0.7.7 helpers plan one Update each', () => {
+  it('every input_text object buildDesired emits has max 255 and nothing else new', () => {
+    const desired = buildDesired(baseInput());
+    const texts = desired.filter((d) => d.id.startsWith('input_text.'));
+    expect(texts.length).toBeGreaterThan(0);
+    for (const t of texts) {
+      expect(t.spec.max).toBe(255);
+      expect(Object.keys(t.spec).sort()).toEqual(['max', 'name']);
+    }
+    // nothing outside input_text gained a max it did not have
+    for (const d of desired) if (!d.id.startsWith('input_text.') && d.kind === 'helper' && !d.id.startsWith('input_number.')) expect(d.spec.max).toBeUndefined();
+  });
+  it('an existing helper at HA default 100 plans exactly one Update (to max 255); at 255 it is unchanged', () => {
+    const desired = buildDesired(baseInput());
+    const installed = applyPlan(plan(desired, []), []);
+    const aged = installed.map((e) => (e.id.startsWith('input_text.') ? { ...e, spec: { ...e.spec, max: 100 } } : e));
+    const p = plan(desired, aged);
+    const texts = desired.filter((d) => d.id.startsWith('input_text.')).length;
+    expect(p.update).toHaveLength(texts);
+    for (const u of p.update) {
+      expect(u.id.startsWith('input_text.')).toBe(true);
+      expect(u.spec.max).toBe(255);
+      expect(u.from.max).toBe(100);
+    }
+    expect(actionable(plan(desired, applyPlan(p, aged)))).toHaveLength(0);
   });
 });

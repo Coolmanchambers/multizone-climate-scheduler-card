@@ -29,7 +29,7 @@ describe('runtime-lts pure helpers', () => {
     expect(s.getTime()).toBe(expected.getTime());
   });
 
-  it('normalizes epoch-ms and ISO starts, drops today, bad and negative rows, sorts oldest first, dedupes', () => {
+  it('normalizes epoch-ms and ISO starts, drops today (no end given), bad and negative rows, sorts oldest first, dedupes', () => {
     const rows = normalizeLtsRows(
       [
         { start: TODAY - 1 * DAY, max: 2.5 },
@@ -103,7 +103,9 @@ describe('fetchDailyRuntimeFromStatistics (adapter)', () => {
     expect(q.statistic_ids).toEqual([MIRROR]);
     expect(q.period).toBe('day');
     expect(q.types).toEqual(['max']);
-    expect(Date.parse(String(q.start_time))).toBe(ltsWindowStart(NOON, 30));
+    // two extra buckets: the running day is dropped, and a server whose midnight
+    // precedes the browser's starts its oldest wanted bucket before a 31-bucket window
+    expect(Date.parse(String(q.start_time))).toBe(ltsWindowStart(NOON, 32));
   });
 
   it('a recorder error is a failure, never "no statistics yet"', async () => {
@@ -168,5 +170,46 @@ describe('fetchDailyRuntimeFromStatistics (adapter)', () => {
   it('a core with no websocket is a failure', async () => {
     const res = await fetchDailyRuntimeFromStatistics(hassWith(undefined), MIRROR, 30, NOON);
     expect(res.ok).toBe(false);
+  });
+});
+
+describe('runtime-lts: finished-bucket rule and the 30-finished-days window (QA 2026-09-05)', () => {
+  it('a bucket is finished when its own end has passed, whatever the browser thinks "today" is', () => {
+    // HA buckets in ITS zone: pretend the server is 7 h behind the browser, so
+    // the server's running day starts 7 h before the browser's midnight.
+    const serverToday = TODAY - 7 * 3_600_000;
+    const rows = normalizeLtsRows(
+      [
+        { start: serverToday - DAY, end: serverToday, max: 3 }, // finished yesterday (server)
+        { start: serverToday, end: serverToday + DAY, max: 0.5 }, // running now: end > now
+      ],
+      TODAY,
+      NOON,
+    );
+    expect(rows).toEqual([{ day: serverToday - DAY, hours: 3 }]);
+  });
+  it('without end (older cores) the browser-local rule applies', () => {
+    expect(normalizeLtsRows([{ start: TODAY - DAY, max: 1 }, { start: TODAY, max: 1 }], TODAY, NOON)).toEqual([
+      { day: TODAY - DAY, hours: 1 },
+    ]);
+  });
+  it('the adapter returns up to 30 FINISHED days from a 31-bucket window, never 29', async () => {
+    const MIRROR = 'sensor.climate_studio_runtime_mirror';
+    const buckets: Array<{ start: number; end: number; max: number }> = [];
+    for (let i = 32; i >= 0; i--) {
+      const start = TODAY - i * DAY;
+      buckets.push({ start, end: start + DAY, max: 1 + (i % 3) });
+    }
+    const hass = hassWith(async (msg) =>
+      msg.type === 'recorder/get_statistics_metadata' ? [{ statistic_id: MIRROR }] : { [MIRROR]: buckets },
+    );
+    const res = await fetchDailyRuntimeFromStatistics(hass, MIRROR, 30, NOON);
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.rows).toHaveLength(30);
+      expect(res.rows[res.rows.length - 1]!.day).toBe(TODAY - DAY); // yesterday is the last finished day
+      expect(res.rows[0]!.day).toBe(TODAY - 30 * DAY);
+      expect(res.rows.some((r) => r.day === TODAY)).toBe(false);
+    }
   });
 });

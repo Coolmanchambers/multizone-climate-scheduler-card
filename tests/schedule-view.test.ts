@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
+import type { TimeRange } from '../src/lib/schedule-ranges';
 import {
   rangesToDayBlocks,
+  coalesceRanges,
+  draftsChangeWeek,
   detectSets,
   currentBlockAt,
   nextBlockAfter,
@@ -249,5 +252,68 @@ describe('editBlockInSet time-collision guard (QA-R A1-5)', () => {
     expect(b.time).toBe('14:00');
     expect(b.cool_temp).toBe(75);
     for (const r of edited.monday!) expect(r.from).not.toBe(r.to);
+  });
+});
+
+describe('backlog 52: schedule comparison (QA 2026-09-05: edited days raw, untouched days normalised)', () => {
+  const r = (from: string, to: string, block: string, cool: number): TimeRange => ({
+    from,
+    to,
+    data: { block, mode: 'cool', cool_temp: cool },
+  });
+  // As HA's native editor can store it: Wake split at 08:00 with the same
+  // data on both sides, plus the overnight head every real week carries.
+  const stored: Week = {
+    monday: [
+      r('00:00:00', '06:00:00', 'Sleep', 72),
+      r('06:00:00', '08:00:00', 'Wake', 76),
+      r('08:00:00', '22:00:00', 'Wake', 76),
+      r('22:00:00', '24:00:00', 'Sleep', 72),
+    ],
+  };
+  const merged = [
+    { time: '06:00', name: 'Wake', mode: 'cool' as const, cool_temp: 76, heat_temp: null },
+    { time: '22:00', name: 'Sleep', mode: 'cool' as const, cool_temp: 72, heat_temp: null },
+  ];
+
+  it('coalesceRanges merges touching ranges with identical data only', () => {
+    expect(coalesceRanges([r('06:00:00', '08:00:00', 'Wake', 76), r('08:00:00', '12:00:00', 'Wake', 76)])).toEqual([
+      r('06:00:00', '12:00:00', 'Wake', 76),
+    ]);
+    expect(coalesceRanges([r('06:00:00', '08:00:00', 'Wake', 76), r('08:00:00', '12:00:00', 'Wake', 78)])).toHaveLength(2);
+    expect(coalesceRanges([r('06:00:00', '08:00:00', 'Wake', 76), r('09:00:00', '12:00:00', 'Wake', 76)])).toHaveLength(2);
+  });
+
+  it('an UNTOUCHED drafted day that only differs by the split reads as unchanged', () => {
+    const det = detectSets(stored);
+    const key = Object.keys(det.sets)[0]!;
+    // drafted by a granularity switch, not edited -> no edited keys
+    expect(draftsChangeWeek(stored, det, new Map([[key, merged]]))).toBe(false);
+  });
+
+  it('an untouched draft of a stored day held in a different ORDER reads as unchanged', () => {
+    const unsorted: Week = { monday: [stored.monday![1]!, stored.monday![2]!, stored.monday![3]!, stored.monday![0]!] };
+    const det = detectSets(unsorted);
+    const key = Object.keys(det.sets)[0]!;
+    expect(draftsChangeWeek(unsorted, det, new Map([[key, rangesToDayBlocks(unsorted.monday!)]]))).toBe(false);
+  });
+
+  it('the SAME merged draft on an EDITED day is a real change (the user removed the redundant block): saveable', () => {
+    const det = detectSets(stored);
+    const key = Object.keys(det.sets)[0]!;
+    expect(draftsChangeWeek(stored, det, new Map([[key, merged]]), [key])).toBe(true);
+    // and moving the redundant block is a change too
+    const moved = rangesToDayBlocks(stored.monday!).map((b) => (b.time === '08:00' ? { ...b, time: '10:00' } : b));
+    expect(draftsChangeWeek(stored, det, new Map([[key, moved]]), [key])).toBe(true);
+    // while an edited day whose blocks equal the stored ones is not
+    expect(draftsChangeWeek(stored, det, new Map([[key, rangesToDayBlocks(stored.monday!)]]), [key])).toBe(false);
+  });
+
+  it('a temperature edit is a change with or without the edited flag', () => {
+    const det = detectSets(stored);
+    const key = Object.keys(det.sets)[0]!;
+    const edited = merged.map((b, i) => (i === 0 ? { ...b, cool_temp: 74 } : b));
+    expect(draftsChangeWeek(stored, det, new Map([[key, edited]]))).toBe(true);
+    expect(draftsChangeWeek(stored, det, new Map([[key, edited]]), [key])).toBe(true);
   });
 });
