@@ -362,17 +362,36 @@ export class MockHass implements HassLike {
     }
     if (t === 'recorder/statistics_during_period') {
       const ids = (msg.statistic_ids as string[]) ?? [];
-      const out: Record<string, Array<{ start: number; max: number }>> = {};
+      const out: Record<string, Array<{ start: number; end: number; max: number }>> = {};
       const today = new Date();
       today.setHours(0, 0, 0, 0);
       // Enough days for the 30-day chart to look like one (42b); deliberately
       // short of 30 so the 'statistics begin' caption renders in the harness.
-      const vals = [9.5, 10.25, 11.5, 9.5, 9.25, 9.5, 8, 7.75, 10, 11, 12.25, 9, 6.5, 7, 8.25, 9.75, 10.5, 11, 9.5, 8.5];
+      // Index 0 is yesterday. Day 3 back is a QUIET day (0.25 h) after a busy
+      // one: with the real mirror its hour-0 bucket still holds the previous
+      // day's total (backlog 59), which is exactly what the buckets below
+      // reproduce - a day-period read would draw it as 9.5.
+      const vals = [9.5, 10.25, 11.5, 0.25, 9.5, 9.5, 8, 7.75, 10, 11, 12.25, 9, 6.5, 7, 8.25, 9.75, 10.5, 11, 9.5, 8.5];
+      const period = String(msg.period ?? 'day');
       for (const id of ids) {
-        out[id] = vals.map((v, i) => ({
-          start: today.getTime() - (i + 1) * 86400000,
-          max: v,
-        }));
+        const rows: Array<{ start: number; end: number; max: number }> = [];
+        vals.forEach((v, i) => {
+          const dayStart = new Date(today);
+          dayStart.setDate(dayStart.getDate() - (i + 1));
+          const dayEnd = new Date(dayStart);
+          dayEnd.setDate(dayEnd.getDate() + 1);
+          if (period !== 'hour') {
+            rows.push({ start: dayStart.getTime(), end: dayEnd.getTime(), max: v });
+            return;
+          }
+          const carry = vals[i + 1] ?? 0;
+          for (let s = dayStart.getTime(), h = 0; s < dayEnd.getTime(); s += 3_600_000, h++) {
+            // Hour 0 carries yesterday's total; the rest climb to the day's own total by 20:00.
+            const own = Math.min(v, (h / 20) * v);
+            rows.push({ start: s, end: s + 3_600_000, max: h === 0 ? Math.max(carry, own) : own });
+          }
+        });
+        out[id] = rows.sort((a, b) => a.start - b.start);
       }
       return out;
     }

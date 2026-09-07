@@ -4,6 +4,31 @@ All notable changes to the Multi-Zone Climate Scheduler Card are documented here
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **Dayparts have an end time and can run past midnight.** A daypart row is now from → to →
+  room. Leave "to" blank and it runs until the next daypart starts, as before, so existing rows
+  load and save unchanged. Set a "to" earlier than its "from" and the daypart runs overnight:
+  one row covers 19:00 → 06:00, where it used to take three (00:00 room, 06:00 Thermostat,
+  19:00 room). It is stored as the two ranges the schedule helper needs and loads back as the
+  one row. Any stretch of the day with no daypart is normal scheduling. Two dayparts covering
+  the same minute are refused with a message that names both, and nothing is written.
+- **The 30-day runtime view has numbers.** An hour axis with three faint gridlines (0, the
+  middle, and a round ceiling at or above the month's busiest day), a dashed line at the
+  30-day average, and a tap on any column shows that day's value ("Sep 4 · 5¼ hr"), one at a
+  time - touch screens have no hover, so the tooltip alone left the values desktop-only.
+
+### Fixed
+- **The 30-day view no longer over-reports a quiet day that follows a busy one.** The runtime
+  mirror resets shortly after midnight, and Home Assistant's statistics count the value standing
+  at the start of a bucket, so the first bucket of every day carried the previous day's total. A
+  day's maximum could therefore never fall below the day before it: a quiet day after a busy one
+  drew as the busy one. The view now reads hourly statistics and takes each day's maximum over
+  the buckets from 01:00 onward (the day's own total lives in its last bucket; the first hour is
+  the only carry). This is retroactive - the data was always there - and it costs about 24 rows
+  a day, ~770 for the window.
+
 ## [0.7.8] - 2026-09-06
 
 ### Added

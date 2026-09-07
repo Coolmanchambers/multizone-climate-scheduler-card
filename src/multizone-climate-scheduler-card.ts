@@ -48,7 +48,9 @@ import {
   type DailyRuntimeDay,
 } from './lib/segments';
 import { computeVerdict } from './lib/verdict';
-import { summarizeLts } from './lib/runtime-lts';
+import { summarizeLts, niceCeiling } from './lib/runtime-lts';
+import { rowsToDayRanges, dayRangesToRows, weekFromDayRanges } from './lib/dayparts';
+import type { DaypartRow, DaypartRange } from './lib/dayparts';
 import {
   resolveTheme,
   serializeCustomTheme,
@@ -255,6 +257,8 @@ export class MzcsCard extends LitElement {
   @state() private _rt30?: LtsResult;
   private _rt30LoadedFor?: string;
   private _rt30LoadedDay?: number;
+  /** Day key of the tapped 30-day column (its value bubble), one at a time (backlog 60). */
+  @state() private _rt30Sel?: number;
   /**
    * Runtime reads are stored as ONE discriminated value each, not as a data
    * field beside an error field. The paired form let three code paths clear one
@@ -1876,6 +1880,7 @@ export class MzcsCard extends LitElement {
       this._rt30LoadedFor = mirrorId;
       this._rt30LoadedDay = dayKey;
       this._rt30 = undefined;
+      this._rt30Sel = undefined;
       queueMicrotask(() =>
         void fetchDailyRuntimeFromStatistics(hass, mirrorId, 30).then((d) => {
           // Zone switched or the day rolled while in flight: drop the stale answer.
@@ -1916,20 +1921,54 @@ export class MzcsCard extends LitElement {
         Statistics exist but no complete day yet - the first full day appears after midnight.
       </p>`;
     }
-    const scale = Math.max(summary.max, 1);
+    // Backlog 60: an hour axis (three gridlines, labelled 0 / mid / a round
+    // ceiling at or above the month's max), a dashed average line, and a
+    // tap-a-column value bubble - touch has no hover, so the title tooltip
+    // alone left the numbers desktop-only. Columns scale to the CEILING so the
+    // top label is honest about what a full-height column means.
+    const ceiling = niceCeiling(summary.max);
+    const pct = (h: number) => Math.max(0, Math.min(100, (h / ceiling) * 100));
     const fmtDay = (t: number) =>
       new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    const count = res.rows.length;
+    const selIdx = this._rt30Sel === undefined ? -1 : res.rows.findIndex((r) => r.day === this._rt30Sel);
+    const sel = selIdx >= 0 ? res.rows[selIdx] : undefined;
+    // Keep the bubble inside the card: hug the left edge for the first few
+    // columns, the right edge for the last few, centre otherwise.
+    const bubbleAlign = selIdx < 0 ? '' : selIdx < 4 ? 'left' : selIdx > count - 5 ? 'right' : 'center';
     return html`
-      <div class="cols" role="img" aria-label="Daily runtime, last ${summary.count} days">
-        ${res.rows.map(
-          (r) => html`<span
-            class="col"
-            title="${fmtDay(r.day)}: ${formatHoursQuarter(r.hours)}"
-            style="height: ${Math.max(6, (r.hours / scale) * 64).toFixed(0)}px"
-          ></span>`,
-        )}
+      <div class="chart30">
+        ${sel
+          ? html`<div
+              class="bubble30 ${bubbleAlign}"
+              style="left: calc((100% - 30px) * ${((selIdx + 0.5) / Math.max(count, 1)).toFixed(4)})"
+              role="status"
+            >
+              ${fmtDay(sel.day)} · ${formatHoursQuarter(sel.hours)}
+            </div>`
+          : nothing}
+        <div class="cols" role="group" aria-label="Daily runtime, last ${summary.count} days - tap a column for its value">
+          <span class="gl" style="bottom: 100%"><i>${formatHoursQuarter(ceiling)}</i></span>
+          <span class="gl" style="bottom: 50%"><i>${formatHoursQuarter(ceiling / 2)}</i></span>
+          <span class="gl base" style="bottom: 0"><i>0</i></span>
+          <span
+            class="avg30"
+            style="bottom: ${pct(summary.avg).toFixed(1)}%"
+            aria-hidden="true"
+          ></span>
+          ${res.rows.map(
+            (r) => html`<button
+              class="col ${this._rt30Sel === r.day ? 'sel' : ''}"
+              title="${fmtDay(r.day)}: ${formatHoursQuarter(r.hours)}"
+              aria-label="${fmtDay(r.day)}: ${formatHoursQuarter(r.hours)}"
+              aria-pressed=${this._rt30Sel === r.day ? 'true' : 'false'}
+              style="height: ${Math.max(6, (pct(r.hours) / 100) * 64).toFixed(0)}px"
+              @click=${() => (this._rt30Sel = this._rt30Sel === r.day ? undefined : r.day)}
+            ></button>`,
+          )}
+        </div>
       </div>
-      <div class="axis">
+      <div class="axis axis30">
         <span>${fmtDay(summary.first)}</span>
         <span>${fmtDay(summary.last)}</span>
       </div>
@@ -2392,10 +2431,10 @@ export class MzcsCard extends LitElement {
   // The long-term half: which room matters by time of day. Stored in the
   // provisioned sensor_schedule (same blocks all 7 days, block data
   // {sensor: entity | 'thermostat'}); the steering automation's daypart pilot
-  // consumes it. Kept deliberately lean: start time + target per row.
+  // consumes it. Kept deliberately lean: from / to / target per row.
 
   @state() private _dpZone?: string;
-  @state() private _dpRows?: Array<{ time: string; sensor: string }>;
+  @state() private _dpRows?: DaypartRow[];
   @state() private _dpSaving = false;
   @state() private _dpError?: string;
   @state() private _dpNonUniform = false;
@@ -2430,10 +2469,9 @@ export class MzcsCard extends LitElement {
     try {
       const item = await this._fetchDaypartItem(slug);
       const day = (d: string) => JSON.stringify(item[d] ?? []);
-      const monday = (item.monday ?? []) as Array<{ from?: string; data?: { sensor?: string } }>;
-      const rows = monday
-        .map((b) => ({ time: String(b.from ?? '00:00:00').slice(0, 5), sensor: b.data?.sensor ?? 'thermostat' }))
-        .sort((a, b) => a.time.localeCompare(b.time));
+      // Backlog 61: a 00:00-x + y-24:00 pair of the same room loads as ONE
+      // wrapping row (y -> x); every other range keeps its own end.
+      const rows = dayRangesToRows((item.monday ?? []) as Array<Partial<DaypartRange>>);
       if (this._dpZone !== slug) return; // user moved on - discard
       this._dpRows = rows;
       // QA finding 3: saving stamps these rows onto EVERY day. If the days
@@ -2449,20 +2487,17 @@ export class MzcsCard extends LitElement {
 
   private async _saveDayparts(slug: string): Promise<void> {
     if (!this.hass || !this._dpRows) return;
-    const rows = [...this._dpRows].sort((a, b) => a.time.localeCompare(b.time));
-    if (new Set(rows.map((r) => r.time)).size !== rows.length) {
-      this._dpError = 'Two dayparts start at the same time - give each its own start.';
+    // Backlog 61: a blank "to" runs until the next daypart (the last to
+    // midnight); a "to" before its "from" wraps past midnight and is stored as
+    // two ranges; gaps are unmapped; an overlap is refused here, before any
+    // write. An empty list clears the schedule (pilot inert).
+    let week: Record<string, unknown>;
+    try {
+      week = weekFromDayRanges(rowsToDayRanges(this._dpRows));
+    } catch (e) {
+      this._dpError = errorText(e);
       return;
     }
-    // Contiguous by construction: each daypart runs to the next one's start,
-    // the last to midnight. An empty list clears the schedule (pilot inert).
-    const ranges = rows.map((r, i) => ({
-      from: `${r.time}:00`,
-      to: i + 1 < rows.length ? `${rows[i + 1]!.time}:00` : '24:00:00',
-      data: { sensor: r.sensor },
-    }));
-    const week: Record<string, unknown> = {};
-    for (const d of ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']) week[d] = ranges;
     this._dpSaving = true;
     this._dpError = undefined;
     try {
@@ -2509,12 +2544,15 @@ export class MzcsCard extends LitElement {
           </div>
           ${!open
             ? nothing
-            : this._dpError
+            : this._dpError && !this._dpRows
               ? html`<p class="steerrefusal">${this._dpError}</p>`
               : !this._dpRows
                 ? html`<p class="muted pad">Loading…</p>`
                 : html`
                   <div class="dprows">
+                    ${this._dpError
+                      ? html`<p class="steerrefusal">${this._dpError}</p>`
+                      : nothing}
                     ${this._dpNonUniform
                       ? html`<p class="steerrefusal">
                           This schedule currently differs between days (edited outside the card).
@@ -2524,15 +2562,33 @@ export class MzcsCard extends LitElement {
                     ${this._dpRows.map(
                       (row, i) => html`
                         <div class="dprow">
-                          <input
-                            type="time"
-                            .value=${row.time}
-                            @change=${(e: Event) => {
-                              const rows = [...this._dpRows!];
-                              rows[i] = { ...rows[i]!, time: (e.target as HTMLInputElement).value || '00:00' };
-                              this._dpRows = rows;
-                            }}
-                          />
+                          <span class="dptimes">
+                            <input
+                              type="time"
+                              class="dpfrom"
+                              title="From"
+                              .value=${row.from}
+                              @change=${(e: Event) => {
+                                const rows = [...this._dpRows!];
+                                rows[i] = { ...rows[i]!, from: (e.target as HTMLInputElement).value || '00:00' };
+                                this._dpRows = rows;
+                              }}
+                            />
+                            <span class="dparrow" aria-hidden="true">→</span>
+                            <input
+                              type="time"
+                              class="dpto"
+                              title="To - leave blank to run until the next daypart"
+                              .value=${row.to ?? ''}
+                              @change=${(e: Event) => {
+                                const rows = [...this._dpRows!];
+                                const v = (e.target as HTMLInputElement).value;
+                                const { to: _drop, ...rest } = rows[i]!;
+                                rows[i] = v ? { ...rest, to: v } : rest;
+                                this._dpRows = rows;
+                              }}
+                            />
+                          </span>
                           <select
                             @change=${(e: Event) => {
                               const rows = [...this._dpRows!];
@@ -2561,7 +2617,7 @@ export class MzcsCard extends LitElement {
                       <button
                         class="chip"
                         @click=${() =>
-                          (this._dpRows = [...(this._dpRows ?? []), { time: '06:00', sensor: 'thermostat' }])}
+                          (this._dpRows = [...(this._dpRows ?? []), { from: '06:00', sensor: 'thermostat' }])}
                       >
                         Add daypart
                       </button>
@@ -2574,9 +2630,14 @@ export class MzcsCard extends LitElement {
                       </button>
                     </div>
                     <p class="muted" style="font-size:10px;margin:6px 0 0;">
-                      Each daypart runs until the next one starts; the last runs to midnight.
-                      "Thermostat" means normal scheduling for that stretch. The same rows apply
-                      to every day of the week. Takes effect within a few minutes of saving.
+                      Each row is from → to → room. Leave "to" blank and the daypart runs until
+                      the next one starts (the last runs to midnight). A "to" earlier than its
+                      "from" runs overnight, past midnight - one row covers 19:00 → 06:00 (a "to"
+                      of exactly 00:00 means until midnight, same as leaving it blank). Any
+                      stretch of the day with no daypart is normal scheduling, and so is a row
+                      set to "Thermostat". Two dayparts cannot cover the same minute; Save says so
+                      and writes nothing. The same rows apply to every day of the week. Takes
+                      effect within a few minutes of saving.
                     </p>
                   </div>
                 `}
@@ -3822,6 +3883,76 @@ export class MzcsCard extends LitElement {
       background: var(--mzcs-accent);
       display: block;
     }
+    /* Backlog 60: the 30-day chart's axis, average line and value bubble. */
+    .chart30 {
+      position: relative;
+      padding-top: 20px;
+    }
+    .chart30 .cols {
+      position: relative;
+      padding-right: 30px;
+      min-width: 0;
+    }
+    .chart30 button.col {
+      border: 0;
+      padding: 0;
+      margin: 0;
+      min-width: 2px;
+      cursor: pointer;
+      font: inherit;
+    }
+    .chart30 button.col.sel {
+      background: var(--mzcs-text);
+    }
+    .chart30 .gl {
+      position: absolute;
+      left: 0;
+      right: 0;
+      border-top: 1px dashed var(--mzcs-border);
+      pointer-events: none;
+    }
+    .chart30 .gl.base {
+      border-top-style: solid;
+    }
+    .chart30 .gl i {
+      position: absolute;
+      right: 0;
+      top: -6px;
+      font-style: normal;
+      font-size: 9px;
+      line-height: 12px;
+      color: var(--mzcs-text-dim);
+      white-space: nowrap;
+    }
+    .chart30 .avg30 {
+      position: absolute;
+      left: 0;
+      right: 30px;
+      border-top: 2px dashed var(--mzcs-text-dim);
+      opacity: 0.9;
+      pointer-events: none;
+    }
+    .bubble30 {
+      position: absolute;
+      top: 0;
+      font-size: 11px;
+      line-height: 16px;
+      padding: 0 6px;
+      border-radius: 8px;
+      background: var(--mzcs-text);
+      color: var(--mzcs-bg);
+      white-space: nowrap;
+      pointer-events: none;
+    }
+    .bubble30.center {
+      transform: translateX(-50%);
+    }
+    .bubble30.right {
+      transform: translateX(-100%);
+    }
+    .axis30 {
+      padding-right: 30px;
+    }
     .pillrow {
       display: flex;
       align-items: center;
@@ -4172,6 +4303,25 @@ export class MzcsCard extends LitElement {
       border: 1px solid var(--mzcs-border);
       border-radius: 6px;
       padding: 4px 6px;
+      min-width: 0;
+    }
+    /* Backlog 61: from -> to -> room. The two times stay on one line; the room
+       select (with its remove button) wraps under them at 300 px. */
+    .dprow {
+      flex-wrap: wrap;
+    }
+    .dptimes {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex: 0 0 auto;
+    }
+    .dprow select {
+      flex: 1 1 120px;
+    }
+    .dparrow {
+      color: var(--mzcs-text-dim);
+      font-size: 12px;
     }
     .cfgcallout {
       background: var(--mzcs-surface);

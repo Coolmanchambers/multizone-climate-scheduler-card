@@ -86,8 +86,8 @@ or you want the card to control equipment directly (it never does — automation
 
 | Visual schedule editor | Runtime history |
 |---|---|
-| <img src="docs/schedule.png" alt="Schedule editor with Every day, Weekday-Weekend and Individual days chips above colored temperature strips for weekdays and weekend" width="380"> | <img src="docs/runtime.png" alt="Runtime drawer showing daily HVAC runtime for the recent days the recorder holds, the oldest day marked as partial" width="380"> |
-| Colored temperature strips per season. Tap a block to edit it. Switch between one schedule for every day, weekday/weekend, or all seven days. | Daily runtime per zone: the last 10 days from your recorder, with a tap on any day for its individual run segments and setpoint changes, or 30 days from long-term statistics, which keep growing beyond the recorder's purge window. |
+| <img src="docs/schedule.png" alt="Schedule editor with Every day, Weekday-Weekend and Individual days chips above colored temperature strips for weekdays and weekend" width="380"> | <img src="docs/runtime.png" alt="Runtime drawer in its 30-day view: one column per day from long-term statistics, an hour axis with three gridlines, a dashed average line, and the 30-day average and maximum below" width="380"> |
+| Colored temperature strips per season. Tap a block to edit it. Switch between one schedule for every day, weekday/weekend, or all seven days. | Daily runtime per zone: the last 10 days from your recorder, with a tap on any day for its individual run segments and setpoint changes, or 30 days from long-term statistics, which keep growing beyond the recorder's purge window - with an hour axis, the 30-day average as a dashed line, and a tap on any column for that day's value. |
 
 | Change-set preview | Managed objects |
 |---|---|
@@ -426,9 +426,12 @@ Worth knowing:
   disabled zone or an active standby preset disables Start with the reason shown. Disabling a
   zone mid-override cancels it - the kill switch outranks everything.
 - **Room by time of day (dayparts).** On the settings Zones tab you can map stretches of the
-  day to rooms ("nights follow the bedroom"). During such a daypart the zone steers its
-  scheduled setpoint to that room continuously. A manual override from the main screen always
-  wins until it expires, then the daypart resumes.
+  day to rooms ("nights follow the bedroom"). Each row is from → to → room. Leave "to" blank
+  and the daypart runs until the next one starts; set a "to" earlier than its "from" and it
+  runs overnight, so one row covers 19:00 → 06:00. Any stretch with no daypart is normal
+  scheduling, and two dayparts cannot cover the same minute (Save says so and writes nothing).
+  During a daypart the zone steers its scheduled setpoint to that room continuously. A manual
+  override from the main screen always wins until it expires, then the daypart resumes.
 - Tunables (band, max offset, default duration) live on the settings **Tuning** tab.
 
 ### Removing the card does NOT remove what it created

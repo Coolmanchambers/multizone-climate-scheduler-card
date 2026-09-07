@@ -463,7 +463,7 @@ export async function fetchDailyRuntimeFromHistory(
   }
 }
 
-import { ltsWindowStart, localDayStart, normalizeLtsRows } from './lib/runtime-lts';
+import { ltsWindowStart, normalizeHourlyLtsRows } from './lib/runtime-lts';
 import type { LtsDay } from './lib/runtime-lts';
 
 /**
@@ -480,11 +480,14 @@ export type LtsResult =
 /**
  * Daily runtime for the last `days` FINISHED days from the runtime MIRROR's
  * long-term statistics (backlog 42b). Day = that day's statistics max, because
- * the mirror copies runtime_today, which climbs from 0 at midnight. The
- * current bucket is excluded (it is "so far"; the drawer header shows it
- * live), so one extra bucket is requested and the result is capped at `days`
- * - asking for exactly `days` buckets could only ever yield `days - 1`
- * finished ones (QA 2026-09-05).
+ * the mirror copies runtime_today, which climbs from 0 at midnight - read as
+ * HOURLY buckets with the first hour of each day left out, because that
+ * bucket carries the previous day's total across midnight (backlog 59; see
+ * normalizeHourlyLtsRows). ~24 rows per day, ~770 per 30-day window. The
+ * running day is excluded (it is "so far"; the drawer header shows it live),
+ * so one extra day is requested and the result is capped at `days` - asking
+ * for exactly `days` days could only ever yield `days - 1` finished ones
+ * (QA 2026-09-05).
  */
 export async function fetchDailyRuntimeFromStatistics(
   hass: HassLike,
@@ -516,10 +519,11 @@ export async function fetchDailyRuntimeFromStatistics(
       // bucket start before the window (QA 2026-09-05 round 2: 29 days).
       start_time: new Date(ltsWindowStart(nowMs, days + 2)).toISOString(),
       statistic_ids: [mirrorSensorId],
-      period: 'day',
+      period: 'hour',
       types: ['max'],
     })) as Record<string, Array<{ start?: number | string | null; end?: number | string | null; max?: number | null }>> | null;
-    const rows = normalizeLtsRows(res?.[mirrorSensorId] ?? [], localDayStart(nowMs), nowMs).slice(-days);
+    // Days and the carry bucket are judged in the SERVER's zone (backlog 59).
+    const rows = normalizeHourlyLtsRows(res?.[mirrorSensorId] ?? [], nowMs, hass.config?.time_zone).slice(-days);
     if (rows.length > 0) statsKnown = true;
     if (metaError !== undefined && rows.length === 0) {
       // Neither proof arrived: unknown, not empty.

@@ -244,9 +244,11 @@ added 0.7.5 by maintainer decision 2026-08-30, the original reservation had nowh
 `input_number.climate_steer_min_setpoint` (68), `input_number.climate_steer_max_setpoint` (85),
 `input_number.climate_steer_max_offset` (5).
 **Sensor schedule:** per zone, `schedule.climate_<zone>_sensor_schedule` - blocks identical
-across all 7 days, block data `{sensor: <entity_id> | "thermostat"}`; each daypart runs to the
-next one's start, the last to midnight; an empty schedule means the pilot is inert. Edited on
-the settings Zones tab (start time + target per row).
+across all 7 days, block data `{sensor: <entity_id> | "thermostat"}`; ranges need not cover the
+whole day (an uncovered stretch is normal scheduling), and a daypart that runs past midnight is
+stored as two ranges (`from`-24:00 and 00:00-`to`); an empty schedule means the pilot is inert.
+Edited on the settings Zones tab (from / to / target per row; a blank "to" runs to the next
+row's start, the last to midnight).
 **Automation:** `climate_mzcs_steering` ("Climate: comfort steering") - the revert branch, the
 per-zone steer loop and the daypart pilot described above; created only under
 `features.steering`.
