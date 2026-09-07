@@ -167,7 +167,9 @@ re-asserts the current block if a transition was ever missed.
   and the anomaly alert. Everything else works without one, and the preview settles to
   all-Unchanged either way (the two outdoor sensors are simply not created until a weather
   entity exists).
-- **Optional:** temperature sensors per room, for the deviation chips.
+- **Optional:** temperature sensors per room, for the deviation chips (each room's distance
+  from the zone's setpoint; while comfort steering has the thermostat, from the scheduled
+  setpoint, and the steered room from its own target).
 
 ---
 

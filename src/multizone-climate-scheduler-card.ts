@@ -3658,6 +3658,17 @@ export class MzcsCard extends LitElement {
     ]);
     const steer = this._steeringFor(zone);
     const steerLabels = steer ? this._steerLabels(zone) : undefined;
+    // Deviation reference (maintainer, 2026-09-07): while an override runs,
+    // the thermostat's live setpoint is the pilot's commanded number - it
+    // drives the zone BELOW the target to pull one room in - and measuring
+    // every room against it painted the whole zone red (+6 on a 78 schedule
+    // with the Nest steered to 74). Rooms measure against what the zone is
+    // MEANT to be at, the scheduled block, and the steered room against its
+    // own override target. With no override running the live setpoint is
+    // that number already (the schedule, or the user's own hand change).
+    const scheduled = steer?.active ? this._scheduledSetpoint(zone) : null;
+    const targetRaw = steer?.active ? Number(hass.states[steer.targetId]?.state) : NaN;
+    const zoneRef = steer?.active ? (scheduled ?? setpoint) : setpoint;
     return html`
       <div class="rooms">
         ${sensors.map((rs) => {
@@ -3684,6 +3695,12 @@ export class MzcsCard extends LitElement {
           // matches an option of the generated select (sanitization included).
           const steerLabel = steerLabels?.get(rs.entity);
           const isSteering = Boolean(steer?.active && steerLabel != null && steer.label === steerLabel);
+          const devRef = isSteering && Number.isFinite(targetRaw) ? targetRaw : zoneRef;
+          const refTitle = !steer?.active
+            ? nothing
+            : isSteering
+              ? `Deviation from this room's override target (${devRef}°).`
+              : `Deviation from the zone's scheduled setpoint (${devRef}°) - the thermostat itself is being steered right now.`;
           const sheetOpen =
             steer && this._steerSheet && this._steerSheet.zone === steer.slug && this._steerSheet.room === rs.entity;
           // A stale/unreadable sensor refuses to START an override (spec §4) -
@@ -3716,7 +3733,7 @@ export class MzcsCard extends LitElement {
                 </button>`
             : nothing;
           const row =
-            r.temp == null || setpoint == null || r.stale
+            r.temp == null || devRef == null || r.stale
               ? html`
                   <div
                     class="room ${isSteering ? 'steering' : ''}"
@@ -3742,8 +3759,9 @@ export class MzcsCard extends LitElement {
                     <span class="rname">${r.name}</span>
                     <span>
                       ${steerChip}${age}<span
-                        class="badge ${deviationColor(Math.round(r.temp - setpoint), greenMax, amberMax)}"
-                        >${formatDelta(Math.round(r.temp - setpoint))}</span
+                        class="badge ${deviationColor(Math.round(r.temp - devRef), greenMax, amberMax)}"
+                        title=${refTitle}
+                        >${formatDelta(Math.round(r.temp - devRef))}</span
                       >
                       <span class="rtemp">${formatRoomTemp(r.temp)}°</span>
                     </span>

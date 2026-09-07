@@ -130,6 +130,15 @@ describe('C4/C7: steering unit gate, block-name bound, setConfig resets', () => 
     const sched = bodyOf('private _scheduledSetpoint');
     expect(sched).toContain('holidayRowsInUse(src) && twin != null && twin.attributes.block != null');
     expect(sched).toContain('Number(a.cool_temp ?? a.heat_temp)');
+    // 0.7.15 (maintainer): the deviation chips measure against the scheduled
+    // setpoint while the zone is being steered (the steered room against its
+    // own target), never against the pilot's commanded number.
+    const rooms = bodyOf('private _renderRooms');
+    expect(rooms).toContain('const zoneRef = steer?.active ? (scheduled ?? setpoint) : setpoint;');
+    expect(rooms).toContain('const devRef = isSteering && Number.isFinite(targetRaw) ? targetRaw : zoneRef;');
+    expect(rooms).toContain('deviationColor(Math.round(r.temp - devRef), greenMax, amberMax)');
+    expect(rooms).toContain('formatDelta(Math.round(r.temp - devRef))');
+    expect(rooms).not.toContain('Math.round(r.temp - setpoint)');
     const setSource = bodyOf('private async _setHolidaySource');
     expect(setSource).toContain('!this._confirmLeaveCustom(zone, source)');
     const editor = readFileSync(new URL('../src/editor.ts', import.meta.url), 'utf8');

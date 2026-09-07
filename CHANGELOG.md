@@ -4,6 +4,16 @@ All notable changes to the Multi-Zone Climate Scheduler Card are documented here
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.7.15] - 2026-09-07
+
+### Fixed
+- **Room deviation chips no longer turn red because the zone is being steered.** While an
+  override runs, the steering pilot drives the thermostat below the target to pull one room
+  in, and the chips were measuring every room against that commanded number - a 78 zone
+  steered to 74 showed +6 on every room. Rooms now measure against the zone's scheduled
+  setpoint while steering is active, and the steered room against its own override target.
+  The chip's tooltip says which. With no override running nothing changes. Card only.
+
 ## [0.7.14] - 2026-09-07
 
 ### Fixed
