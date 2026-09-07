@@ -4,7 +4,7 @@ All notable changes to the Multi-Zone Climate Scheduler Card are documented here
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.7.10] - 2026-09-07
 
 ### Added
 - **Pick which rows an off-peak holiday follows, per zone.** Until now a holiday ran the rows of
