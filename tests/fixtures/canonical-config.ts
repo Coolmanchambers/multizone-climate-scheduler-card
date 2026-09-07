@@ -73,7 +73,15 @@ export const CANONICAL_ZONES = [
 
 export interface FixtureOverrides {
   prefix?: string;
-  zones?: Array<{ entity: string; name: string; room_sensors?: unknown; power_entity?: string }>;
+  units?: 'F' | 'C';
+  zones?: Array<{
+    entity: string;
+    name: string;
+    room_sensors?: unknown;
+    power_entity?: string;
+    guard_entity?: string;
+    running?: { power_w?: number; delta_deg?: number; trend_rate?: number };
+  }>;
   seasons?: ProvisionSeason[];
   weather_entity?: string;
   features?: {
@@ -84,6 +92,7 @@ export interface FixtureOverrides {
     off_peak_entity?: string;
     off_peak_offset?: number;
     steering?: boolean;
+    run_trend_minutes?: number;
   };
 }
 
@@ -125,6 +134,7 @@ export function canonicalInput(overrides: FixtureOverrides = {}): ProvisionInput
   return provisionInputFromConfig(
     {
       prefix: overrides.prefix,
+      units: overrides.units,
       zones,
       seasons,
       weather_entity: overrides.weather_entity,
@@ -150,6 +160,7 @@ export function signaturesFor(input: ProvisionInput): Record<string, string> {
     resolveEcoPreset(input.features),
     resolveOffPeak(input.features)?.entity ?? null,
     input.features.steering,
+    input.units,
   );
 }
 
@@ -168,13 +179,13 @@ function generatedPayloads(input: ProvisionInput): Record<string, Record<string,
       input.features.steering,
     ),
     [`${input.prefix}_mzcs_watchdog`]: watchdogAutomation(input.prefix),
-    [`${input.prefix}_mzcs_runtime_learning`]: learningAutomation(input.prefix, refs),
+    [`${input.prefix}_mzcs_runtime_learning`]: learningAutomation(input.prefix, refs, input.units),
     [`${input.prefix}_mzcs_runtime_alert`]: runtimeAlertAutomation(input.prefix, refs),
   };
   // Mirrors automationSignatures: the steering generator exists in the map
   // exactly when the feature is on.
   if (input.features.steering) {
-    out[`${input.prefix}_mzcs_steering`] = steeringAutomation(input.prefix, refs, input.seasons, preset);
+    out[`${input.prefix}_mzcs_steering`] = steeringAutomation(input.prefix, refs, input.seasons, preset, offPeak, input.units);
   }
   for (const z of refs) {
     out[`${input.prefix}_mzcs_fan_timer_${z.slug}`] = fanAutomation(input.prefix, z, input.features.fan_guard);
@@ -306,7 +317,37 @@ export const VARIANTS: Array<{
       ],
     },
     affects: [],
-    note: 'Item 29: a zone power sensor reaches ONLY the running sensor creation meta - no automation may move, and the differ-compared spec is unchanged.',
+    note: 'Item 29 + 66: a zone power sensor reaches the running sensor creation meta and adds the trend helper + the three running tunables - no automation may move.',
+  },
+  {
+    name: 'power-heuristic-overrides',
+    overrides: {
+      zones: [
+        {
+          entity: 'climate.zone_one',
+          name: 'Zone One',
+          power_entity: 'sensor.zone_one_power',
+          running: { power_w: 250, delta_deg: 2, trend_rate: 1 },
+        },
+        CANONICAL_ZONES[1]!,
+        CANONICAL_ZONES[2]!,
+      ],
+      features: { run_trend_minutes: 30 },
+    },
+    affects: [],
+    note: 'Item 66: per-zone overrides and the trend window are creation-only meta (running sensor + trend helper) - the inventory matches the power-heuristic variant except for meta, and no automation moves.',
+  },
+  {
+    name: 'guard-entity',
+    overrides: {
+      zones: [
+        { entity: 'climate.zone_one', name: 'Zone One', guard_entity: 'input_boolean.zone_one_guard' },
+        CANONICAL_ZONES[1]!,
+        CANONICAL_ZONES[2]!,
+      ],
+    },
+    affects: ['climate_mzcs_engine'],
+    note: 'Item 44: a guard entity on one zone adds that row\'s guard key and ONE gate term to the engine; nothing else moves.',
   },
   {
     name: 'steering',
@@ -315,10 +356,25 @@ export const VARIANTS: Array<{
     note: 'Steering adds the override-timer gate term (and for_each key) to the engine, plus the NEW steering automation; the zone without room sensors provisions the objects but stays out of the steer loop.',
   },
   {
+    name: 'steering-off-peak',
+    overrides: {
+      zones: STEERING_ZONES,
+      features: { steering: true, off_peak_entity: 'binary_sensor.off_peak_today' },
+    },
+    affects: ['climate_mzcs_engine'],
+    note: 'Item 63: with BOTH features the engine gains the holiday resolution step + the steering gate term, and the steering automation (absent from the default) reads the resolved schedule too. Nothing else moves.',
+  },
+  {
     name: 'single-zone',
     overrides: { zones: [CANONICAL_ZONES[0]!] },
     affects: ['climate_mzcs_engine', 'climate_mzcs_runtime_learning', 'climate_mzcs_runtime_alert'],
     note: 'Zone set changes the three zone-loop automations. The watchdog and the surviving fan automation must NOT move.',
+  },
+  {
+    name: 'two-zones',
+    overrides: { zones: [CANONICAL_ZONES[0]!, CANONICAL_ZONES[1]!] },
+    affects: ['climate_mzcs_engine', 'climate_mzcs_runtime_learning', 'climate_mzcs_runtime_alert'],
+    note: 'Item 38 remainder: the shape between single and default. Only the three zone-loop automations move; the two surviving fan automations and the watchdog must NOT.',
   },
   {
     name: 'four-zones',
@@ -356,6 +412,18 @@ export const VARIANTS: Array<{
     },
     affects: ['climate_mzcs_engine'],
     note: 'A third season appears in the map and the triggers, and touches nothing else.',
+  },
+  {
+    name: 'celsius',
+    overrides: { units: 'C' },
+    affects: ['climate_mzcs_runtime_learning'],
+    note: 'Item 51: Celsius moves the learning fallback (cdd base 24) and the degree-valued helper specs/seeds; the engine, fans and watchdog must NOT move.',
+  },
+  {
+    name: 'celsius-steering-off-peak',
+    overrides: { units: 'C', zones: STEERING_ZONES, features: { steering: true, off_peak_entity: 'binary_sensor.off_peak_today' } },
+    affects: ['climate_mzcs_engine', 'climate_mzcs_runtime_learning'],
+    note: 'Item 51: with steering the Celsius band reaches the steering automation too (pilot bounds 10-35, clamp fallbacks 20/29/3); relative to the default only the engine (steering + off-peak terms) and learning move.',
   },
   {
     name: 'alternate-prefix',

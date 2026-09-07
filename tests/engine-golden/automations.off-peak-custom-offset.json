@@ -2,7 +2,7 @@
   "climate_mzcs_engine": {
     "id": "climate_mzcs_engine",
     "alias": "Climate: schedule engine",
-    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Applies the active season's schedule block to each ENABLED zone at block transitions. Per-zone applied-block markers mean manual changes and external raises HOLD until the next block; the 15-minute tick only recovers missed transitions. Zones stand down while their Eco preset is active. heat_cool blocks apply dual setpoints. On off-peak days (per the configured entity) applied setpoints shift toward comfort by the off-peak offset helper. [mzcs-sig:558184d5]",
+    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Applies the active season's schedule block to each ENABLED zone at block transitions. Per-zone applied-block markers mean manual changes and external raises HOLD until the next block; the 15-minute tick only recovers missed transitions. Zones stand down while their Eco preset is active. heat_cool blocks apply dual setpoints. On off-peak days (per the configured entity) applied setpoints shift toward comfort by the off-peak offset helper. A zone whose holiday-source select is not \"Weekday rows\" follows its holiday schedule as written instead, with no offset. [mzcs-sig:d1969552]",
     "mode": "queued",
     "max": 5,
     "triggers": [
@@ -14,7 +14,13 @@
           "schedule.climate_zone_two_summer",
           "schedule.climate_zone_two_winter",
           "schedule.climate_zone_three_summer",
-          "schedule.climate_zone_three_winter"
+          "schedule.climate_zone_three_winter",
+          "schedule.climate_zone_one_summer_holiday",
+          "schedule.climate_zone_one_winter_holiday",
+          "schedule.climate_zone_two_summer_holiday",
+          "schedule.climate_zone_two_winter_holiday",
+          "schedule.climate_zone_three_summer_holiday",
+          "schedule.climate_zone_three_winter_holiday"
         ],
         "alias": "Any zone schedule changed"
       },
@@ -60,35 +66,47 @@
               "zone": "zone_one",
               "climate": "climate.zone_one",
               "marker": "input_text.climate_zone_one_applied_block",
-              "enabled": "input_boolean.climate_zone_one_enabled"
+              "enabled": "input_boolean.climate_zone_one_enabled",
+              "holiday_source": "input_select.climate_zone_one_holiday_source"
             },
             {
               "zone": "zone_two",
               "climate": "climate.zone_two",
               "marker": "input_text.climate_zone_two_applied_block",
-              "enabled": "input_boolean.climate_zone_two_enabled"
+              "enabled": "input_boolean.climate_zone_two_enabled",
+              "holiday_source": "input_select.climate_zone_two_holiday_source"
             },
             {
               "zone": "zone_three",
               "climate": "climate.zone_three",
               "marker": "input_text.climate_zone_three_applied_block",
-              "enabled": "input_boolean.climate_zone_three_enabled"
+              "enabled": "input_boolean.climate_zone_three_enabled",
+              "holiday_source": "input_select.climate_zone_three_holiday_source"
             }
           ],
           "sequence": [
             {
+              "alias": "Resolve today's schedule (off-peak holiday source)",
+              "variables": {
+                "op_day": "{{ is_state('binary_sensor.off_peak_today', 'on') and ((states('input_text.climate_off_peak_paused_on') | as_datetime) is none or (states('input_text.climate_off_peak_paused_on') | as_datetime | as_local).date() != now().date()) }}",
+                "hol_id": "{{ 'schedule.climate_' ~ repeat.item.zone ~ '_' ~ season ~ '_holiday' }}",
+                "hol": "{{ op_day and states(repeat.item.holiday_source) not in ['Weekday rows', 'unknown', 'unavailable'] and state_attr(hol_id, 'block') is not none }}",
+                "sched": "{{ hol_id if hol else 'schedule.climate_' ~ repeat.item.zone ~ '_' ~ season }}"
+              }
+            },
+            {
               "alias": "Read this zone's active block",
               "variables": {
-                "blk": "{{ state_attr('schedule.climate_' ~ repeat.item.zone ~ '_' ~ season, 'block') }}",
-                "blk_mode": "{{ state_attr('schedule.climate_' ~ repeat.item.zone ~ '_' ~ season, 'mode') }}",
-                "blk_cool": "{{ state_attr('schedule.climate_' ~ repeat.item.zone ~ '_' ~ season, 'cool_temp') }}",
-                "blk_heat": "{{ state_attr('schedule.climate_' ~ repeat.item.zone ~ '_' ~ season, 'heat_temp') }}"
+                "blk": "{{ state_attr(sched, 'block') }}",
+                "blk_mode": "{{ state_attr(sched, 'mode') }}",
+                "blk_cool": "{{ state_attr(sched, 'cool_temp') }}",
+                "blk_heat": "{{ state_attr(sched, 'heat_temp') }}"
               }
             },
             {
               "alias": "Compute the applied setpoints (off-peak comfort)",
               "variables": {
-                "adj": "{{ (states('input_number.climate_off_peak_offset') | float(0)) if is_state('binary_sensor.off_peak_today', 'on') and ((states('input_text.climate_off_peak_paused_on') | as_datetime) is none or (states('input_text.climate_off_peak_paused_on') | as_datetime | as_local).date() != now().date()) else 0 }}",
+                "adj": "{{ (states('input_number.climate_off_peak_offset') | float(0)) if op_day and not hol else 0 }}",
                 "hc_adj": "{{ [ adj, [ ((blk_cool | float(0)) - (blk_heat | float(0)) - 2) / 2, 0 ] | max ] | min if blk_cool is not none and blk_heat is not none else adj }}",
                 "app_cool": "{{ (blk_cool | float(0)) - adj if blk_cool is not none else none }}",
                 "app_heat": "{{ (blk_heat | float(0)) + adj if blk_heat is not none else none }}",
@@ -100,7 +118,7 @@
             {
               "alias": "Skip when zone disabled, already applied, Eco active, or no block data",
               "condition": "template",
-              "value_template": "{{ is_state(repeat.item.enabled, 'on') and blk is not none and states(repeat.item.climate) not in ['unavailable', 'unknown'] and mark != states(repeat.item.marker) and state_attr(repeat.item.climate, 'preset_mode') != 'eco' }}"
+              "value_template": "{{ is_state(repeat.item.enabled, 'on') and blk is not none and states(repeat.item.climate) not in ['unavailable', 'unknown'] and mark != states(repeat.item.marker) and state_attr(repeat.item.climate, 'preset_mode') != 'eco' and not (is_state(repeat.item.climate, 'off') and blk_mode != 'off' and states(repeat.item.marker).rsplit('|op', 1)[0] == mark.rsplit('|op', 1)[0]) }}"
             },
             {
               "alias": "Apply the block (dual range, off, or single target)",
@@ -157,14 +175,40 @@
                   ],
                   "sequence": [
                     {
-                      "alias": "Apply single target",
+                      "alias": "Set the mode first when the thermostat is not already in it",
+                      "if": [
+                        {
+                          "condition": "template",
+                          "value_template": "{{ blk_mode is not none and not is_state(repeat.item.climate, blk_mode) }}"
+                        }
+                      ],
+                      "then": [
+                        {
+                          "alias": "Switch the mode",
+                          "action": "climate.set_hvac_mode",
+                          "target": {
+                            "entity_id": "{{ repeat.item.climate }}"
+                          },
+                          "data": {
+                            "hvac_mode": "{{ blk_mode }}"
+                          }
+                        },
+                        {
+                          "alias": "Wait for the thermostat to report the new mode",
+                          "wait_template": "{{ is_state(repeat.item.climate, blk_mode) }}",
+                          "timeout": "00:00:15",
+                          "continue_on_timeout": true
+                        }
+                      ]
+                    },
+                    {
+                      "alias": "Apply single target (temperature only)",
                       "action": "climate.set_temperature",
                       "target": {
                         "entity_id": "{{ repeat.item.climate }}"
                       },
                       "data": {
-                        "temperature": "{{ app_cool if blk_cool is not none else app_heat }}",
-                        "hvac_mode": "{{ blk_mode }}"
+                        "temperature": "{{ app_heat if blk_mode == 'heat' else (app_cool if blk_cool is not none else app_heat) }}"
                       }
                     }
                   ]
@@ -354,7 +398,7 @@
   "climate_mzcs_fan_timer_zone_one": {
     "id": "climate_mzcs_fan_timer_zone_one",
     "alias": "Climate: Zone One fan timer finished",
-    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Turns the Zone One fan off when its fan timer ends. [mzcs-sig:fac7b42f]",
+    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Turns the Zone One fan off when its fan timer ends. [mzcs-sig:65a1805a]",
     "mode": "single",
     "triggers": [
       {
@@ -370,20 +414,56 @@
     "actions": [
       {
         "alias": "Turn the Zone One fan off",
-        "action": "climate.set_fan_mode",
-        "target": {
-          "entity_id": "climate.zone_one"
-        },
-        "data": {
-          "fan_mode": "off"
-        }
+        "choose": [
+          {
+            "conditions": [
+              {
+                "condition": "template",
+                "value_template": "{{ 'off' in (state_attr('climate.zone_one', 'fan_modes') or []) }}"
+              }
+            ],
+            "sequence": [
+              {
+                "alias": "Fan mode off",
+                "action": "climate.set_fan_mode",
+                "target": {
+                  "entity_id": "climate.zone_one"
+                },
+                "data": {
+                  "fan_mode": "off"
+                }
+              }
+            ]
+          },
+          {
+            "conditions": [
+              {
+                "condition": "template",
+                "value_template": "{{ 'auto' in (state_attr('climate.zone_one', 'fan_modes') or []) }}"
+              }
+            ],
+            "sequence": [
+              {
+                "alias": "Fan mode auto (this thermostat has no off)",
+                "action": "climate.set_fan_mode",
+                "target": {
+                  "entity_id": "climate.zone_one"
+                },
+                "data": {
+                  "fan_mode": "auto"
+                }
+              }
+            ]
+          }
+        ],
+        "default": []
       }
     ]
   },
   "climate_mzcs_fan_timer_zone_two": {
     "id": "climate_mzcs_fan_timer_zone_two",
     "alias": "Climate: Zone Two fan timer finished",
-    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Turns the Zone Two fan off when its fan timer ends. [mzcs-sig:19dee477]",
+    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Turns the Zone Two fan off when its fan timer ends. [mzcs-sig:8bcf7e0a]",
     "mode": "single",
     "triggers": [
       {
@@ -399,20 +479,56 @@
     "actions": [
       {
         "alias": "Turn the Zone Two fan off",
-        "action": "climate.set_fan_mode",
-        "target": {
-          "entity_id": "climate.zone_two"
-        },
-        "data": {
-          "fan_mode": "off"
-        }
+        "choose": [
+          {
+            "conditions": [
+              {
+                "condition": "template",
+                "value_template": "{{ 'off' in (state_attr('climate.zone_two', 'fan_modes') or []) }}"
+              }
+            ],
+            "sequence": [
+              {
+                "alias": "Fan mode off",
+                "action": "climate.set_fan_mode",
+                "target": {
+                  "entity_id": "climate.zone_two"
+                },
+                "data": {
+                  "fan_mode": "off"
+                }
+              }
+            ]
+          },
+          {
+            "conditions": [
+              {
+                "condition": "template",
+                "value_template": "{{ 'auto' in (state_attr('climate.zone_two', 'fan_modes') or []) }}"
+              }
+            ],
+            "sequence": [
+              {
+                "alias": "Fan mode auto (this thermostat has no off)",
+                "action": "climate.set_fan_mode",
+                "target": {
+                  "entity_id": "climate.zone_two"
+                },
+                "data": {
+                  "fan_mode": "auto"
+                }
+              }
+            ]
+          }
+        ],
+        "default": []
       }
     ]
   },
   "climate_mzcs_fan_timer_zone_three": {
     "id": "climate_mzcs_fan_timer_zone_three",
     "alias": "Climate: Zone Three fan timer finished",
-    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Turns the Zone Three fan off when its fan timer ends. [mzcs-sig:e226bee9]",
+    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Turns the Zone Three fan off when its fan timer ends. [mzcs-sig:46b8e336]",
     "mode": "single",
     "triggers": [
       {
@@ -428,13 +544,49 @@
     "actions": [
       {
         "alias": "Turn the Zone Three fan off",
-        "action": "climate.set_fan_mode",
-        "target": {
-          "entity_id": "climate.zone_three"
-        },
-        "data": {
-          "fan_mode": "off"
-        }
+        "choose": [
+          {
+            "conditions": [
+              {
+                "condition": "template",
+                "value_template": "{{ 'off' in (state_attr('climate.zone_three', 'fan_modes') or []) }}"
+              }
+            ],
+            "sequence": [
+              {
+                "alias": "Fan mode off",
+                "action": "climate.set_fan_mode",
+                "target": {
+                  "entity_id": "climate.zone_three"
+                },
+                "data": {
+                  "fan_mode": "off"
+                }
+              }
+            ]
+          },
+          {
+            "conditions": [
+              {
+                "condition": "template",
+                "value_template": "{{ 'auto' in (state_attr('climate.zone_three', 'fan_modes') or []) }}"
+              }
+            ],
+            "sequence": [
+              {
+                "alias": "Fan mode auto (this thermostat has no off)",
+                "action": "climate.set_fan_mode",
+                "target": {
+                  "entity_id": "climate.zone_three"
+                },
+                "data": {
+                  "fan_mode": "auto"
+                }
+              }
+            ]
+          }
+        ],
+        "default": []
       }
     ]
   }

@@ -1,0 +1,182 @@
+{
+  "binary_sensor.climate_zone_four_running": {
+    "handler": "template",
+    "menu": "binary_sensor",
+    "fields": {
+      "name": "Climate Zone Four running",
+      "state": "{{ state_attr('climate.zone_four', 'hvac_action') in ['cooling', 'heating'] }}",
+      "device_class": "running"
+    }
+  },
+  "binary_sensor.climate_zone_one_running": {
+    "handler": "template",
+    "menu": "binary_sensor",
+    "fields": {
+      "name": "Climate Zone One running",
+      "state": "{{ state_attr('climate.zone_one', 'hvac_action') in ['cooling', 'heating'] }}",
+      "device_class": "running"
+    }
+  },
+  "binary_sensor.climate_zone_three_running": {
+    "handler": "template",
+    "menu": "binary_sensor",
+    "fields": {
+      "name": "Climate Zone Three running",
+      "state": "{{ state_attr('climate.zone_three', 'hvac_action') in ['cooling', 'heating'] }}",
+      "device_class": "running"
+    }
+  },
+  "binary_sensor.climate_zone_two_running": {
+    "handler": "template",
+    "menu": "binary_sensor",
+    "fields": {
+      "name": "Climate Zone Two running",
+      "state": "{{ state_attr('climate.zone_two', 'hvac_action') in ['cooling', 'heating'] }}",
+      "device_class": "running"
+    }
+  },
+  "sensor.climate_next_block": {
+    "handler": "template",
+    "menu": "sensor",
+    "fields": {
+      "name": "Climate next block",
+      "state": "{% set season = {'Summer': 'summer', 'Winter': 'winter'}.get(states('input_select.climate_season'), states('input_select.climate_season') | lower) %}{% set others = ['summer', 'winter'] | reject('eq', season) | select('search', '_' ~ season ~ '$') | list %}{% set ns = namespace(ids=states.schedule | selectattr('entity_id', 'search', '^schedule\\.climate_[a-z0-9_]+_' ~ season ~ '$') | list) %}{% if others %}{% set ns.ids = ns.ids | rejectattr('entity_id', 'search', '_(' ~ (others | join('|')) ~ ')$') | list %}{% endif %}{% set evs = ns.ids | map(attribute='attributes.next_event') | reject('none') | list %}{{ evs | min if evs | count > 0 else 'unknown' }}"
+    }
+  },
+  "sensor.climate_zone_four_expected_runtime": {
+    "handler": "template",
+    "menu": "sensor",
+    "fields": {
+      "name": "Climate Zone Four expected runtime",
+      "state": "{{ (states('input_number.climate_zone_four_k') | float(0)) * ([ (states('sensor.climate_outdoor_daily_mean') | float(0)) - (states('input_number.climate_cdd_base') | float(75)), 0 ] | max) | round(2) }}",
+      "unit_of_measurement": "h",
+      "state_class": "measurement"
+    }
+  },
+  "sensor.climate_zone_four_runtime_mirror": {
+    "handler": "template",
+    "menu": "sensor",
+    "fields": {
+      "name": "Climate Zone Four runtime mirror",
+      "state": "{{ states('sensor.climate_zone_four_runtime_today') | float(0) }}",
+      "unit_of_measurement": "h",
+      "state_class": "measurement"
+    }
+  },
+  "sensor.climate_zone_four_runtime_today": {
+    "handler": "history_stats",
+    "menu": null,
+    "fields": {
+      "name": "Climate Zone Four runtime today",
+      "state": [
+        "on"
+      ],
+      "entity_id": "binary_sensor.climate_zone_four_running",
+      "type": "time",
+      "start": "{{ today_at() }}",
+      "end": "{{ now() }}"
+    }
+  },
+  "sensor.climate_zone_one_expected_runtime": {
+    "handler": "template",
+    "menu": "sensor",
+    "fields": {
+      "name": "Climate Zone One expected runtime",
+      "state": "{{ (states('input_number.climate_zone_one_k') | float(0)) * ([ (states('sensor.climate_outdoor_daily_mean') | float(0)) - (states('input_number.climate_cdd_base') | float(75)), 0 ] | max) | round(2) }}",
+      "unit_of_measurement": "h",
+      "state_class": "measurement"
+    }
+  },
+  "sensor.climate_zone_one_runtime_mirror": {
+    "handler": "template",
+    "menu": "sensor",
+    "fields": {
+      "name": "Climate Zone One runtime mirror",
+      "state": "{{ states('sensor.climate_zone_one_runtime_today') | float(0) }}",
+      "unit_of_measurement": "h",
+      "state_class": "measurement"
+    }
+  },
+  "sensor.climate_zone_one_runtime_today": {
+    "handler": "history_stats",
+    "menu": null,
+    "fields": {
+      "name": "Climate Zone One runtime today",
+      "state": [
+        "on"
+      ],
+      "entity_id": "binary_sensor.climate_zone_one_running",
+      "type": "time",
+      "start": "{{ today_at() }}",
+      "end": "{{ now() }}"
+    }
+  },
+  "sensor.climate_zone_three_expected_runtime": {
+    "handler": "template",
+    "menu": "sensor",
+    "fields": {
+      "name": "Climate Zone Three expected runtime",
+      "state": "{{ (states('input_number.climate_zone_three_k') | float(0)) * ([ (states('sensor.climate_outdoor_daily_mean') | float(0)) - (states('input_number.climate_cdd_base') | float(75)), 0 ] | max) | round(2) }}",
+      "unit_of_measurement": "h",
+      "state_class": "measurement"
+    }
+  },
+  "sensor.climate_zone_three_runtime_mirror": {
+    "handler": "template",
+    "menu": "sensor",
+    "fields": {
+      "name": "Climate Zone Three runtime mirror",
+      "state": "{{ states('sensor.climate_zone_three_runtime_today') | float(0) }}",
+      "unit_of_measurement": "h",
+      "state_class": "measurement"
+    }
+  },
+  "sensor.climate_zone_three_runtime_today": {
+    "handler": "history_stats",
+    "menu": null,
+    "fields": {
+      "name": "Climate Zone Three runtime today",
+      "state": [
+        "on"
+      ],
+      "entity_id": "binary_sensor.climate_zone_three_running",
+      "type": "time",
+      "start": "{{ today_at() }}",
+      "end": "{{ now() }}"
+    }
+  },
+  "sensor.climate_zone_two_expected_runtime": {
+    "handler": "template",
+    "menu": "sensor",
+    "fields": {
+      "name": "Climate Zone Two expected runtime",
+      "state": "{{ (states('input_number.climate_zone_two_k') | float(0)) * ([ (states('sensor.climate_outdoor_daily_mean') | float(0)) - (states('input_number.climate_cdd_base') | float(75)), 0 ] | max) | round(2) }}",
+      "unit_of_measurement": "h",
+      "state_class": "measurement"
+    }
+  },
+  "sensor.climate_zone_two_runtime_mirror": {
+    "handler": "template",
+    "menu": "sensor",
+    "fields": {
+      "name": "Climate Zone Two runtime mirror",
+      "state": "{{ states('sensor.climate_zone_two_runtime_today') | float(0) }}",
+      "unit_of_measurement": "h",
+      "state_class": "measurement"
+    }
+  },
+  "sensor.climate_zone_two_runtime_today": {
+    "handler": "history_stats",
+    "menu": null,
+    "fields": {
+      "name": "Climate Zone Two runtime today",
+      "state": [
+        "on"
+      ],
+      "entity_id": "binary_sensor.climate_zone_two_running",
+      "type": "time",
+      "start": "{{ today_at() }}",
+      "end": "{{ now() }}"
+    }
+  }
+}

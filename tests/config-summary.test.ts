@@ -25,13 +25,17 @@ const FULL: MzcsCardConfig = {
         { entity: 'sensor.room_a_temperature', name: 'Room A', last_seen: 'sensor.room_a_last_seen' },
       ],
       power_entity: 'sensor.zone_a_power',
+      running: { power_w: 250, trend_rate: 1 },
+      guard_entity: 'input_boolean.zone_a_guard',
     },
   ],
   seasons: [{ key: 'summer', name: 'Summer', default_mode: 'cool' }],
   season_switch: 'semi',
+  units: 'C',
   weather_entity: 'weather.forecast_home',
   display: { last_seen: 'ageing', ageing_minutes: 30, stale_hours: 5 },
   features: {
+    run_trend_minutes: 30,
     fan_timer: [10, 20],
     anomaly_alerts: false,
     fan_guard: 'input_boolean.fan_guard',
@@ -54,6 +58,10 @@ describe('STANDING RULE: every editor-written key influences the Config tab', ()
     ['zones[].entity', (c) => ({ ...c, zones: [{ ...c.zones[0]!, entity: 'climate.zone_b' }] })],
     ['zones[].room_sensors', (c) => ({ ...c, zones: [{ ...c.zones[0]!, room_sensors: undefined }] })],
     ['zones[].power_entity', (c) => ({ ...c, zones: [{ ...c.zones[0]!, power_entity: undefined }] })],
+    ['zones[].guard_entity', (c) => ({ ...c, zones: [{ ...c.zones[0]!, guard_entity: undefined }] })],
+    ['zones[].running', (c) => ({ ...c, zones: [{ ...c.zones[0]!, running: undefined }] })],
+    ['units', (c) => ({ ...c, units: undefined })],
+    ['features.run_trend_minutes', (c) => ({ ...c, features: { ...c.features, run_trend_minutes: undefined } })],
     [
       'room_sensors[].name',
       (c) => ({
@@ -116,6 +124,22 @@ describe('content rules', () => {
 
   it('lists room sensors with their labels and last-seen presence', () => {
     expect(flat(FULL)).toContain('Room A (last-seen ✓)');
+  });
+
+  it('running overrides show only with a power sensor, and only the keys set (item 66)', () => {
+    expect(flat(FULL)).toContain('running: 250 W / 1°/h');
+    expect(flat(FULL)).not.toContain('°/h / ');
+    const noPower = JSON.stringify(configSummary({ ...FULL, zones: [{ ...FULL.zones[0]!, power_entity: undefined }] }));
+    expect(noPower).not.toContain('running:');
+    expect(flat(FULL)).toContain('30 min');
+    const dflt = JSON.stringify(configSummary({ ...FULL, features: { ...FULL.features, run_trend_minutes: undefined } }));
+    expect(dflt).toContain('15 min (default)');
+  });
+
+  it('whitespace-only guard_entity shows NO guard line - provisioning ignores it (item 44)', () => {
+    const s = JSON.stringify(configSummary({ ...FULL, zones: [{ ...FULL.zones[0]!, guard_entity: '   ' }] }));
+    expect(s).not.toContain('guard:');
+    expect(flat(FULL)).toContain('guard: input_boolean.zone_a_guard');
   });
 
   it('whitespace-only power_entity shows NO power line - provisioning ignores it (QA 0.7.7)', () => {

@@ -2,8 +2,16 @@
 // automations proven live in S6-S11, built from CONTRACT names for any
 // prefix/zone set. Pure functions - the executor POSTs these payloads.
 
-import { zoneEntityId, zoneScheduleId, globalEntityId, automationUniqueId, automationAlias } from './naming';
+import {
+  zoneEntityId,
+  zoneScheduleId,
+  zoneHolidayScheduleId,
+  globalEntityId,
+  automationUniqueId,
+  automationAlias,
+} from './naming';
 import type { ProvisionZone, ProvisionSeason } from './provisioning';
+import type { TemperatureUnits } from '../types';
 
 const MANAGED = 'Managed by Multi-Zone Climate Scheduler Card (mzcs).';
 
@@ -101,6 +109,7 @@ export function automationSignatures(
   ecoPreset: string | null = 'eco',
   offPeakEntity: string | null = null,
   steering = false,
+  units: TemperatureUnits = 'F',
 ): Record<string, string> {
   // Each generator returns signed(...), so the payload's own embedded token IS
   // its content hash (contentHash(signed(c)) === contentHash(c) by the SIG_RE
@@ -111,13 +120,15 @@ export function automationSignatures(
       engineAutomation(prefix, zones, seasons, ecoPreset, offPeakEntity, steering),
     ),
     [automationUniqueId(prefix, 'watchdog')]: sigOf(watchdogAutomation(prefix)),
-    [automationUniqueId(prefix, 'runtime_learning')]: sigOf(learningAutomation(prefix, zones)),
+    [automationUniqueId(prefix, 'runtime_learning')]: sigOf(learningAutomation(prefix, zones, units)),
     [automationUniqueId(prefix, 'runtime_alert')]: sigOf(runtimeAlertAutomation(prefix, zones)),
   };
   // Signed only when the feature is on: the signature map's key set must
   // mirror what the config can desire (a default install signs no steering).
   if (steering) {
-    out[automationUniqueId(prefix, 'steering')] = sigOf(steeringAutomation(prefix, zones, seasons, ecoPreset));
+    out[automationUniqueId(prefix, 'steering')] = sigOf(
+      steeringAutomation(prefix, zones, seasons, ecoPreset, offPeakEntity, units),
+    );
   }
   for (const z of zones) {
     out[automationUniqueId(prefix, `fan_timer_${z.slug}`)] = sigOf(fanAutomation(prefix, z, fanGuard));
@@ -136,6 +147,11 @@ export function automationSignatures(
  * byte-identical (pinned by the golden/signature tests).
  */
 interface AdjustmentSeam {
+  /** Item 63: the schedule-resolution step BEFORE the block read (off-peak
+   * only) and the schedule expression the block read uses; null / the legacy
+   * inline id otherwise. */
+  resolve: Record<string, unknown> | null;
+  schedExpr: string;
   /** Extra variables step after the block read; null = nothing emitted. */
   step: Record<string, unknown> | null;
   /** heat_cool branch: cool / heat values. */
@@ -157,6 +173,45 @@ interface AdjustmentSeam {
 const MARKER_BASE = "season ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat";
 const MARKER_BASE_EXPR = `{{ ${MARKER_BASE} }}`;
 
+/** The season schedule id for the zone in the current repeat row - the
+ * historical inline expression, shared by every reader so it cannot drift. */
+const SEASON_SCHED = (prefix: string): string => `'schedule.${prefix}_' ~ repeat.item.zone ~ '_' ~ season`;
+
+/** Cleaned entity id for a Jinja string literal (same rule as the eco preset). */
+function cleanEntity(id: string | null): string {
+  return id === null ? '' : id.replace(/['"\\]/g, '').trim();
+}
+
+/**
+ * Item 63 - which schedule a zone follows TODAY, resolved per repeat row.
+ * Shared VERBATIM by the engine and the steering automation so the two can
+ * never disagree about which block is in force.
+ *
+ *   op_day  - the off-peak day entity is on and today is not paused (the
+ *             same expression the offset used to gate on);
+ *   hol_id  - the zone x season holiday schedule id;
+ *   hol     - op_day AND the zone's holiday-source select is anything but the
+ *             default "Weekday rows" (unknown/unavailable read as default)
+ *             AND the holiday schedule has a CURRENT block - an empty Custom
+ *             schedule falls back to the normal rows rather than holding;
+ *   sched   - the schedule the block read uses.
+ *
+ * On a holiday-rows day the OFFSET is not applied (maintainer decision
+ * 2026-09-07: the chosen rows run as written); a zone left on the default
+ * keeps its normal rows plus the offset, exactly as before this feature.
+ */
+export function holidayResolutionStep(prefix: string, entity: string, pausedHelper: string): Record<string, unknown> {
+  return {
+    alias: "Resolve today's schedule (off-peak holiday source)",
+    variables: {
+      op_day: `{{ is_state('${entity}', 'on') and ((states('${pausedHelper}') | as_datetime) is none or (states('${pausedHelper}') | as_datetime | as_local).date() != now().date()) }}`,
+      hol_id: `{{ ${SEASON_SCHED(prefix)} ~ '_holiday' }}`,
+      hol: "{{ op_day and states(repeat.item.holiday_source) not in ['Weekday rows', 'unknown', 'unavailable'] and state_attr(hol_id, 'block') is not none }}",
+      sched: `{{ hol_id if hol else ${SEASON_SCHED(prefix)} }}`,
+    },
+  };
+}
+
 function adjustmentSeam(prefix: string, offPeakEntity: string | null): AdjustmentSeam {
   // The applied-block marker is COMPOSED (0.7.7, review finding found by three
   // independent lenses): season, block name, mode and both setpoints. It used
@@ -168,22 +223,28 @@ function adjustmentSeam(prefix: string, offPeakEntity: string | null): Adjustmen
   // Consequence for existing installs: their stored markers are the old form,
   // so every ENABLED zone re-asserts its current block once after the upgrade.
   const legacy: AdjustmentSeam = {
+    resolve: null,
+    schedExpr: SEASON_SCHED(prefix),
     step: {
       alias: 'Compute the applied-block marker',
       variables: { mark: MARKER_BASE_EXPR },
     },
     coolExpr: '{{ blk_cool }}',
     heatExpr: '{{ blk_heat }}',
-    singleExpr: '{{ blk_cool if blk_cool is not none else blk_heat }}',
+    // Item 51: a HEAT block with both temperatures (a heat_cool row edited to
+    // heat, a hand-written schedule) used to send its cool_temp.
+    singleExpr: '{{ blk_heat if blk_mode == \'heat\' else (blk_cool if blk_cool is not none else blk_heat) }}',
     markerExpr: 'mark',
   };
   // Same quote-stripping the eco preset gets: a stray apostrophe in a
   // hand-edited entity id would terminate the Jinja string literal.
-  const entity = offPeakEntity === null ? '' : offPeakEntity.replace(/['"\\]/g, '').trim();
+  const entity = cleanEntity(offPeakEntity);
   if (!entity) return legacy;
   const offsetHelper = globalEntityId('off_peak_offset', prefix);
   const pausedHelper = globalEntityId('off_peak_paused_on', prefix);
   return {
+    resolve: holidayResolutionStep(prefix, entity, pausedHelper),
+    schedExpr: 'sched',
     // `adj` is 0 unless the day entity is ON and today is not paused, so a
     // missing/unavailable/deleted entity or offset helper fails safe to the
     // written schedule (spec test 4; the helper fallback is float(0), NOT the
@@ -205,7 +266,9 @@ function adjustmentSeam(prefix: string, offPeakEntity: string | null): Adjustmen
     step: {
       alias: 'Compute the applied setpoints (off-peak comfort)',
       variables: {
-        adj: `{{ (states('${offsetHelper}') | float(0)) if is_state('${entity}', 'on') and ((states('${pausedHelper}') | as_datetime) is none or (states('${pausedHelper}') | as_datetime | as_local).date() != now().date()) else 0 }}`,
+        // Item 63: `op_day` is the same day gate as before, resolved once in
+        // the step above; `not hol` = no offset while holiday rows are in use.
+        adj: `{{ (states('${offsetHelper}') | float(0)) if op_day and not hol else 0 }}`,
         hc_adj: `{{ [ adj, [ ((blk_cool | float(0)) - (blk_heat | float(0)) - 2) / 2, 0 ] | max ] | min if blk_cool is not none and blk_heat is not none else adj }}`,
         app_cool: `{{ (blk_cool | float(0)) - adj if blk_cool is not none else none }}`,
         app_heat: `{{ (blk_heat | float(0)) + adj if blk_heat is not none else none }}`,
@@ -216,7 +279,7 @@ function adjustmentSeam(prefix: string, offPeakEntity: string | null): Adjustmen
     },
     coolExpr: '{{ app_hi }}',
     heatExpr: '{{ app_lo }}',
-    singleExpr: '{{ app_cool if blk_cool is not none else app_heat }}',
+    singleExpr: '{{ app_heat if blk_mode == \'heat\' else (app_cool if blk_cool is not none else app_heat) }}',
     // The marker carries the applied adjustment, so an off-peak flip OR an
     // offset tune re-applies within one 15-minute safety tick (spec §5).
     markerExpr: 'mark',
@@ -266,27 +329,41 @@ export function engineAutomation(
         ? 'Skip when zone disabled, already applied, Eco active, or no block data'
         : 'Skip when zone disabled, already applied, standby preset active, or no block data';
   const presetClause = preset === null ? '' : ` and state_attr(repeat.item.climate, 'preset_mode') != '${preset}'`;
+  const seam = adjustmentSeam(prefix, offPeakEntity);
   const schedules = zones.flatMap((z) => seasons.map((s) => zoneScheduleId(prefix, z.slug, s.key)));
+  // Item 63: the holiday twins fire the engine too (a holiday block
+  // transition must not wait for the 15-minute tick). Off-peak installs only.
+  const holidaySchedules = seam.resolve
+    ? zones.flatMap((z) => seasons.map((s) => zoneHolidayScheduleId(prefix, z.slug, s.key)))
+    : [];
   const enables = zones.map((z) => zoneEntityId('zone_enabled', prefix, z.slug));
   // Season keys are STABLE while display names can be renamed - resolve the
   // schedule key through an explicit name->key map, falling back to lowercase
   // for pre-rename installs where key == lower(name).
   const seasonMap = seasonMapExpr(seasons);
-  const seam = adjustmentSeam(prefix, offPeakEntity);
+  // The first sentence has always been emitted on EVERY install (the legacy
+  // seam's step is truthy) - it is part of the pinned default description, so
+  // it must stay. Only the item-63 clause is off-peak-only.
   const offPeakSentence = seam.step
-    ? ' On off-peak days (per the configured entity) applied setpoints shift toward comfort by the off-peak offset helper.'
+    ? ' On off-peak days (per the configured entity) applied setpoints shift toward comfort by the off-peak offset helper.' +
+      (seam.resolve
+        ? ' A zone whose holiday-source select is not "Weekday rows" follows its holiday schedule as written instead, with no offset.'
+        : '')
     : '';
   const steeringSentence = steering
     ? ' Comfort steering owns a zone while its room-override timer is active; this engine skips it until the steering automation reverts.'
     : '';
+  // Item 44: only installs that configure a guard say so (and gain the term).
+  const anyGuard = zones.some((z) => z.guard);
+  const guardSentence = anyGuard ? ' A zone stands down while its guard entity is on.' : '';
   return signed({
     id: automationUniqueId(prefix, 'engine'),
     alias: automationAlias(prefix, 'engine'),
-    description: `${MANAGED} Applies the active season's schedule block to each ENABLED zone at block transitions. Per-zone applied-block markers mean manual changes and external raises HOLD until the next block; the 15-minute tick only recovers missed transitions.${standDown} heat_cool blocks apply dual setpoints.${offPeakSentence}${steeringSentence}`,
+    description: `${MANAGED} Applies the active season's schedule block to each ENABLED zone at block transitions. Per-zone applied-block markers mean manual changes and external raises HOLD until the next block; the 15-minute tick only recovers missed transitions.${standDown} heat_cool blocks apply dual setpoints.${offPeakSentence}${steeringSentence}${guardSentence}`,
     mode: 'queued',
     max: 5,
     triggers: [
-      { trigger: 'state', entity_id: schedules, alias: 'Any zone schedule changed' },
+      { trigger: 'state', entity_id: [...schedules, ...holidaySchedules], alias: 'Any zone schedule changed' },
       { trigger: 'homeassistant', event: 'start', alias: 'HA started' },
       { trigger: 'time_pattern', minutes: '/15', alias: 'Safety tick' },
       { trigger: 'state', entity_id: globalEntityId('season_select', prefix), alias: 'Season changed' },
@@ -320,16 +397,19 @@ export function engineAutomation(
             climate: z.climate,
             marker: zoneEntityId('applied_block_marker', prefix, z.slug),
             enabled: zoneEntityId('zone_enabled', prefix, z.slug),
+            ...(seam.resolve ? { holiday_source: zoneEntityId('holiday_source', prefix, z.slug) } : {}),
             ...(steering ? { override_timer: zoneEntityId('room_override_timer', prefix, z.slug) } : {}),
+            ...(z.guard ? { guard: z.guard } : {}),
           })),
           sequence: [
+            ...(seam.resolve ? [seam.resolve] : []),
             {
               alias: "Read this zone's active block",
               variables: {
-                blk: `{{ state_attr('schedule.${prefix}_' ~ repeat.item.zone ~ '_' ~ season, 'block') }}`,
-                blk_mode: `{{ state_attr('schedule.${prefix}_' ~ repeat.item.zone ~ '_' ~ season, 'mode') }}`,
-                blk_cool: `{{ state_attr('schedule.${prefix}_' ~ repeat.item.zone ~ '_' ~ season, 'cool_temp') }}`,
-                blk_heat: `{{ state_attr('schedule.${prefix}_' ~ repeat.item.zone ~ '_' ~ season, 'heat_temp') }}`,
+                blk: `{{ state_attr(${seam.schedExpr}, 'block') }}`,
+                blk_mode: `{{ state_attr(${seam.schedExpr}, 'mode') }}`,
+                blk_cool: `{{ state_attr(${seam.schedExpr}, 'cool_temp') }}`,
+                blk_heat: `{{ state_attr(${seam.schedExpr}, 'heat_temp') }}`,
               },
             },
             ...(seam.step ? [seam.step] : []),
@@ -351,11 +431,31 @@ export function engineAutomation(
                 // override runs needs the mode written once, and steering
                 // only ever writes a setpoint - without this term the zone
                 // stayed off through the whole cooling block.
-                steering
-                  ? [
-                      "not (is_state(repeat.item.override_timer, 'active') and blk_mode == 'cool' and is_state(repeat.item.climate, 'cool'))",
-                    ]
-                  : [],
+                [
+                  ...(steering
+                    ? [
+                        "not (is_state(repeat.item.override_timer, 'active') and blk_mode == 'cool' and is_state(repeat.item.climate, 'cool'))",
+                      ]
+                    : []),
+                  // Item 65 (off-peak installs, where the marker carries an
+                  // adjustment part): a thermostat somebody switched OFF by
+                  // hand keeps holding when ONLY the `|op` part of the marker
+                  // changed (an off-peak flip, a pause/resume, an offset tune)
+                  // - the block itself is unchanged, so nothing has "moved on".
+                  // A real block transition (season, name, mode or setpoints)
+                  // still re-asserts, which is the documented hold rule. Live
+                  // 2026-09-07: a filter-clean OFF was undone by a resume.
+                  ...(seam.resolve
+                    ? [
+                        "not (is_state(repeat.item.climate, 'off') and blk_mode != 'off' and states(repeat.item.marker).rsplit('|op', 1)[0] == mark.rsplit('|op', 1)[0])",
+                      ]
+                    : []),
+                  // Item 44: a configured guard entity holds the zone while it
+                  // is on. Rows without a guard have no key, so the term is
+                  // vacuously true for them; emitted only when some zone has
+                  // one, so every other install's gate is byte-identical.
+                  ...(anyGuard ? ["not (repeat.item.guard is defined and is_state(repeat.item.guard, 'on'))"] : []),
+                ],
               ),
             },
             {
@@ -396,13 +496,45 @@ export function engineAutomation(
                   ],
                   sequence: [
                     {
-                      alias: 'Apply single target',
+                      // Item 62 (live 2026-09-07): a single call carrying BOTH
+                      // hvac_mode and temperature made a SmartThings/Samsung
+                      // mini-split restore the mode's remembered setpoint over
+                      // the temperature it had just accepted (78 landed, 80
+                      // snapped back 0.65 s later); a temperature-only call
+                      // stuck. So the mode is set FIRST, only when the
+                      // thermostat is not already in it, and the temperature
+                      // goes in its own call afterwards - after the
+                      // thermostat reports the mode, or 15 s, whichever comes
+                      // first (cloud round trips measured at ~2 s). A block
+                      // without a mode (native-editor rows) skips the mode
+                      // step instead of sending "None".
+                      alias: 'Set the mode first when the thermostat is not already in it',
+                      if: [
+                        {
+                          condition: 'template',
+                          value_template: '{{ blk_mode is not none and not is_state(repeat.item.climate, blk_mode) }}',
+                        },
+                      ],
+                      then: [
+                        {
+                          alias: 'Switch the mode',
+                          action: 'climate.set_hvac_mode',
+                          target: { entity_id: '{{ repeat.item.climate }}' },
+                          data: { hvac_mode: '{{ blk_mode }}' },
+                        },
+                        {
+                          alias: 'Wait for the thermostat to report the new mode',
+                          wait_template: '{{ is_state(repeat.item.climate, blk_mode) }}',
+                          timeout: '00:00:15',
+                          continue_on_timeout: true,
+                        },
+                      ],
+                    },
+                    {
+                      alias: 'Apply single target (temperature only)',
                       action: 'climate.set_temperature',
                       target: { entity_id: '{{ repeat.item.climate }}' },
-                      data: {
-                        temperature: seam.singleExpr,
-                        hvac_mode: '{{ blk_mode }}',
-                      },
+                      data: { temperature: seam.singleExpr },
                     },
                   ],
                 },
@@ -448,10 +580,41 @@ export function fanAutomation(prefix: string, zone: ZoneRef, guard?: string): Re
       : [],
     actions: [
       {
+        // Item 51: `fan_mode: 'off'` is a Nest spelling; most brands list
+        // auto/low/medium/high and reject 'off' (the timer then never ended
+        // the fan). Send 'off' when the thermostat lists it, 'auto' when it
+        // lists that instead, nothing otherwise - the fan chip only appears
+        // on thermostats the card can switch, so this is the matching half.
         alias: `Turn the ${zone.name} fan off`,
-        action: 'climate.set_fan_mode',
-        target: { entity_id: zone.climate },
-        data: { fan_mode: 'off' },
+        choose: [
+          {
+            conditions: [
+              { condition: 'template', value_template: `{{ 'off' in (state_attr('${cleanEntity(zone.climate)}', 'fan_modes') or []) }}` },
+            ],
+            sequence: [
+              {
+                alias: 'Fan mode off',
+                action: 'climate.set_fan_mode',
+                target: { entity_id: zone.climate },
+                data: { fan_mode: 'off' },
+              },
+            ],
+          },
+          {
+            conditions: [
+              { condition: 'template', value_template: `{{ 'auto' in (state_attr('${cleanEntity(zone.climate)}', 'fan_modes') or []) }}` },
+            ],
+            sequence: [
+              {
+                alias: 'Fan mode auto (this thermostat has no off)',
+                action: 'climate.set_fan_mode',
+                target: { entity_id: zone.climate },
+                data: { fan_mode: 'auto' },
+              },
+            ],
+          },
+        ],
+        default: [],
       },
     ],
   });
@@ -481,8 +644,22 @@ export function steeringAutomation(
   zones: ZoneRef[],
   seasons: ProvisionSeason[],
   ecoPreset: string | null = 'eco',
+  offPeakEntity: string | null = null,
+  units: TemperatureUnits = 'F',
 ): Record<string, unknown> {
   const preset = ecoPreset === null ? null : ecoPreset.replace(/['"\\]/g, '').trim() || 'eco';
+  // Item 51: the pilot's sanity bounds and the clamp fallbacks in the
+  // install's unit - the helper bounds in provisioning.ts, verbatim.
+  const band = units === 'C' ? { lo: 10, hi: 35, smin: 20, smax: 29, moff: 3 } : { lo: 50, hi: 95, smin: 68, smax: 85, moff: 5 };
+  // Item 63: on an off-peak install the pilot and the steer read the SAME
+  // schedule the engine resolved for today (holiday rows or normal rows), so
+  // a daypart on a holiday targets the holiday block's setpoint. Without
+  // off-peak the strings below are byte-identical to 0.7.9.
+  const opEntity = cleanEntity(offPeakEntity);
+  const resolve = opEntity
+    ? holidayResolutionStep(prefix, opEntity, globalEntityId('off_peak_paused_on', prefix))
+    : null;
+  const schedExpr = resolve ? 'sched' : SEASON_SCHED(prefix);
   const presetClause =
     preset === null ? '' : ` and state_attr(repeat.item.climate, 'preset_mode') != '${preset}'`;
   const timerId = (z: ZoneRef) => zoneEntityId('room_override_timer', prefix, z.slug);
@@ -594,17 +771,19 @@ export function steeringAutomation(
                 target: zoneEntityId('steer_target', prefix, z.slug),
                 enabled: zoneEntityId('zone_enabled', prefix, z.slug),
                 sensor_schedule: zoneEntityId('sensor_schedule', prefix, z.slug),
+                ...(resolve ? { holiday_source: zoneEntityId('holiday_source', prefix, z.slug) } : {}),
                 rooms: Object.fromEntries((z.rooms ?? []).map((r) => [r.label, r.entity])),
                 labels: Object.fromEntries((z.rooms ?? []).map((r) => [r.entity, r.label])),
                 seens: Object.fromEntries((z.rooms ?? []).filter((r) => r.seen).map((r) => [r.entity, r.seen!])),
               })),
               sequence: [
+                ...(resolve ? [resolve] : []),
                 {
                   alias: "Resolve this zone's steering inputs",
                   variables: {
                     room: '{{ repeat.item.rooms.get(states(repeat.item.select)) }}',
-                    blk_mode: `{{ state_attr('schedule.${prefix}_' ~ repeat.item.zone ~ '_' ~ season, 'mode') }}`,
-                    blk_cool: `{{ state_attr('schedule.${prefix}_' ~ repeat.item.zone ~ '_' ~ season, 'cool_temp') }}`,
+                    blk_mode: `{{ state_attr(${schedExpr}, 'mode') }}`,
+                    blk_cool: `{{ state_attr(${schedExpr}, 'cool_temp') }}`,
                     dp_label:
                       "{{ repeat.item.labels.get(state_attr(repeat.item.sensor_schedule, 'sensor')) }}",
                     dp_room: '{{ repeat.item.rooms.get(dp_label) }}',
@@ -633,7 +812,7 @@ export function steeringAutomation(
                           // from arming an override on a dead/frozen sensor
                           // and locking the engine out for a whole daypart.
                           condition: 'template',
-                          value_template: `{{ dp_label is not none and is_state(repeat.item.timer, 'idle') and is_state(repeat.item.enabled, 'on') and blk_mode == 'cool' and blk_cool is not none and blk_cool | float(0) >= 50 and blk_cool | float(0) <= 95 and dp_fresh${presetClause} }}`,
+                          value_template: `{{ dp_label is not none and is_state(repeat.item.timer, 'idle') and is_state(repeat.item.enabled, 'on') and blk_mode == 'cool' and blk_cool is not none and blk_cool | float(0) >= ${band.lo} and blk_cool | float(0) <= ${band.hi} and dp_fresh${presetClause} }}`,
                         },
                       ],
                       sequence: [
@@ -716,9 +895,9 @@ export function steeringAutomation(
                 {
                   alias: 'Compute the commanded setpoint, clamped to the band and the block offset',
                   variables: {
-                    smin: `{{ states('${globalEntityId('steer_min_setpoint', prefix)}') | float(68) }}`,
-                    smax: `{{ states('${globalEntityId('steer_max_setpoint', prefix)}') | float(85) }}`,
-                    moff: `{{ states('${globalEntityId('steer_max_offset', prefix)}') | float(5) }}`,
+                    smin: `{{ states('${globalEntityId('steer_min_setpoint', prefix)}') | float(${band.smin}) }}`,
+                    smax: `{{ states('${globalEntityId('steer_max_setpoint', prefix)}') | float(${band.smax}) }}`,
+                    moff: `{{ states('${globalEntityId('steer_max_offset', prefix)}') | float(${band.moff}) }}`,
                     commanded:
                       '{{ [ [ [ [ (t_thermo | float) - (t_room - t_target), (blk_cool | float) - moff ] | max, (blk_cool | float) + moff ] | min, smin ] | max, smax ] | min | round(1) }}',
                   },
@@ -745,7 +924,9 @@ export function steeringAutomation(
   });
 }
 
-export function learningAutomation(prefix: string, zones: ZoneRef[]): Record<string, unknown> {
+export function learningAutomation(prefix: string, zones: ZoneRef[], units: TemperatureUnits = 'F'): Record<string, unknown> {
+  // Item 51: the cdd_base fallback in the install's unit (helper seed, verbatim).
+  const cddFallback = units === 'C' ? 24 : 75;
   return signed({
     id: automationUniqueId(prefix, 'runtime_learning'),
     alias: automationAlias(prefix, 'runtime_learning'),
@@ -757,7 +938,7 @@ export function learningAutomation(prefix: string, zones: ZoneRef[]): Record<str
       {
         alias: "Compute today's cooling degree-days",
         variables: {
-          cdd: `{{ [ (states('sensor.${prefix}_outdoor_daily_mean') | float(0)) - (states('${globalEntityId('cdd_base', prefix)}') | float(75)), 0 ] | max }}`,
+          cdd: `{{ [ (states('sensor.${prefix}_outdoor_daily_mean') | float(0)) - (states('${globalEntityId('cdd_base', prefix)}') | float(${cddFallback})), 0 ] | max }}`,
           alpha: `{{ 2 / ((states('${globalEntityId('runtime_learn_days', prefix)}') | float(30)) + 1) }}`,
         },
       },

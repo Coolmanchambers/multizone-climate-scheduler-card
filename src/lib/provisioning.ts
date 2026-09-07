@@ -3,11 +3,12 @@
 // categorized preview; the executor (S6) walks the same actions. Idempotence
 // guarantee: plan(applyPlan(plan(...)), desired) has zero actionable entries.
 
-import type { BlockMode, DayGranularity } from '../types';
+import type { BlockMode, DayGranularity, TemperatureUnits } from '../types';
 import { resolveEcoPreset, resolveOffPeak, normalizeRoomSensors } from '../types';
 import {
   zoneEntityId,
   zoneScheduleId,
+  zoneHolidayScheduleId,
   globalEntityId,
   automationUniqueId,
   automationAlias,
@@ -17,6 +18,7 @@ import {
 } from './naming';
 import { buildWeeklySchedule, type ScheduleBlock, type TimeRange, type DayKey } from './schedule-ranges';
 import { automationSignatures, canonicalString } from './automation-payloads';
+import { HOLIDAY_SOURCES } from './holiday';
 
 export const MZCS_LABEL = 'mzcs';
 /** Bump when generated automation content changes; differ plans updates on mismatch. */
@@ -38,6 +40,12 @@ export interface ProvisionZone {
   /** Item 29: zone power sensor - reaches only the running sensor's CREATION
    * template (meta, never spec), so absent-vs-present cannot move the differ. */
   power?: string;
+  /** Item 44: optional guard entity - the engine stands down while it is on.
+   * Reaches the engine's for_each row and gate term (signature) only when set. */
+  guard?: string;
+  /** Item 66: per-zone running-detection overrides - creation-only meta of
+   * the running sensor (like `power`), never spec. */
+  running?: { power_w?: number; delta_deg?: number; trend_rate?: number };
 }
 
 /**
@@ -80,6 +88,8 @@ export interface ScheduleSet {
 
 export interface ProvisionInput {
   prefix: string;
+  /** Item 51: the temperature unit the degree-valued helpers and templates use; absent = 'F'. */
+  units?: TemperatureUnits;
   zones: ProvisionZone[];
   seasons: ProvisionSeason[];
   /** zone slug → season key → blocks */
@@ -94,6 +104,8 @@ export interface ProvisionInput {
     /** off-peak comfort day entity + offset seed (item 7, see MzcsCardConfig) */
     off_peak_entity?: string;
     off_peak_offset?: number;
+    /** Item 66: trend window seed in minutes (creation-only meta of the trend helper) */
+    run_trend_minutes?: number;
   };
   /** weather entity providing the outdoor temperature for CDD learning */
   weather_entity?: string;
@@ -175,22 +187,51 @@ export interface Plan {
   noop: Array<Extract<PlanAction, { op: 'noop' }>>;
 }
 
-const NUMBER_HELPERS: Array<{ cls: GlobalClass; min: number; max: number; step: number; initial: number; unit?: string }> = [
-  { cls: 'season_confirm_days', min: 1, max: 14, step: 1, initial: 3 },
-  { cls: 'season_dwell_days', min: 1, max: 60, step: 1, initial: 14 },
-  { cls: 'dev_green_max', min: 1, max: 10, step: 1, initial: 2, unit: '°F' },
-  { cls: 'dev_amber_max', min: 1, max: 15, step: 1, initial: 4, unit: '°F' },
-  { cls: 'runtime_alert_margin', min: 5, max: 100, step: 5, initial: 35, unit: '%' },
-  { cls: 'runtime_alert_days', min: 1, max: 7, step: 1, initial: 3 },
-  { cls: 'runtime_learn_days', min: 7, max: 60, step: 1, initial: 30 },
-  { cls: 'cdd_base', min: 60, max: 80, step: 1, initial: 75, unit: '°F' },
-];
+/**
+ * Item 51: every degree-valued helper in the install's unit. The 'F' rows are
+ * the historical literals, byte for byte; the 'C' rows are their sensible
+ * Celsius counterparts (cdd base 24 °C ~ 75 °F; band 20-29 °C ~ 68-85 °F).
+ */
+function numberHelpers(units: TemperatureUnits): Array<{ cls: GlobalClass; min: number; max: number; step: number; initial: number; unit?: string }> {
+  const c = units === 'C';
+  return [
+    { cls: 'season_confirm_days', min: 1, max: 14, step: 1, initial: 3 },
+    { cls: 'season_dwell_days', min: 1, max: 60, step: 1, initial: 14 },
+    c
+      ? { cls: 'dev_green_max', min: 1, max: 6, step: 1, initial: 1, unit: '°C' }
+      : { cls: 'dev_green_max', min: 1, max: 10, step: 1, initial: 2, unit: '°F' },
+    c
+      ? { cls: 'dev_amber_max', min: 1, max: 8, step: 1, initial: 2, unit: '°C' }
+      : { cls: 'dev_amber_max', min: 1, max: 15, step: 1, initial: 4, unit: '°F' },
+    { cls: 'runtime_alert_margin', min: 5, max: 100, step: 5, initial: 35, unit: '%' },
+    { cls: 'runtime_alert_days', min: 1, max: 7, step: 1, initial: 3 },
+    { cls: 'runtime_learn_days', min: 7, max: 60, step: 1, initial: 30 },
+    c
+      ? { cls: 'cdd_base', min: 15, max: 27, step: 1, initial: 24, unit: '°C' }
+      : { cls: 'cdd_base', min: 60, max: 80, step: 1, initial: 75, unit: '°F' },
+  ];
+}
 
-const STEERING_NUMBERS: Array<{ cls: GlobalClass; min: number; max: number; step: number; initial: number }> = [
-  { cls: 'override_minutes', min: 15, max: 240, step: 15, initial: 60 },
-  { cls: 'steer_min_setpoint', min: 50, max: 80, step: 1, initial: 68 },
-  { cls: 'steer_max_setpoint', min: 70, max: 95, step: 1, initial: 85 },
-  { cls: 'steer_max_offset', min: 1, max: 10, step: 1, initial: 5 },
+function steeringNumbers(units: TemperatureUnits): Array<{ cls: GlobalClass; min: number; max: number; step: number; initial: number }> {
+  const c = units === 'C';
+  return [
+    { cls: 'override_minutes', min: 15, max: 240, step: 15, initial: 60 },
+    c
+      ? { cls: 'steer_min_setpoint', min: 10, max: 27, step: 1, initial: 20 }
+      : { cls: 'steer_min_setpoint', min: 50, max: 80, step: 1, initial: 68 },
+    c
+      ? { cls: 'steer_max_setpoint', min: 21, max: 35, step: 1, initial: 29 }
+      : { cls: 'steer_max_setpoint', min: 70, max: 95, step: 1, initial: 85 },
+    c ? { cls: 'steer_max_offset', min: 1, max: 6, step: 1, initial: 3 } : { cls: 'steer_max_offset', min: 1, max: 10, step: 1, initial: 5 },
+  ];
+}
+
+/** Item 66: running-detection tunables, seeded with the 0.7.7 literals (100 W, 1°) plus the trend rate. */
+const RUNNING_NUMBERS: Array<{ cls: GlobalClass; min: number; max: number; step: number; initial: number; unit: string }> = [
+  { cls: 'run_power_w', min: 5, max: 5000, step: 5, initial: 100, unit: 'W' },
+  { cls: 'run_delta_deg', min: 0.5, max: 5, step: 0.5, initial: 1, unit: '°' },
+  // 0 = the pre-item-66 behaviour (any non-rising room counts).
+  { cls: 'run_trend_rate', min: 0, max: 10, step: 0.1, initial: 0.5, unit: '°/h' },
 ];
 
 function weeklySpec(set: ScheduleSet): Record<DayKey, TimeRange[]> {
@@ -341,6 +382,9 @@ export function buildDesired(input: ProvisionInput): DesiredObject[] {
   // QA install rename the production daily-mean sensor (S12c incident).
   // For the default prefix 'climate' this yields the historical 'Climate ...'.
   const label = p.charAt(0).toUpperCase() + p.slice(1);
+  // Item 63 objects exist exactly when off-peak comfort is configured, so
+  // every other install keeps its inventory byte-identical.
+  const zoneHoliday = resolveOffPeak(input.features) !== null;
 
   for (const z of input.zones) {
     if (input.features.fan_timer) {
@@ -358,8 +402,36 @@ export function buildDesired(input: ProvisionInput): DesiredObject[] {
       // power-OR-delta template instead of the hvac_action one. Never in
       // `spec` - template bodies are neither compared nor overwritten, so an
       // existing sensor keeps its template until deliberately recreated.
-      meta: { source: 'hvac_action', ...(z.power ? { power: z.power } : {}) },
+      meta: {
+        source: 'hvac_action',
+        ...(z.power ? { power: z.power } : {}),
+        // Item 66: per-zone overrides and the trend window bake into the
+        // creation template (the window converts the change sensor to °/h).
+        ...(z.power && z.running ? { running: z.running } : {}),
+        ...(z.power ? { trend_minutes: input.features.run_trend_minutes ?? DEFAULT_TREND_MINUTES } : {}),
+      },
     });
+    // Item 66, power zones only: a template sensor mirroring the thermostat's
+    // own reading (HA's helper flows take sensor sources, not a climate
+    // attribute - QA reviewer A, M3) and a `statistics` helper over it whose
+    // state is the CHANGE in degrees across the trend window. The running
+    // sensor's delta branch ANDs it in: "cool, room past setpoint AND
+    // falling" - an idle compressor with a stuck room no longer counts as
+    // runtime (50 min over-count measured live 2026-09-07).
+    if (z.power) {
+      out.push({
+        id: zoneEntityId('room_temp', p, z.slug),
+        kind: 'template_sensor',
+        spec: { name: `${label} ${z.name} room temp` },
+        meta: { model: 'room_temp', source: z.climate ?? `climate.${z.slug}` },
+      });
+      out.push({
+        id: zoneEntityId('room_trend', p, z.slug),
+        kind: 'stats_sensor',
+        spec: { name: `${label} ${z.name} room trend` },
+        meta: { model: 'statistics_change', minutes: input.features.run_trend_minutes ?? DEFAULT_TREND_MINUTES },
+      });
+    }
     out.push({
       id: zoneEntityId('runtime_today', p, z.slug),
       kind: 'stats_sensor',
@@ -421,10 +493,15 @@ export function buildDesired(input: ProvisionInput): DesiredObject[] {
       // 2026-08-30: CONTRACT §7b reserved no store for it). Written by the
       // card when an override starts; read by the steering automation on
       // every recompute; survives an HA restart.
+      // Item 51 (QA reviewer A, M1): the target's bounds follow the units too,
+      // or a Celsius daypart arms an override whose set_value HA refuses.
       out.push({
         id: zoneEntityId('steer_target', p, z.slug),
         kind: 'helper',
-        spec: { name: `${label} ${z.name} steer target`, min: 50, max: 95, step: 1 },
+        spec:
+          (input.units ?? 'F') === 'C'
+            ? { name: `${label} ${z.name} steer target`, min: 10, max: 35, step: 1 }
+            : { name: `${label} ${z.name} steer target`, min: 50, max: 95, step: 1 },
       });
       out.push({
         id: zoneEntityId('sensor_schedule', p, z.slug),
@@ -440,6 +517,28 @@ export function buildDesired(input: ProvisionInput): DesiredObject[] {
         kind: 'schedule',
         spec: { name: `${label} ${z.name} ${s.name}` },
         meta: { week: weeklySpec(set) },
+      });
+      // Item 63: the off-peak HOLIDAY twin of every zone x season schedule,
+      // only on installs with off-peak configured. Seeded as a copy of the
+      // seed week (= "Weekday rows", the default source); the card re-syncs it
+      // from the LIVE main schedule after Apply and on every Save.
+      if (zoneHoliday) {
+        out.push({
+          id: zoneHolidayScheduleId(p, z.slug, s.key),
+          kind: 'schedule',
+          spec: { name: `${label} ${z.name} ${s.name} holiday` },
+          meta: { week: weeklySpec(set) },
+        });
+      }
+    }
+    if (zoneHoliday) {
+      // Which rows this zone follows on an off-peak day (item 63). Options are
+      // fixed (src/lib/holiday.ts); HA selects options[0] = "Weekday rows" at
+      // creation, which is exactly today's behaviour - born as no change.
+      out.push({
+        id: zoneEntityId('holiday_source', p, z.slug),
+        kind: 'helper',
+        spec: { name: `${label} ${z.name} holiday source`, options: [...HOLIDAY_SOURCES] },
       });
     }
   }
@@ -458,7 +557,7 @@ export function buildDesired(input: ProvisionInput): DesiredObject[] {
   // input_number.set_value. It is deliberately NOT HA's `initial` config field:
   // a configured `initial` resets the helper's state on EVERY HA restart,
   // silently reverting user-tuned values (QA-R finding B1-5).
-  for (const n of NUMBER_HELPERS) {
+  for (const n of numberHelpers(input.units ?? 'F')) {
     out.push({
       id: globalEntityId(n.cls, p),
       kind: 'helper',
@@ -473,7 +572,7 @@ export function buildDesired(input: ProvisionInput): DesiredObject[] {
     });
   }
   if (input.features.steering) {
-    for (const n of STEERING_NUMBERS) {
+    for (const n of steeringNumbers(input.units ?? 'F')) {
       out.push({
         id: globalEntityId(n.cls, p),
         kind: 'helper',
@@ -488,13 +587,38 @@ export function buildDesired(input: ProvisionInput): DesiredObject[] {
   // config value is only its creation seed. The pause helper holds an ISO
   // date ("off-peak paused for this day"); it seeds nothing - unknown/empty
   // never equals today, which means not paused.
+  // Item 66: the running-detection tunables exist exactly when a zone has a
+  // power sensor (the only template that reads them), so every other install
+  // keeps its inventory byte-identical.
+  if (input.zones.some((z) => z.power)) {
+    for (const n of RUNNING_NUMBERS) {
+      out.push({
+        id: globalEntityId(n.cls, p),
+        kind: 'helper',
+        spec: { name: `${label} ${n.cls.replace(/_/g, ' ')}`, min: n.min, max: n.max, step: n.step, unit: n.unit },
+        meta: { seed: n.initial },
+      });
+    }
+  }
   const offPeak = resolveOffPeak(input.features);
   if (offPeak) {
     out.push({
       id: globalEntityId('off_peak_offset', p),
       kind: 'helper',
-      spec: { name: `${label} off peak offset`, min: 0, max: 10, step: 1, unit: '°F' },
-      meta: { seed: offPeak.offsetSeed },
+      spec:
+        input.units === 'C'
+          ? { name: `${label} off peak offset`, min: 0, max: 5, step: 1, unit: '°C' }
+          : { name: `${label} off peak offset`, min: 0, max: 10, step: 1, unit: '°F' },
+      // Celsius: the configured value clamped into 0-5, else 1 (the 2 the
+      // resolver defaults to is a Fahrenheit number).
+      meta: {
+        seed:
+          input.units === 'C'
+            ? typeof input.features.off_peak_offset === 'number' && Number.isFinite(input.features.off_peak_offset)
+              ? Math.round(Math.min(5, Math.max(0, input.features.off_peak_offset)))
+              : 1
+            : offPeak.offsetSeed,
+      },
     });
     out.push({
       id: globalEntityId('off_peak_paused_on', p),
@@ -548,6 +672,7 @@ export function buildDesired(input: ProvisionInput): DesiredObject[] {
     resolveEcoPreset(input.features),
     offPeak?.entity ?? null,
     input.features.steering,
+    input.units ?? 'F',
   );
   const auto = (key: string, zoneName?: string): DesiredObject => {
     const uid = automationUniqueId(p, zoneName ? `${key}_${zoneName.toLowerCase()}` : key);
@@ -732,7 +857,16 @@ export function defaultSeasons(): ProvisionSeason[] {
 export function provisionInputFromConfig(
   config: {
     prefix?: string;
-    zones: Array<{ entity: string; name: string; room_sensors?: unknown; power_entity?: string }>;
+    /** Item 51: 'F' | 'C'; absent = 'F' here (the card injects the HA unit system before calling). */
+    units?: unknown;
+    zones: Array<{
+      entity: string;
+      name: string;
+      room_sensors?: unknown;
+      power_entity?: string;
+      guard_entity?: string;
+      running?: unknown;
+    }>;
     seasons?: ProvisionSeason[];
     weather_entity?: string;
     features?: {
@@ -743,6 +877,7 @@ export function provisionInputFromConfig(
       off_peak_entity?: string;
       off_peak_offset?: number;
       steering?: boolean;
+      run_trend_minutes?: number;
     };
   },
   schedules: ProvisionInput['schedules'],
@@ -751,17 +886,26 @@ export function provisionInputFromConfig(
   const steering = config.features?.steering === true;
   return {
     prefix: config.prefix ?? 'climate',
-    zones: config.zones.map((z) => ({
-      slug: slug(z.name),
-      name: z.name,
-      climate: z.entity,
-      // Rooms feed ONLY steering; built exactly when the feature is on so a
-      // non-steering config is byte-identical to one that never had sensors.
-      ...(steering ? { rooms: steeringRooms(z.room_sensors) } : {}),
-      ...(typeof z.power_entity === 'string' && z.power_entity.trim()
-        ? { power: z.power_entity.trim() }
-        : {}),
-    })),
+    units: config.units === 'C' ? 'C' : 'F',
+    zones: config.zones.map((z) => {
+      const power = typeof z.power_entity === 'string' && z.power_entity.trim() ? z.power_entity.trim() : undefined;
+      const running = power ? runningOverrides(z.running) : null;
+      return {
+        slug: slug(z.name),
+        name: z.name,
+        climate: z.entity,
+        // Rooms feed ONLY steering; built exactly when the feature is on so a
+        // non-steering config is byte-identical to one that never had sensors.
+        ...(steering ? { rooms: steeringRooms(z.room_sensors) } : {}),
+        ...(power ? { power } : {}),
+        // Item 66: overrides only matter WITH a power sensor; junk is dropped.
+        ...(running ? { running } : {}),
+        // Item 44: quotes stripped like every entity id that lands in Jinja.
+        ...(typeof z.guard_entity === 'string' && z.guard_entity.replace(/['"\\]/g, '').trim()
+          ? { guard: z.guard_entity.replace(/['"\\]/g, '').trim() }
+          : {}),
+      };
+    }),
     seasons: config.seasons ?? defaultSeasons(),
     schedules,
     features: {
@@ -772,7 +916,37 @@ export function provisionInputFromConfig(
       eco_preset: config.features?.eco_preset,
       off_peak_entity: config.features?.off_peak_entity,
       off_peak_offset: config.features?.off_peak_offset,
+      ...(resolveTrendMinutes(config.features?.run_trend_minutes) !== null
+        ? { run_trend_minutes: resolveTrendMinutes(config.features?.run_trend_minutes)! }
+        : {}),
     },
     weather_entity: config.weather_entity,
   };
 }
+
+/**
+ * Item 66: the finite, non-negative subset of a zone's running overrides, or
+ * null when nothing usable is set. Zero is allowed (trend_rate 0 = the old
+ * behaviour); blanks, junk and negatives are dropped.
+ */
+export function runningOverrides(raw: unknown): { power_w?: number; delta_deg?: number; trend_rate?: number } | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const out: { power_w?: number; delta_deg?: number; trend_rate?: number } = {};
+  for (const k of ['power_w', 'delta_deg', 'trend_rate'] as const) {
+    const v = r[k];
+    if (v === undefined || v === null || v === '') continue;
+    const n = Number(v);
+    if (Number.isFinite(n) && n >= 0) out[k] = n;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** Item 66: the trend window in whole minutes (1-240), or null for absent/junk = the default. */
+export function resolveTrendMinutes(raw: unknown): number | null {
+  const n = Number(raw);
+  if (raw === undefined || raw === null || raw === '' || !Number.isFinite(n)) return null;
+  return Math.round(Math.min(240, Math.max(1, n)));
+}
+
+export const DEFAULT_TREND_MINUTES = 15;

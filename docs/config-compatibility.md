@@ -105,6 +105,10 @@ One row per config shape that has ever changed. Add a row and a compat test in t
 | `features.off_peak_offset` | absent (pre-0.7.5) | optional helper SEED (default 2, clamped 0-10) | `resolveOffPeak` |
 | `features.steering` | absent (pre-0.7.5) | optional boolean; only `true` enables | `provisionInputFromConfig` (strict `=== true`) |
 | `zones[].power_entity` | absent (pre-0.7.7) | optional power sensor id; running-sensor CREATION meta only, never compared | `provisionInputFromConfig` (trimmed; blank = absent) |
+| `units` | absent (pre-0.7.10) | optional `F` \| `C`; absent = `F` (never Home Assistant's unit system on its own); decides the degree-valued helper specs/seeds, the outdoor and room-temp sensor units, the learning fallback, the steering band and target | `resolveUnits` (junk = default) |
+| `zones[].running` | absent (pre-0.7.10) | optional `{ power_w, delta_deg, trend_rate }` overrides of the running-detection helpers; running-sensor CREATION meta only (with a power sensor), never compared | `runningOverrides` (finite, non-negative numbers kept; junk dropped) |
+| `features.run_trend_minutes` | absent (pre-0.7.10) | optional 1-240; the room-trend helper's window; CREATION meta only | `resolveTrendMinutes` (junk = default 15) |
+| `zones[].guard_entity` | absent (pre-0.7.10) | optional `input_boolean` / `binary_sensor` id; the engine stands down for the zone while it is on (one for_each key + one gate term, engine signature only) | `provisionInputFromConfig` (quotes stripped, trimmed; blank = absent) |
 
 The three 0.7.5 rows (`features.off_peak_*` and `features.steering`) ride the same exemption as
 the 0.7.4 pair below:
@@ -112,6 +116,11 @@ additive keys inside `features`, which every prior bundle spreads through untouc
 generator or renderer reads - a cached old bundle on a new-shape config degrades to exactly its
 old behavior. The engine-safety half is pinned by the off-peak compat cases: an absent option
 provisions and signs byte-identically to the pre-0.7.5 shape.
+
+The 0.7.10 row (`zones[].guard_entity`, item 44) rides the same exemption as `power_entity`
+below: an additive zone key the 0.7.9 bundle spreads through untouched and never reads; absent
+and blank provision byte-identically (compat cases), and a set value moves the engine signature
+ONLY - the same declared engine Update that release makes for every install anyway.
 
 The 0.7.7 row (`zones[].power_entity`) rides the same exemption: an additive zone key the old
 bundle provably ignores (the pre-0.7.7 editor's `_setZone` spreads unknown zone keys through

@@ -20,7 +20,7 @@ interface ListItem {
 // Typed over EVERY class (0.7.7 review): a class added to naming.ts and
 // buildDesired but forgotten here was invisible to the differ - a permanent
 // phantom Create on every dry-run. Now the compiler refuses the omission.
-const KIND_BY_CLASS: Record<ZoneClass | GlobalClass | 'zone_schedule', ObjectKind> = {
+const KIND_BY_CLASS: Record<ZoneClass | GlobalClass | 'zone_schedule' | 'zone_holiday_schedule', ObjectKind> = {
   fan_timer: 'helper',
   room_override_timer: 'helper',
   target_room_select: 'helper',
@@ -53,7 +53,14 @@ const KIND_BY_CLASS: Record<ZoneClass | GlobalClass | 'zone_schedule', ObjectKin
   outdoor_daily_mean: 'stats_sensor',
   runtime_today: 'stats_sensor',
   zone_schedule: 'schedule',
+  zone_holiday_schedule: 'schedule',
   sensor_schedule: 'schedule',
+  holiday_source: 'helper',
+  room_temp: 'template_sensor',
+  room_trend: 'stats_sensor',
+  run_power_w: 'helper',
+  run_delta_deg: 'helper',
+  run_trend_rate: 'helper',
 };
 
 async function listDomain(hass: HassLike, domain: string): Promise<ListItem[]> {
@@ -192,7 +199,14 @@ async function previouslyProvisioned(hass: HassLike, prefix: string): Promise<En
     // and `<prefix>_<zone>_` as a mere string prefix cannot either
     // (`climate_house_` also prefixes `climate_house_upstairs_summer`).
     const own = new Set<string>();
-    for (const z of zones) for (const k of seasonKeys) own.add(`schedule.${prefix}_${z}_${k}`);
+    for (const z of zones) {
+      for (const k of seasonKeys) {
+        own.add(`schedule.${prefix}_${z}_${k}`);
+        // Item 63: the holiday twin is watched by the same trigger on
+        // off-peak installs and is orphaned the same way.
+        own.add(`schedule.${prefix}_${z}_${k}_holiday`);
+      }
+    }
     const schedules = new Set([...watched].filter((id) => own.has(id)));
     return { read: true, zones: [...zones], schedules };
   } catch {

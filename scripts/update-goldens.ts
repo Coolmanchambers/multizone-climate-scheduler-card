@@ -22,6 +22,7 @@ import {
   inventoryFor,
   VARIANTS,
 } from '../tests/fixtures/canonical-config';
+import { captureFlows } from '../tests/fixtures/executor-flows';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DIR = join(HERE, '..', 'tests', 'engine-golden');
@@ -56,6 +57,13 @@ for (const v of VARIANTS) {
   const input = canonicalInput(v.overrides);
   pending.set(`automations.${v.name}.json`, allPayloads(input));
   pending.set(`inventory.${v.name}.json`, inventoryFor(input));
+}
+// Item 38 remainder: what the REAL executor feeds each template / history_stats
+// / statistics flow (sensor bodies are creation-only and unsigned, so nothing
+// else would notice a changed Jinja template).
+pending.set('flows.default.json', await captureFlows(base));
+for (const v of VARIANTS) {
+  pending.set(`flows.${v.name}.json`, await captureFlows(canonicalInput(v.overrides)));
 }
 
 /** Signatures across the default AND every variant, keyed `variant/uid`. */

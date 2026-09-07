@@ -102,8 +102,11 @@ export function segmentToPct(s: Segment, windowStart: number, windowEnd: number)
 export type DayCoverage = 'complete' | 'partial' | 'none';
 
 export interface DailyRuntimeDay {
-  /** epoch ms of this day's local midnight */
+  /** epoch ms of this day's local midnight (the label key) */
   day: number;
+  /** item 64: the server-zone instants that open and close the day, when cut that way */
+  start?: number;
+  end?: number;
   hours: number;
   /**
    * 'complete': recorded history spans the whole day (today: up to now).
@@ -131,23 +134,35 @@ export function dailyRuntimeFromHistory(
   days: number,
   now: number,
   onState = 'on',
+  // Item 64: the server zone's day bounds (serverDayBounds). Absent = the
+  // browser's midnights, the pre-item-64 cut.
+  bounds?: Array<{ day: number; start: number; end: number }>,
 ): DailyRuntimeDay[] {
   const earliest = points.length ? Math.min(...points.map((p) => p.t)) : Infinity;
   const out: DailyRuntimeDay[] = [];
-  for (let i = days - 1; i >= 0; i--) {
-    const d = new Date(now);
-    d.setHours(0, 0, 0, 0);
-    d.setDate(d.getDate() - i);
-    const dayStart = d.getTime();
-    d.setDate(d.getDate() + 1); // DST-safe next midnight
-    const winEnd = Math.min(d.getTime(), now);
-    if (winEnd <= dayStart) continue;
+  const windows: Array<{ day: number; start: number; end: number; tagged: boolean }> = [];
+  if (bounds) {
+    for (const b of bounds) windows.push({ ...b, tagged: true });
+  } else {
+    for (let i = days - 1; i >= 0; i--) {
+      const d = new Date(now);
+      d.setHours(0, 0, 0, 0);
+      d.setDate(d.getDate() - i);
+      const dayStart = d.getTime();
+      d.setDate(d.getDate() + 1); // DST-safe next midnight
+      windows.push({ day: dayStart, start: dayStart, end: d.getTime(), tagged: false });
+    }
+  }
+  for (const w of windows) {
+    const winEnd = Math.min(w.end, now);
+    if (winEnd <= w.start) continue;
+    const tag = w.tagged ? { start: w.start, end: w.end } : {};
     if (earliest >= winEnd) {
-      out.push({ day: dayStart, hours: 0, coverage: 'none' });
+      out.push({ day: w.day, ...tag, hours: 0, coverage: 'none' });
       continue;
     }
-    const hours = totalMs(extractRunSegments(points, dayStart, winEnd, onState)) / 3600_000;
-    out.push({ day: dayStart, hours, coverage: earliest > dayStart ? 'partial' : 'complete' });
+    const hours = totalMs(extractRunSegments(points, w.start, winEnd, onState)) / 3600_000;
+    out.push({ day: w.day, ...tag, hours, coverage: earliest > w.start ? 'partial' : 'complete' });
   }
   return out;
 }

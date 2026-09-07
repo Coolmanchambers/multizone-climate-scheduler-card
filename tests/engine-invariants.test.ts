@@ -177,14 +177,29 @@ describe('engine: applying a block (invariants 4-5, 7)', () => {
     expect((call.data as Node).hvac_mode).toBe('off');
   });
 
-  it('applies a single target for cool/heat blocks, cool-side preferred', () => {
+  it('applies a single target for cool/heat blocks, cool-side preferred, mode FIRST and only when it differs (item 62)', () => {
     const branch = (apply().choose as Node[]).find((c) =>
       JSON.stringify(c).includes('blk_cool is not none or blk_heat is not none'),
     )!;
-    const data = walk(branch).find((n) => actionOf(n) === 'climate.set_temperature')!.data as Node;
-    // Presence alone let the preference be inverted (H5).
-    expect(data.temperature).toBe('{{ blk_cool if blk_cool is not none else blk_heat }}');
-    expect(data.hvac_mode).toBe('{{ blk_mode }}');
+    const seq = branch.sequence as Node[];
+    expect(seq).toHaveLength(2);
+    // Step 1: the mode, guarded so an already-correct mode sends nothing.
+    const modeStep = seq[0]!;
+    expect((modeStep.if as Node[])[0]!.value_template).toBe(
+      '{{ blk_mode is not none and not is_state(repeat.item.climate, blk_mode) }}',
+    );
+    const then = modeStep.then as Node[];
+    expect(actionOf(then[0]!)).toBe('climate.set_hvac_mode');
+    expect((then[0]!.data as Node).hvac_mode).toBe('{{ blk_mode }}');
+    expect(then[1]!.wait_template).toBe('{{ is_state(repeat.item.climate, blk_mode) }}');
+    expect(then[1]!.continue_on_timeout).toBe(true);
+    // Step 2: the temperature ALONE - a combined call snapped back on a
+    // Samsung mini-split (live 2026-09-07).
+    const data = walk(seq[1]!).find((n) => actionOf(n) === 'climate.set_temperature')!.data as Node;
+    // Presence alone let the preference be inverted (H5). Item 51: a heat
+    // block prefers heat_temp even when it also carries a cool_temp.
+    expect(data.temperature).toBe("{{ blk_heat if blk_mode == 'heat' else (blk_cool if blk_cool is not none else blk_heat) }}");
+    expect(data.hvac_mode).toBeUndefined();
     expect(data.target_temp_high).toBeUndefined();
   });
 
@@ -296,6 +311,8 @@ describe('every generated automation (invariants 10, 12, 13)', () => {
     expect(callsOf(payloads['climate_mzcs_engine'] as Node)).toEqual([
       'climate.set_temperature -> {{ repeat.item.climate }}',
       'climate.set_hvac_mode -> {{ repeat.item.climate }}',
+      // Item 62: the single-target branch is now mode (when it differs), then temperature.
+      'climate.set_hvac_mode -> {{ repeat.item.climate }}',
       'climate.set_temperature -> {{ repeat.item.climate }}',
       'input_text.set_value -> {{ repeat.item.marker }}',
     ]);
@@ -327,6 +344,19 @@ describe('fan timer automations (invariant 11)', () => {
 
   it('run in single mode so a re-armed timer cannot stack', () => {
     expect((allPayloads(canonicalInput())['climate_mzcs_fan_timer_zone_one'] as Node).mode).toBe('single');
+  });
+
+  it('turn the fan OFF when the thermostat lists off, else AUTO, never on (item 51)', () => {
+    const fan = allPayloads(canonicalInput())['climate_mzcs_fan_timer_zone_one'] as Node;
+    const step = (fan.actions as Node[])[0]!;
+    const branches = step.choose as Node[];
+    expect(branches.map((b) => String((b.conditions as Node[])[0]!.value_template))).toEqual([
+      "{{ 'off' in (state_attr('climate.zone_one', 'fan_modes') or []) }}",
+      "{{ 'auto' in (state_attr('climate.zone_one', 'fan_modes') or []) }}",
+    ]);
+    expect(branches.map((b) => ((b.sequence as Node[])[0]!.data as Node).fan_mode)).toEqual(['off', 'auto']);
+    expect(step.default).toEqual([]);
+    for (const n of walk(fan)) if (n.data && (n.data as Node).fan_mode) expect((n.data as Node).fan_mode).not.toBe('on');
   });
 
   it('turn the fan OFF, on the right zone', () => {
@@ -587,14 +617,13 @@ describe('staleness detection cannot be silently removed (QA NEW-6)', () => {
  *    the variant's config so a new variant is covered automatically.
  */
 describe('item 38: exact gate + ordered calls across the WHOLE matrix', () => {
-  const gateFor = (eco: string | false | undefined, offPeak: boolean, steering: boolean): string => {
+  const gateFor = (eco: string | false | undefined, offPeak: boolean, steering: boolean, guard = false): string => {
     // Off-peak (item 7) compares the composed `mark` variable so a flip or an
     // offset tune re-applies; steering (item 8) appends the override-timer
     // stand-down term; everything else in the gate is unchanged.
     // 0.7.7: every config compares the composed `mark` variable, and the
     // gate refuses an unavailable/unknown thermostat (a skipped service call
     // must not be recorded as applied).
-    void offPeak;
     const base = `{{ is_state(repeat.item.enabled, 'on') and blk is not none and states(repeat.item.climate) not in ['unavailable', 'unknown'] and mark != states(repeat.item.marker)`;
     // Compound steering term (QA finding M5): the engine stands down only
     // while an override runs ON A COOLING BLOCK - a scheduled transition to
@@ -605,9 +634,15 @@ describe('item 38: exact gate + ordered calls across the WHOLE matrix', () => {
     const steer = steering
       ? " and not (is_state(repeat.item.override_timer, 'active') and blk_mode == 'cool' and is_state(repeat.item.climate, 'cool'))"
       : '';
-    if (eco === false) return `${base}${steer} }}`;
+    // Item 65 (off-peak only): a hand OFF holds when only the `|op` part of
+    // the marker changed. Item 44: the guard term, only when a zone has one.
+    const hold = offPeak
+      ? " and not (is_state(repeat.item.climate, 'off') and blk_mode != 'off' and states(repeat.item.marker).rsplit('|op', 1)[0] == mark.rsplit('|op', 1)[0])"
+      : '';
+    const guardTerm = guard ? " and not (repeat.item.guard is defined and is_state(repeat.item.guard, 'on'))" : '';
+    if (eco === false) return `${base}${steer}${hold}${guardTerm} }}`;
     const preset = (typeof eco === 'string' ? eco : 'eco').replace(/['\\]/g, '');
-    return `${base} and state_attr(repeat.item.climate, 'preset_mode') != '${preset}'${steer} }}`;
+    return `${base} and state_attr(repeat.item.climate, 'preset_mode') != '${preset}'${steer}${hold}${guardTerm} }}`;
   };
 
   const rows = [{ name: 'default', overrides: {} as Record<string, unknown> }, ...VARIANTS];
@@ -620,17 +655,19 @@ describe('item 38: exact gate + ordered calls across the WHOLE matrix', () => {
     );
 
     const pfx = input.prefix;
+    const guard = input.zones.some((z) => z.guard);
 
     it(`${v.name}: the skip gate is EXACTLY its expected string`, () => {
       const gate = zoneStep(payloads[`${pfx}_mzcs_engine`] as Node, 'Skip when zone disabled');
       expect(gate, 'engine payload must exist').toBeDefined();
-      expect(gate!.value_template).toBe(gateFor(eco, offPeak, input.features.steering));
+      expect(gate!.value_template).toBe(gateFor(eco, offPeak, input.features.steering, guard));
     });
 
     it(`${v.name}: every automation performs EXACTLY its expected calls, in order`, () => {
       const expected: Record<string, string[]> = {
         [`${pfx}_mzcs_engine`]: [
           'climate.set_temperature -> {{ repeat.item.climate }}',
+          'climate.set_hvac_mode -> {{ repeat.item.climate }}',
           'climate.set_hvac_mode -> {{ repeat.item.climate }}',
           'climate.set_temperature -> {{ repeat.item.climate }}',
           'input_text.set_value -> {{ repeat.item.marker }}',
@@ -657,7 +694,11 @@ describe('item 38: exact gate + ordered calls across the WHOLE matrix', () => {
       if (input.features.fan_timer) {
         for (const z of input.zones) {
           // Zone climate ENTITIES are prefix-independent - only the uid carries the prefix.
-          expected[`${pfx}_mzcs_fan_timer_${z.slug}`] = [`climate.set_fan_mode -> ${z.climate}`];
+          // Item 51: 'off' when listed, else 'auto' - two branches, one runs.
+          expected[`${pfx}_mzcs_fan_timer_${z.slug}`] = [
+            `climate.set_fan_mode -> ${z.climate}`,
+            `climate.set_fan_mode -> ${z.climate}`,
+          ];
         }
       }
       const actual = Object.fromEntries(Object.entries(payloads).map(([uid, p]) => [uid, callsOf(p as Node)]));

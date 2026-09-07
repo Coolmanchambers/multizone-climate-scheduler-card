@@ -10,6 +10,7 @@
 // editor, the one place that owns the dashboard-stored configuration.
 
 import type { MzcsCardConfig } from '../types';
+import { runningOverrides, resolveTrendMinutes, DEFAULT_TREND_MINUTES } from './provisioning';
 import {
   normalizeCardConfig,
   normalizeRoomSensors,
@@ -63,10 +64,22 @@ export function configSummary(raw: MzcsCardConfig): SummaryGroup[] {
     // value provisions NOTHING, so showing it would be the screen lying about
     // behavior (QA 0.7.7, the item-40 class).
     const power = typeof z.power_entity === 'string' ? z.power_entity.trim() : '';
+    const guard = typeof z.guard_entity === 'string' ? z.guard_entity.trim() : '';
+    // Item 66: overrides are shown only where they apply (with a power sensor).
+    const ov = power ? runningOverrides(z.running) : null;
+    const running = ov
+      ? ` · running: ${[
+          ov.power_w != null ? `${ov.power_w} W` : null,
+          ov.delta_deg != null ? `${ov.delta_deg}°` : null,
+          ov.trend_rate != null ? `${ov.trend_rate}°/h` : null,
+        ]
+          .filter(Boolean)
+          .join(' / ')}`
+      : '';
     return {
       label: z.name,
       value: z.entity,
-      detail: `${rooms}${power ? ` · power: ${power}` : ''}`,
+      detail: `${rooms}${power ? ` · power: ${power}` : ''}${running}${guard ? ` · guard: ${guard}` : ''}`,
     };
   });
 
@@ -118,6 +131,13 @@ export function configSummary(raw: MzcsCardConfig): SummaryGroup[] {
         : {}),
     },
     { label: 'Comfort steering', value: onOff(f.steering === true) },
+    {
+      label: 'Room-trend window (power zones)',
+      value:
+        resolveTrendMinutes(f.run_trend_minutes) !== null
+          ? `${resolveTrendMinutes(f.run_trend_minutes)} min`
+          : `${DEFAULT_TREND_MINUTES} min (default)`,
+    },
   ];
 
   const d = resolveDisplay(config.display);
@@ -132,6 +152,11 @@ export function configSummary(raw: MzcsCardConfig): SummaryGroup[] {
       value: `${d.staleMs / 3_600_000} h${d.staleMs === DEFAULT_STALE_HOURS * 3_600_000 && config.display?.stale_hours === undefined ? ' (default)' : ''}`,
     },
     { label: 'Entity prefix', value: config.prefix ?? 'climate' },
+    // Item 51: the resolved value is what provisioning uses; absent = HA's unit system.
+    {
+      label: 'Temperature units',
+      value: config.units === 'C' || config.units === 'F' ? `°${config.units}` : "Home Assistant's (default)",
+    },
     { label: 'Weather entity', value: config.weather_entity ?? 'none - outdoor tracking and learning off' },
   ];
 

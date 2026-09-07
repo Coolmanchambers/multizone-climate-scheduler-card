@@ -547,6 +547,9 @@ export class MockHass implements HassLike {
       this.states[entityId] = {
         state: patch.state ?? e.state,
         attributes: { ...e.attributes, ...(patch.attributes ?? {}) },
+        // Item 36/66 fixtures stamp report times; keep them like HA would.
+        ...(patch.last_reported ?? e.last_reported ? { last_reported: patch.last_reported ?? e.last_reported } : {}),
+        ...(patch.last_updated ?? e.last_updated ? { last_updated: patch.last_updated ?? e.last_updated } : {}),
       };
     });
   }

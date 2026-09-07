@@ -1871,7 +1871,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Climate: schedule engine",
-      "sig": "e8f4ca14"
+      "sig": "65097179"
     }
   },
   {
@@ -1903,7 +1903,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Climate: Zone One fan timer finished",
-      "sig": "fac7b42f"
+      "sig": "65a1805a"
     }
   },
   {
@@ -1911,7 +1911,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Climate: Zone Two fan timer finished",
-      "sig": "19dee477"
+      "sig": "8bcf7e0a"
     }
   },
   {
@@ -1919,7 +1919,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Climate: Zone Three fan timer finished",
-      "sig": "e226bee9"
+      "sig": "46b8e336"
     }
   }
 ]

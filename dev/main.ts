@@ -34,7 +34,9 @@ const config: MzcsCardConfig = {
         { entity: 'sensor.dead_sensor_temperature', last_seen: 'sensor.dead_sensor_last_seen' },
       ],
     },
-    { entity: 'climate.studio_mini_split', name: 'Studio' },
+    // Item 66: a power zone, so the Runtime row's running readout and the
+    // stale-feed chip are drivable in the harness.
+    { entity: 'climate.studio_mini_split', name: 'Studio', power_entity: 'sensor.studio_power' },
   ],
   // Item 7: off-peak comfort, fixtured ON so the chip, the adjusted next-block
   // line and the pause-for-today flow are drivable in the harness.
@@ -112,6 +114,52 @@ hass.set('input_text.climate_off_peak_paused_on', {
   state: '',
   attributes: { friendly_name: 'Climate off peak paused on' },
 });
+// Item 63 fixtures: a per-zone holiday-source select (Upstairs on Weekend
+// rows, the others on the default) and the Upstairs Summer holiday schedule
+// as a post-Apply install leaves it - the seed copy, out of sync with the
+// Weekend rows until the card's drift check runs.
+for (const [slug, source] of [
+  ['downstairs', 'Weekday rows'],
+  ['upstairs', 'Weekend rows'],
+  ['studio', 'Weekday rows'],
+] as const) {
+  hass.set(`input_select.climate_${slug}_holiday_source`, {
+    state: source,
+    attributes: {
+      friendly_name: `Climate ${slug} holiday source`,
+      options: ['Weekday rows', 'Weekend rows', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday', 'Custom'],
+    },
+  });
+}
+hass.set('schedule.climate_upstairs_summer_holiday', {
+  state: 'on',
+  attributes: { friendly_name: 'Climate Upstairs Summer holiday' },
+});
+hass.extraSchedules.set('climate_upstairs_summer_holiday', {
+  ...hass.scheduleFixture,
+  id: 'climate_upstairs_summer_holiday',
+  name: 'Climate Upstairs Summer holiday',
+});
+// Item 66 fixtures: the Studio running sensor ON via the temperature branch
+// (power at standby, room past setpoint, trend falling), with a power feed
+// that last reported two hours ago.
+hass.set('sensor.studio_power', {
+  state: '30',
+  attributes: { unit_of_measurement: 'W', friendly_name: 'Studio power', device_class: 'power' },
+  last_reported: seenAgo(2 * 3_600_000),
+});
+hass.set('climate.studio_mini_split', { attributes: { current_temperature: 82, temperature: 80 } });
+hass.set('binary_sensor.climate_studio_running', { state: 'on', attributes: { friendly_name: 'Climate Studio running' } });
+hass.set('sensor.climate_studio_runtime_today', { state: '2.5', attributes: { friendly_name: 'Climate Studio runtime today' } });
+hass.set('sensor.climate_studio_room_temp', { state: '82', attributes: { friendly_name: 'Climate Studio room temp', unit_of_measurement: '°F' } });
+hass.set('sensor.climate_studio_room_trend', { state: '-1', attributes: { friendly_name: 'Climate Studio room trend' } });
+for (const [id, v] of [
+  ['input_number.climate_run_power_w', '100'],
+  ['input_number.climate_run_delta_deg', '1'],
+  ['input_number.climate_run_trend_rate', '0.5'],
+] as const) {
+  hass.set(id, { state: v, attributes: { friendly_name: id } });
+}
 const card = document.createElement('multizone-climate-scheduler-card') as HTMLElement & {
   hass: import('../src/ha-types').HassLike;
   setConfig(c: MzcsCardConfig): void;

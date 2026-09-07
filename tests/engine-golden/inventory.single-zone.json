@@ -739,7 +739,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Climate: schedule engine",
-      "sig": "f91ace2a"
+      "sig": "5895090f"
     }
   },
   {
@@ -771,7 +771,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Climate: Zone One fan timer finished",
-      "sig": "fac7b42f"
+      "sig": "65a1805a"
     }
   }
 ]

@@ -15,7 +15,7 @@
 
 import type { HassLike } from './ha-types';
 import type { Plan, PlanAction, ProvisionSeason, ProvisionInput } from './lib/provisioning';
-import { resolveEcoPreset, resolveOffPeak } from './types';
+import { resolveEcoPreset, resolveOffPeak, type TemperatureUnits } from './types';
 import {
   engineAutomation,
   fanAutomation,
@@ -28,7 +28,7 @@ import {
   seasonMapExpr,
   type ZoneRef,
 } from './lib/automation-payloads';
-import { parseEntityId, zoneEntityId } from './lib/naming';
+import { parseEntityId, zoneEntityId, globalEntityId } from './lib/naming';
 import type { TimeRange, DayKey } from './lib/schedule-ranges';
 
 export interface ExecContext {
@@ -45,6 +45,8 @@ export interface ExecContext {
   steering?: boolean;
   /** weather entity feeding the outdoor-temperature chain (CDD learning) */
   weatherEntity?: string;
+  /** Item 51: temperature units of the install; absent = 'F' */
+  units?: TemperatureUnits;
   log: (line: string) => void;
 }
 
@@ -66,6 +68,7 @@ export function execContextFor(input: ProvisionInput, log: (line: string) => voi
     offPeakEntity: resolveOffPeak(input.features)?.entity ?? null,
     steering: input.features.steering === true,
     weatherEntity: input.weather_entity,
+    units: input.units ?? 'F',
     log,
   };
 }
@@ -382,12 +385,27 @@ async function driveFlow(
   throw new Error(`Flow ${handler}: did not complete`);
 }
 
-function templateFlowSpec(id: string, spec: Record<string, unknown>, ctx: ExecContext):
-  | { handler: string; menu: string | null; fields: Record<string, unknown> }
+function templateFlowSpec(id: string, spec: Record<string, unknown>, ctx: ExecContext, hass?: HassLike):
+  | { handler: string; menu: string | null; fields: Record<string, unknown>; domain: 'sensor' | 'binary_sensor' }
   | null {
   const { objectId } = splitId(id);
   const name = String(spec.name ?? objectId);
   const p = ctx.prefix;
+  if (id.startsWith('sensor.') && spec.model === 'room_temp') {
+    // Item 66: the thermostat's own reading as a SENSOR, so a statistics
+    // helper can read it (HA's helper flows do not take climate attributes).
+    return {
+      handler: 'template',
+      menu: 'sensor',
+      domain: 'sensor',
+      fields: {
+        name,
+        state: `{{ state_attr('${String(spec.source)}', 'current_temperature') }}`,
+        unit_of_measurement: ctx.units === 'C' ? '°C' : '°F',
+        state_class: 'measurement',
+      },
+    };
+  }
   if (id.startsWith('binary_sensor.') && spec.source === 'hvac_action') {
     const zone = zoneFor(id, ctx);
     if (!zone) return null;
@@ -407,13 +425,33 @@ function templateFlowSpec(id: string, spec: Record<string, unknown>, ctx: ExecCo
     // sensor ON for the whole dropout. Without meta.power: the original
     // hvac_action template, byte-identical.
     const power = typeof spec.power === 'string' && spec.power ? spec.power : null;
+    // Item 66 (scaling): the thresholds are HELPER reads unless the zone
+    // overrides them (creation-time literals); a kW power sensor is scaled to
+    // watts from its unit at creation; and the delta branch also requires
+    // the room to be MOVING toward setpoint - the provisioned trend helper's
+    // gradient (units/second) in °/h. A missing trend helper reads 0, which
+    // fails the rate test: fail-safe under-count, never a fabricated run.
+    // rate 0 is the pre-item-66 behaviour.
+    const ov = (spec.running ?? {}) as { power_w?: number; delta_deg?: number; trend_rate?: number };
+    const num = (v: unknown): string | null => (typeof v === 'number' && Number.isFinite(v) ? String(v) : null);
+    const powerW = num(ov.power_w) ?? `states('${globalEntityId('run_power_w', p)}') | float(100)`;
+    const delta = num(ov.delta_deg) ?? `states('${globalEntityId('run_delta_deg', p)}') | float(1)`;
+    const rate = num(ov.trend_rate) ?? `states('${globalEntityId('run_trend_rate', p)}') | float(0.5)`;
+    const unit = power ? String(hass?.states[power]?.attributes.unit_of_measurement ?? '') : '';
+    const powerExpr = /^kw$/i.test(unit.trim()) ? `(states('${power}') | float(0)) * 1000` : `(states('${power}') | float(0))`;
+    // The trend sensor's state is the CHANGE in degrees over the window, so
+    // the rate in °/h is change * 60 / window minutes (the window is baked at
+    // creation, like the statistics helper's own max_age).
+    const minutes = typeof spec.trend_minutes === 'number' && spec.trend_minutes > 0 ? Math.round(spec.trend_minutes) : 15;
+    const grad = `(states('${zoneEntityId('room_trend', p, zone.slug)}') | float(0)) * ${60 / minutes}`;
     return {
       handler: 'template',
       menu: 'binary_sensor',
+      domain: 'binary_sensor',
       fields: {
         name,
         state: power
-          ? `{{ (states('${power}') | float(0)) > 100 or (is_state('${zone.climate}', 'cool') and (state_attr('${zone.climate}', 'current_temperature') | float(-9999)) - (state_attr('${zone.climate}', 'temperature') | float(9999)) >= 1) or (is_state('${zone.climate}', 'heat') and (state_attr('${zone.climate}', 'temperature') | float(-9999)) - (state_attr('${zone.climate}', 'current_temperature') | float(9999)) >= 1) }}`
+          ? `{{ ${powerExpr} > (${powerW}) or (is_state('${zone.climate}', 'cool') and (state_attr('${zone.climate}', 'current_temperature') | float(-9999)) - (state_attr('${zone.climate}', 'temperature') | float(9999)) >= (${delta}) and ${grad} <= -(${rate})) or (is_state('${zone.climate}', 'heat') and (state_attr('${zone.climate}', 'temperature') | float(-9999)) - (state_attr('${zone.climate}', 'current_temperature') | float(9999)) >= (${delta}) and ${grad} >= (${rate})) }}`
           : `{{ state_attr('${zone.climate}', 'hvac_action') in ['cooling', 'heating'] }}`,
         device_class: 'running',
       },
@@ -428,6 +466,7 @@ function templateFlowSpec(id: string, spec: Record<string, unknown>, ctx: ExecCo
     return {
       handler: 'template',
       menu: 'sensor',
+      domain: 'sensor',
       fields: {
         name,
         state: `{{ states('sensor.${p}_${zone.slug}_runtime_today') | float(0) }}`,
@@ -442,9 +481,10 @@ function templateFlowSpec(id: string, spec: Record<string, unknown>, ctx: ExecCo
     return {
       handler: 'template',
       menu: 'sensor',
+      domain: 'sensor',
       fields: {
         name,
-        state: `{{ (states('input_number.${p}_${zone.slug}_k') | float(0)) * ([ (states('sensor.${p}_outdoor_daily_mean') | float(0)) - (states('input_number.${p}_cdd_base') | float(75)), 0 ] | max) | round(2) }}`,
+        state: `{{ (states('input_number.${p}_${zone.slug}_k') | float(0)) * ([ (states('sensor.${p}_outdoor_daily_mean') | float(0)) - (states('input_number.${p}_cdd_base') | float(${ctx.units === 'C' ? 24 : 75})), 0 ] | max) | round(2) }}`,
         unit_of_measurement: 'h',
         state_class: 'measurement',
       },
@@ -455,14 +495,23 @@ function templateFlowSpec(id: string, spec: Record<string, unknown>, ctx: ExecCo
     // template never goes stale when zones are added, and the season name→key
     // map survives renames (QA-R finding A2-7).
     const sel = `input_select.${p}_season`;
+    // Item 51: `^schedule\.p_[a-z0-9_]+_summer$` also matched a season keyed
+    // `late_summer`, because the zone part swallowed `up_late`. Every OTHER
+    // season key that ends in `_<season>` is rejected explicitly; the id list
+    // stays zone-agnostic (QA-R A2-7) and the `$` anchor keeps holiday twins out.
+    const keys = `[${ctx.seasons.map((s) => `'${String(s.key)}'`).join(', ')}]`;
     return {
       handler: 'template',
       menu: 'sensor',
+      domain: 'sensor',
       fields: {
         name,
         state:
           `{% set season = ${seasonMapExpr(ctx.seasons)}.get(states('${sel}'), states('${sel}') | lower) %}` +
-          `{% set evs = states.schedule | selectattr('entity_id', 'search', '^schedule\\.${p}_[a-z0-9_]+_' ~ season ~ '$') | map(attribute='attributes.next_event') | reject('none') | list %}` +
+          `{% set others = ${keys} | reject('eq', season) | select('search', '_' ~ season ~ '$') | list %}` +
+          `{% set ns = namespace(ids=states.schedule | selectattr('entity_id', 'search', '^schedule\\.${p}_[a-z0-9_]+_' ~ season ~ '$') | list) %}` +
+          `{% if others %}{% set ns.ids = ns.ids | rejectattr('entity_id', 'search', '_(' ~ (others | join('|')) ~ ')$') | list %}{% endif %}` +
+          `{% set evs = ns.ids | map(attribute='attributes.next_event') | reject('none') | list %}` +
           `{{ evs | min if evs | count > 0 else 'unknown' }}`,
       },
     };
@@ -472,10 +521,11 @@ function templateFlowSpec(id: string, spec: Record<string, unknown>, ctx: ExecCo
     return {
       handler: 'template',
       menu: 'sensor',
+      domain: 'sensor',
       fields: {
         name,
         state: `{{ state_attr('${ctx.weatherEntity}', 'temperature') }}`,
-        unit_of_measurement: '°F',
+        unit_of_measurement: ctx.units === 'C' ? '°C' : '°F',
         state_class: 'measurement',
       },
     };
@@ -495,9 +545,16 @@ function automationPayload(uid: string, ctx: ExecContext): Record<string, unknow
       ctx.steering ?? false,
     );
   if (uid === `${p}_mzcs_steering`)
-    return steeringAutomation(p, ctx.zones, ctx.seasons, ctx.ecoPreset === undefined ? 'eco' : ctx.ecoPreset);
+    return steeringAutomation(
+      p,
+      ctx.zones,
+      ctx.seasons,
+      ctx.ecoPreset === undefined ? 'eco' : ctx.ecoPreset,
+      ctx.offPeakEntity ?? null,
+      ctx.units ?? 'F',
+    );
   if (uid === `${p}_mzcs_watchdog`) return watchdogAutomation(p);
-  if (uid === `${p}_mzcs_runtime_learning`) return learningAutomation(p, ctx.zones);
+  if (uid === `${p}_mzcs_runtime_learning`) return learningAutomation(p, ctx.zones, ctx.units ?? 'F');
   if (uid === `${p}_mzcs_runtime_alert`) return runtimeAlertAutomation(p, ctx.zones);
   const fanMatch = uid.match(new RegExp(`^${p}_mzcs_fan_timer_(.+)$`));
   if (fanMatch) {
@@ -619,6 +676,18 @@ async function createOne(
         ctx.log(`NOTE: created ${a.id} but could not seed its default value ${spec.seed}`);
       }
     }
+    // Item 51 / CONTRACT §7c "born disabled": an input_boolean re-created
+    // under an id deleted less than a week earlier RESTORES its last state
+    // (Home Assistant keeps restore data seven days), so a zone whose switch
+    // was ON before a manual delete came back ON. Creation, and only
+    // creation, switches it off explicitly; no later code path writes it.
+    if (domain === 'input_boolean') {
+      try {
+        await hass.callService('input_boolean', 'turn_off', { entity_id: a.id });
+      } catch {
+        ctx.log(`NOTE: created ${a.id} but could not confirm it starts OFF - check the zone switch before enabling`);
+      }
+    }
     return { kind: 'collection', domain, itemId };
   }
   if (a.kind === 'template_sensor' || a.kind === 'stats_sensor') {
@@ -649,6 +718,23 @@ async function createOne(
         ctx.log(`SKIP ${a.id} - no zone match`);
         return null;
       }
+      if (spec.model === 'statistics_change') {
+        // Item 66: change of the room-temp mirror over the trend window.
+        const minutes = typeof spec.minutes === 'number' && spec.minutes > 0 ? Math.round(spec.minutes) : 15;
+        const entryId = await driveFlow(hass, 'statistics', null, {
+          name: statsName,
+          entity_id: zoneEntityId('room_temp', ctx.prefix, zone.slug),
+          state_characteristic: 'change',
+          sampling_size: 120,
+          max_age: { hours: Math.floor(minutes / 60), minutes: minutes % 60, seconds: 0 },
+          keep_last_sample: false,
+          percentile: 50,
+          precision: 2,
+        });
+        const rec = entryRecord(entryId);
+        await ensureEntityId(hass, await flowEntityId(hass, 'sensor', statsName, entryId), a.id, ctx);
+        return rec;
+      }
       const entryId = await driveFlow(hass, 'history_stats', null, {
         name: statsName,
         entity_id: `binary_sensor.${ctx.prefix}_${zone.slug}_running`,
@@ -661,7 +747,7 @@ async function createOne(
       await ensureEntityId(hass, await flowEntityId(hass, 'sensor', statsName, entryId), a.id, ctx);
       return rec;
     }
-    const flow = templateFlowSpec(a.id, spec, ctx);
+    const flow = templateFlowSpec(a.id, spec, ctx, hass);
     if (!flow) {
       if (spec.source === 'weather' && !ctx.weatherEntity) {
         ctx.log(`SKIP ${a.id} - no weather entity configured`);
@@ -672,8 +758,7 @@ async function createOne(
     }
     const entryId = await driveFlow(hass, flow.handler, flow.menu, flow.fields);
     const rec = entryRecord(entryId);
-    const flowDomain = flow.menu === 'binary_sensor' ? 'binary_sensor' : 'sensor';
-    await ensureEntityId(hass, await flowEntityId(hass, flowDomain, String(flow.fields.name), entryId), a.id, ctx);
+    await ensureEntityId(hass, await flowEntityId(hass, flow.domain, String(flow.fields.name), entryId), a.id, ctx);
     return rec;
   }
   ctx.log(`SKIP ${a.id} - unsupported kind ${a.kind}`);

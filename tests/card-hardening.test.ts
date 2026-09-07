@@ -104,10 +104,26 @@ describe('C2/C3: runtime drawer freshness and zone isolation', () => {
 });
 
 describe('C4/C7: steering unit gate, block-name bound, setConfig resets', () => {
-  it('a Celsius zone cannot open the steering sheet', () => {
+  it('a zone whose setpoint reads in the OTHER unit cannot open the steering sheet (item 51 lifted the F-only rule)', () => {
     const rooms = bodyOf('private _renderRooms');
-    expect(rooms).toContain('const fahrenheit = setpoint != null && setpoint >= 45;');
-    expect(rooms).toMatch(/const canOpen = Boolean\([^)]*&& fahrenheit\);/);
+    expect(rooms).toContain("const unitOk = setpoint != null && (this._units() === 'C' ? setpoint < 45 : setpoint >= 45);");
+    expect(rooms).toMatch(/const canOpen = Boolean\([^)]*&& unitOk\);/);
+  });
+
+  it('0.7.10 QA reviewer C: the day drill-in cuts over the server window, past/today by the day CLOSE, + bound per units, leaving Custom asks, units clears (M1/m2/m3/m1)', () => {
+    const openDay = bodyOf('private async _openDay');
+    expect(openDay).toContain('const winStart = dayOpen;');
+    expect(openDay).toMatch(/extractRunSegments\([a-zA-Z_.]+,\s*winStart,\s*dayEnd/);
+    expect(openDay).toContain('start: winStart, end: dayClose');
+    const runtime = bodyOf('private _renderRuntime');
+    expect(runtime).toContain('closeOf(d) <= nowMs && d.coverage');
+    expect(runtime).not.toContain("d.day < today.getTime()");
+    expect(CARD_SRC).toContain('Math.min(this._steerBounds().hi, this._steerTemp + 1)');
+    expect(CARD_SRC).not.toContain('Math.min(95, this._steerTemp + 1)');
+    const setSource = bodyOf('private async _setHolidaySource');
+    expect(setSource).toContain('!this._confirmLeaveCustom(zone, source)');
+    const editor = readFileSync(new URL('../src/editor.ts', import.meta.url), 'utf8');
+    expect(editor).toContain("this._emit({ units: v === 'C' || v === 'F' ? v : undefined } as Partial<MzcsCardConfig>);");
   });
 
   it('block names are bounded to 40 characters (they live inside the composed marker)', () => {

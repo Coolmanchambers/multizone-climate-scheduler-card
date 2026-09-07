@@ -3,7 +3,7 @@ import { customElement, property, state } from 'lit/decorators.js';
 import { CARD_TYPE, CARD_NAME, CARD_VERSION, EDITOR_TYPE } from './const';
 import { buildDiagnostics } from './lib/diagnostics';
 import type { MzcsCardConfig, ZoneConfig } from './types';
-import { resolveEcoPreset, resolveOffPeak, normalizeRoomSensors, normalizeCardConfig, resolveDisplay } from './types';
+import { resolveEcoPreset, resolveOffPeak, normalizeRoomSensors, normalizeCardConfig, resolveDisplay, resolveUnits, hassIsMetric } from './types';
 import { formatAge, ageVisible, ageing } from './lib/last-seen';
 import type { HassLike } from './ha-types';
 import { execContextFor } from './provision-exec';
@@ -33,6 +33,7 @@ import {
   setZoneEnabled,
   fetchDailyRuntimeFromHistory,
   fetchDailyRuntimeFromStatistics,
+  runningExplain,
   type LtsResult,
   fetchDayHistory,
   scanCompetingWriters,
@@ -122,10 +123,14 @@ const ZONE_WATCH: ZoneClass[] = [
   'runtime_mirror',
   'applied_block_marker',
   'zone_enabled',
+  // Item 66: the "why is it running" chips read the trend helper.
+  'room_trend',
   'room_override_timer',
   'target_room_select',
   'steer_target',
   'sensor_schedule',
+  // Item 63: the Zones-tab select and the next-block line read it.
+  'holiday_source',
 ];
 /** Global entity classes the card renders from, beyond MANAGE_TUNABLES.
  * off_peak_paused_on: the chip and adjusted next-block line read it (item 7);
@@ -142,6 +147,11 @@ const MANAGE_TUNABLES: Array<{ cls: GlobalClass; label: string }> = [
   // Provisioned only when features.off_peak_entity is set; the entityExists
   // filter hides the row everywhere else (item 7).
   { cls: 'off_peak_offset', label: 'Off-peak comfort offset (°)' },
+  // Item 66: running-detection tunables - provisioned only when a zone has a
+  // power sensor, hidden everywhere else by the same filter.
+  { cls: 'run_power_w', label: 'Running · power above (W)' },
+  { cls: 'run_delta_deg', label: 'Running · room past setpoint (°)' },
+  { cls: 'run_trend_rate', label: 'Running · room moving at least (°/h)' },
   // Steering tunables (item 8) - provisioned only under features.steering,
   // hidden everywhere else by the same filter. override_minutes on the Tuning
   // tab is the spec's explicit ask.
@@ -152,6 +162,7 @@ const MANAGE_TUNABLES: Array<{ cls: GlobalClass; label: string }> = [
 ];
 import {
   detectSets,
+  currentBlockAt,
   draftsChangeWeek,
   rangesToDayBlocks,
   nextBlockAfter,
@@ -188,7 +199,19 @@ const SET_LABELS: Record<string, string> = {
   wd: 'Weekdays',
   we: 'Weekend',
 };
-import { slugify, zoneEntityId, globalEntityId, zoneScheduleId, automationEntityId, resolveSeasonKey } from './lib/naming';
+import {
+  slugify,
+  zoneEntityId,
+  globalEntityId,
+  zoneScheduleId,
+  zoneHolidayScheduleId,
+  automationEntityId,
+  resolveSeasonKey,
+  parseEntityId,
+} from './lib/naming';
+import { HOLIDAY_SOURCES, HOLIDAY_CUSTOM, HOLIDAY_DEFAULT, holidayRowsInUse } from './lib/holiday';
+import { DEFAULT_TREND_MINUTES, resolveTrendMinutes, runningOverrides } from './lib/provisioning';
+import { syncHolidaySchedules, describeHolidaySync } from './holiday-sync';
 import { deviationColor, formatDelta, formatRoomTemp, sanitizeThresholds } from './lib/deviation';
 import {
   buildDesired,
@@ -251,6 +274,15 @@ export class MzcsCard extends LitElement {
   @state() private _schedNotice?: string;
   /** pending day-granularity change (draft; applied on Save) */
   @state() private _schedGran?: DayGranularity;
+  /** Item 63: which schedule the drawer edits - the season rows, or (Custom
+   * source only) the zone's holiday rows. */
+  @state() private _schedTarget: 'season' | 'holiday' = 'season';
+  /** Item 63: the loaded zone x season's holiday week, for the next-block line. */
+  @state() private _holidayWeek?: Week;
+  /** Item 63: result line of the last holiday-schedule sync (Zones tab). */
+  @state() private _holidayNotice?: string;
+  /** Item 63: bumps when the season-change reminder is dismissed (localStorage). */
+  @state() private _holidayAckTick = 0;
   @state() private _rtOpen = false;
   /** Runtime drawer range (backlog 42b): 10 days from the recorder, 30 from long-term statistics. */
   @state() private _rtRange: 10 | 30 = 10;
@@ -394,7 +426,21 @@ export class MzcsCard extends LitElement {
       cfg.zones.map((z) => slugify(z.name)),
       seasons,
     );
-    return provisionInputFromConfig({ ...cfg, prefix: this._prefix, seasons }, schedules, slugify);
+    // Item 51: units come from the CONFIG only; absent = 'F', what every
+    // install provisioned before the option existed. Following Home
+    // Assistant's unit system silently would re-range (and clamp) live
+    // helpers on a metric install that never asked (QA reviewer A, M2).
+    return provisionInputFromConfig({ ...cfg, prefix: this._prefix, seasons, units: resolveUnits(cfg) }, schedules, slugify);
+  }
+
+  /** Item 51: the install's temperature units (config only; absent = F). */
+  private _units(): 'F' | 'C' {
+    return resolveUnits(this._config);
+  }
+
+  /** Item 51: Home Assistant is metric but the card is provisioning in °F - worth a hint. */
+  private _metricHint(): boolean {
+    return this._config?.units === undefined && hassIsMetric(this.hass?.config?.unit_system?.temperature);
   }
 
   /**
@@ -641,6 +687,12 @@ export class MzcsCard extends LitElement {
         }),
       );
       this._execResult = result;
+      // Item 63: freshly created holiday schedules carry the SEED week; bring
+      // every derived one in line with the live season rows before verifying.
+      if (result.ok) {
+        const line = await this._syncAllHolidays('Holiday schedules');
+        if (line) this._execLog = [...this._execLog, `Holiday schedules synced: ${line}`];
+      }
       // Verify step of the universal change-set rule: replan against the live
       // registry so the user sees what actually landed.
       const existing = await this._fetchExistingFor(input);
@@ -669,6 +721,9 @@ export class MzcsCard extends LitElement {
     this._execConfirm = false;
     this._setupTab = tab;
     if (tab === 'objects') void this._loadObjects();
+    // Item 63: derived holiday schedules are re-checked whenever the Zones
+    // tab opens (edits made in HA's own editor or on another device).
+    if (tab === 'zones') void this._syncAllHolidays('Drift check');
   }
 
   private _closeSetup(): void {
@@ -1383,7 +1438,139 @@ export class MzcsCard extends LitElement {
             </div>
           `
         : nothing}
+      ${this._metricHint()
+        ? html`<p class="muted" style="font-size:11px;margin:6px 0 2px;">
+            Your Home Assistant is set to °C, but this card provisions in °F (the default). To
+            get Celsius helpers, set Temperature units to °C in the card editor (Advanced) and
+            re-apply; the degree-valued helpers are re-ranged and their current values clamped.
+          </p>`
+        : nothing}
+      ${this._renderHolidaySection()}
       ${this._renderDaypartsSection()}
+    `;
+  }
+
+  // ---- Off-peak holiday source (item 63) ----
+
+  private _holidayAckKey(): string {
+    return `mzcs:${this._prefix}:holiday_ack_season`;
+  }
+
+  /**
+   * Item 63: the season-change reminder. Per browser by decision (2026-09-07):
+   * localStorage remembers the season the viewer last acknowledged; a first
+   * sight records the current season silently so a fresh install never nags.
+   * Returns the zones and their choices when the live season differs.
+   */
+  private _seasonReminder(): { season: string; zones: Array<{ name: string; source: string }> } | null {
+    const hass = this.hass;
+    const cfg = this._config;
+    if (!hass || !cfg || !resolveOffPeak(cfg.features)) return null;
+    const season = hass.states[globalEntityId('season_select', this._prefix)]?.state;
+    if (!season || season === 'unknown' || season === 'unavailable') return null;
+    void this._holidayAckTick;
+    let ack: string | null = null;
+    try {
+      ack = localStorage.getItem(this._holidayAckKey());
+      if (ack === null) {
+        localStorage.setItem(this._holidayAckKey(), season);
+        return null;
+      }
+    } catch {
+      return null; // storage blocked: no reminder rather than a permanent one
+    }
+    if (ack === season) return null;
+    const zones = cfg.zones
+      .filter((z) => z.name)
+      .map((z) => ({ name: z.name, source: this._holidaySource(z) ?? '' }))
+      .filter((z) => z.source);
+    return zones.length ? { season, zones } : null;
+  }
+
+  private _dismissSeasonReminder(): void {
+    const season = this.hass?.states[globalEntityId('season_select', this._prefix)]?.state;
+    try {
+      if (season) localStorage.setItem(this._holidayAckKey(), season);
+    } catch {
+      // storage blocked - the reminder simply shows again next time
+    }
+    this._holidayAckTick++;
+  }
+
+  private async _setHolidaySource(zone: ZoneConfig, source: string): Promise<void> {
+    const hass = this.hass;
+    if (!hass || !zone.name) return;
+    const id = zoneEntityId('holiday_source', this._prefix, slugify(zone.name));
+    if (hass.states[id]?.state === HOLIDAY_CUSTOM && source !== HOLIDAY_CUSTOM && !this._confirmLeaveCustom(zone, source)) {
+      this.requestUpdate(); // the select snaps back to Custom
+      return;
+    }
+    try {
+      await selectOption(hass, id, source);
+    } catch (e) {
+      this._holidayNotice = `Could not change ${zone.name}: ${errorText(e)}`;
+      return;
+    }
+    // Sync THIS zone's holiday schedules now, reading the source just set
+    // (the hass snapshot may not carry it yet).
+    const seasons = (this._config?.seasons ?? defaultSeasons()).map((s) => String(s.key));
+    const zoneSlug = slugify(zone.name);
+    const snapshot: HassLike = {
+      ...hass,
+      states: { ...hass.states, [id]: { state: source, attributes: hass.states[id]?.attributes ?? {} } },
+    };
+    const out = await syncHolidaySchedules(snapshot, this._prefix, seasons.map((season) => ({ zone: zoneSlug, season })));
+    const line = describeHolidaySync(out.filter((o) => o.status !== 'unchanged'));
+    this._holidayNotice = line
+      ? `${zone.name} now follows ${source}: ${line}.`
+      : `${zone.name} now follows ${source}.`;
+    if (source !== HOLIDAY_CUSTOM && this._schedTarget === 'holiday') this._schedTarget = 'season';
+    const current = this._zone();
+    if (current && slugify(current.name) === zoneSlug) void this._loadWeek(current);
+  }
+
+  private _renderHolidaySection() {
+    const hass = this.hass;
+    const cfg = this._config;
+    if (!hass || !cfg || !resolveOffPeak(cfg.features)) return nothing;
+    const zones = cfg.zones
+      .filter((z) => z.name)
+      .map((z) => ({ z, id: zoneEntityId('holiday_source', this._prefix, slugify(z.name)) }))
+      .filter((x) => entityExists(hass, x.id));
+    if (zones.length === 0) return nothing;
+    const reminder = this._seasonReminder();
+    return html`
+      <p class="sethead" style="margin-top:10px;">On off-peak holidays, follow</p>
+      ${reminder
+        ? html`<div class="reminder">
+            The season changed to <b>${reminder.season}</b>. Double-check what each zone follows on
+            an off-peak holiday:
+            ${reminder.zones.map((z) => html`<span class="remzone">${z.name} · ${z.source}</span>`)}
+            <button class="chip" @click=${() => this._dismissSeasonReminder()}>Got it</button>
+          </div>`
+        : nothing}
+      ${zones.map(({ z, id }) => {
+        const current = hass.states[id]?.state ?? HOLIDAY_DEFAULT;
+        return html`
+          <div class="managerow">
+            <span>${z.name}</span>
+            <select
+              class="holsel"
+              .value=${current}
+              @change=${(e: Event) => void this._setHolidaySource(z, (e.target as HTMLSelectElement).value)}
+            >
+              ${HOLIDAY_SOURCES.map((o) => html`<option .value=${o} ?selected=${o === current}>${o}</option>`)}
+            </select>
+          </div>
+        `;
+      })}
+      ${this._holidayNotice ? html`<p class="unsavedhint">${this._holidayNotice}</p>` : nothing}
+      <p class="muted" style="font-size:11px;margin:2px 0 6px;">
+        ${HOLIDAY_DEFAULT} = the rows of the weekday the holiday falls on, plus the comfort
+        offset (as before). Any other choice runs those rows exactly as written on a holiday,
+        with no offset. ${HOLIDAY_CUSTOM} gives the zone its own holiday rows, edited from the
+        schedule drawer.
+      </p>
     `;
   }
 
@@ -1397,7 +1584,18 @@ export class MzcsCard extends LitElement {
     if (rows.length === 0) {
       return html`<p class="setup-sub">Tuning helpers appear here once the card is provisioned.</p>`;
     }
+    // QA reviewer B, D1: the running sensor's template is creation-only, so a
+    // sensor created before these helpers existed ignores them.
+    const hasRunning = rows.some((t) => t.cls === 'run_power_w');
     return html`
+      ${hasRunning
+        ? html`<p class="muted" style="font-size:11px;margin:0 0 6px;">
+            The three "Running" helpers are read by running sensors created on or after this
+            version. A power zone's running sensor from an earlier version keeps its built-in
+            100 W / 1° detection until you delete that sensor and Apply again (the Runtime row
+            will then say which branch holds it on).
+          </p>`
+        : nothing}
       ${rows.map(
         (t) => html`
           <div class="managerow">
@@ -1558,12 +1756,19 @@ export class MzcsCard extends LitElement {
       if (!z.name) continue;
       const slug = slugify(z.name);
       for (const cls of ZONE_WATCH) ids.push(zoneEntityId(cls, p, slug));
-      for (const s of cfg.seasons ?? []) ids.push(zoneScheduleId(p, slug, s.key));
+      for (const s of cfg.seasons ?? []) {
+        ids.push(zoneScheduleId(p, slug, s.key));
+        // Item 63: the holiday twin feeds the next-block line on a holiday.
+        ids.push(zoneHolidayScheduleId(p, slug, s.key));
+      }
       // The renderer resolves the ACTIVE season, which can differ from the
       // configured list (no `seasons` key, or the helper holds a name the
       // config no longer has). Watch what is actually read.
       const active = this._activeSeasonKey();
-      if (active) ids.push(zoneScheduleId(p, slug, active));
+      if (active) {
+        ids.push(zoneScheduleId(p, slug, active));
+        ids.push(zoneHolidayScheduleId(p, slug, active));
+      }
     }
     for (const cls of GLOBAL_WATCH) ids.push(globalEntityId(cls, p));
     for (const t of MANAGE_TUNABLES) ids.push(globalEntityId(t.cls, p));
@@ -1683,6 +1888,10 @@ export class MzcsCard extends LitElement {
               aria-label="Setup"
               @click=${() => {
                 this._setupOpen = true;
+                // Item 63: the panel opens on the Zones tab, so the derived
+                // holiday schedules get their drift check here as well as on
+                // a tab switch.
+                if (this._setupTab === 'zones') void this._syncAllHolidays('Drift check');
               }}
             >
               ⚙
@@ -1769,13 +1978,23 @@ export class MzcsCard extends LitElement {
     const rows = this._rtDays?.ok ? this._rtDays.rows : [];
     // Days with NO recorded history are omitted, not drawn as zero-runtime
     // days - an empty bar would assert a fact nobody has (the item-27 class).
+    // QA reviewer C (M1, second half): a day is PAST when the server day it
+    // covers has closed, never by comparing its label to the browser's date -
+    // the two calendars can disagree for a cross-zone viewer. Rows without
+    // bounds (legacy cut) close at the next local midnight, as before.
+    const closeOf = (d: { day: number; end?: number }): number => {
+      if (d.end !== undefined) return d.end;
+      const n = new Date(d.day);
+      n.setDate(n.getDate() + 1);
+      return n.getTime();
+    };
+    const nowMs = Date.now();
     const days = rows
-      .filter((d) => d.day < today.getTime() && d.coverage !== 'none')
+      .filter((d) => closeOf(d) <= nowMs && d.coverage !== 'none')
       .sort((a, b) => b.day - a.day);
-    const purgedDays = rows.filter(
-      (d) => d.day < today.getTime() && d.coverage === 'none',
-    ).length;
-    const todayStart = today.getTime();
+    const purgedDays = rows.filter((d) => closeOf(d) <= nowMs && d.coverage === 'none').length;
+    const running = rows.find((d) => closeOf(d) > nowMs);
+    const todayStart = running?.start ?? today.getTime();
     const expected = Number(
       hass.states[zoneEntityId('expected_runtime', this._prefix, slug)]?.state,
     );
@@ -1788,11 +2007,19 @@ export class MzcsCard extends LitElement {
       margin,
       hoursElapsed,
     );
+    // Item 66: the running sensor explains itself on power zones - which
+    // branch holds it on, and a stale-feed chip when the power entity has
+    // not reported for longer than the trend window while the unit is on.
+    const explain = this._runningExplain(zone);
     return html`
       <button class="schedrow" @click=${() => (this._rtOpen = !this._rtOpen)}>
         <span
           >Runtime · Today <b class="rt-b">${todayLabel}</b>${verdict.label
             ? html` <span class="verdict ${verdict.status}">· ${verdict.label}</span>`
+            : nothing}${explain?.reason
+            ? html` <span class="runchip" title=${explain.title}>· ${explain.label}</span>`
+            : nothing}${explain?.stale
+            ? html` <span class="runchip stale" title="The power sensor has not reported for longer than the trend window while the unit is on - the running sensor is relying on the temperature branch">· power feed stale ${explain.stale}</span>`
             : nothing}</span
         >
         <span aria-hidden="true">${this._rtOpen ? '▴' : '▾'}</span>
@@ -2000,10 +2227,14 @@ export class MzcsCard extends LitElement {
     // so re-read it on every open (0.7.7 review C3).
     // The day ends at the NEXT LOCAL MIDNIGHT, not 24 h later: a DST day is
     // 23 or 25 hours long, and a fixed 24 h either cut its last hour off or
-    // pulled the next day's first hour in (backlog 52).
+    // pulled the next day's first hour in (backlog 52). Item 64: when the row
+    // carries the SERVER zone's bounds, those are the day - the same cut the
+    // 10-day totals and the 30-day view use.
+    const row = this._rtDays?.ok ? this._rtDays.rows.find((r) => r.day === dayStart) : undefined;
     const nextMidnight = new Date(dayStart);
     nextMidnight.setDate(nextMidnight.getDate() + 1);
-    const dayClose = nextMidnight.getTime();
+    const dayOpen = row?.start ?? dayStart;
+    const dayClose = row?.end ?? nextMidnight.getTime();
     if (this._rtDayCache.has(dayStart) && dayClose <= Date.now()) return;
     if (!this.hass) return;
     this._rtDayLoading = new Set(this._rtDayLoading).add(dayStart);
@@ -2012,9 +2243,13 @@ export class MzcsCard extends LitElement {
       const runningId = zoneEntityId('running_sensor', this._prefix, slug);
       const dayEnd = Math.min(dayClose, Date.now());
       const [runRes, setRes] = await Promise.all([
-        fetchDayHistory(this.hass, runningId, dayStart, dayEnd),
-        fetchDayHistory(this.hass, zone.entity, dayStart, dayEnd, 'temperature'),
+        fetchDayHistory(this.hass, runningId, dayOpen, dayEnd),
+        fetchDayHistory(this.hass, zone.entity, dayOpen, dayEnd, 'temperature'),
       ]);
+      // QA reviewer C, M1: the timeline is cut and drawn over the SAME window
+      // it was fetched for - the server day - never the browser's midnight of
+      // the label date (a cross-zone viewer got a 16 h or 32 h axis).
+      const winStart = dayOpen;
       // The run history is what the timeline IS; a failure there must not be
       // drawn as a day with no runs. Setpoint bubbles are decoration on top, so
       // losing those alone still leaves a truthful timeline.
@@ -2029,10 +2264,9 @@ export class MzcsCard extends LitElement {
       const runPts = runRes.rows;
       const setPts = setRes.ok ? setRes.rows : [];
       const detail = {
-        segs: extractRunSegments(runPts, dayStart, dayEnd),
+        segs: extractRunSegments(runPts, winStart, dayEnd),
         bubs: extractSetpointChanges(setPts),
-        start: dayStart,
-        end: dayClose,
+        start: winStart, end: dayClose,
       };
       // The tab handler clears the cache synchronously on a zone switch; a
       // read still in flight for the OLD zone must not land in the new zone's
@@ -2129,7 +2363,53 @@ export class MzcsCard extends LitElement {
     if (!season || !zone.name) return null;
     // Must go through the generator: a hand-assembled id can silently diverge
     // from the render gate's watch list (live QA finding).
-    return zoneScheduleId(this._prefix, slugify(zone.name), season);
+    const slug = slugify(zone.name);
+    // Item 63: the drawer edits the HOLIDAY rows only while the zone's source
+    // is Custom and the entity exists; any other state falls back to the
+    // season schedule so the target can never point at rows the card syncs.
+    if (this._schedTarget === 'holiday' && this._holidayEditable(zone)) {
+      return zoneHolidayScheduleId(this._prefix, slug, season);
+    }
+    return zoneScheduleId(this._prefix, slug, season);
+  }
+
+  /** Item 63: "the weekend rows" / "Sunday's rows" / "its custom holiday rows". */
+  private static _describeSource(source: string): string {
+    if (source === HOLIDAY_CUSTOM) return 'its custom holiday rows';
+    if (source.endsWith(' rows')) return `the ${source.toLowerCase()}`;
+    return `${source}'s rows`;
+  }
+
+  /** Item 63: the zone's holiday-source select state, or undefined without the feature. */
+  private _holidaySource(zone: ZoneConfig): string | undefined {
+    if (!this.hass || !zone.name) return undefined;
+    const id = zoneEntityId('holiday_source', this._prefix, slugify(zone.name));
+    const st = this.hass.states[id]?.state;
+    return typeof st === 'string' ? st : undefined;
+  }
+
+  /** Item 63: Custom source AND the holiday entity for the active season exists. */
+  private _holidayEditable(zone: ZoneConfig): boolean {
+    const season = this._activeSeasonKey();
+    if (!this.hass || !season || !zone.name) return false;
+    return (
+      this._holidaySource(zone) === HOLIDAY_CUSTOM &&
+      entityExists(this.hass, zoneHolidayScheduleId(this._prefix, slugify(zone.name), season))
+    );
+  }
+
+  /**
+   * Item 63: whether the engine is following this zone's holiday rows RIGHT
+   * NOW - the same rule as the generated `hol` variable: off-peak day, not
+   * paused, source not the default, and the holiday schedule has a current
+   * block (an empty Custom schedule falls back to the normal rows).
+   */
+  private _holidayInUse(zone: ZoneConfig): boolean {
+    const op = this._offPeakState();
+    if (!op?.adjusting) return false;
+    if (!holidayRowsInUse(this._holidaySource(zone))) return false;
+    const week = this._holidayWeek;
+    return !!week && currentBlockAt(week, new Date()) !== null;
   }
 
   private async _loadWeek(zone: ZoneConfig): Promise<void> {
@@ -2148,6 +2428,18 @@ export class MzcsCard extends LitElement {
       this._schedWeek = (cfg?.week as Week | undefined) ?? undefined;
       this._schedName = cfg?.name ?? '';
       this._schedError = cfg ? undefined : 'Could not load schedule config.';
+      // Item 63: the holiday twin, for the next-block line on a holiday. Only
+      // when it exists (off-peak installs after Apply) and the drawer is on
+      // the season rows - editing the holiday rows loads them as the week.
+      const season = this._activeSeasonKey();
+      const holId = season && zone.name ? zoneHolidayScheduleId(this._prefix, slugify(zone.name), season) : null;
+      if (holId && schedId !== holId && entityExists(this.hass, holId)) {
+        const hol = await fetchScheduleConfig(this.hass, holId);
+        if (this._schedLoadedFor !== schedId) return;
+        this._holidayWeek = (hol?.week as Week | undefined) ?? undefined;
+      } else {
+        this._holidayWeek = schedId === holId ? (cfg?.week as Week | undefined) : undefined;
+      }
     } catch (e) {
       if (this._schedLoadedFor === schedId) this._schedError = errorText(e);
     } finally {
@@ -2277,11 +2569,52 @@ export class MzcsCard extends LitElement {
         this._clearSchedEdit();
         this._schedError = undefined;
       }
+      // Item 63: a derived holiday schedule mirrors what was just saved.
+      await this._syncHolidayFor(schedId);
     } catch (e) {
       this._schedError = errorText(e);
     } finally {
       this._schedBusy = false;
     }
+  }
+
+  /** Item 63: re-derive the holiday twin of ONE season schedule after a Save. */
+  private async _syncHolidayFor(schedId: string): Promise<void> {
+    const cfg = this._config;
+    if (!this.hass || !cfg || !resolveOffPeak(cfg.features)) return;
+    const parsed = parseEntityId(
+      schedId,
+      this._prefix,
+      cfg.zones.map((z) => slugify(z.name)),
+      (cfg.seasons ?? defaultSeasons()).map((s) => String(s.key)),
+    );
+    if (parsed?.cls !== 'zone_schedule' || !parsed.zone || !parsed.season) return;
+    const out = await syncHolidaySchedules(this.hass, this._prefix, [{ zone: parsed.zone, season: parsed.season }]);
+    const line = describeHolidaySync(out.filter((o) => o.status !== 'unchanged'));
+    if (line && this._schedLoadedFor === schedId) this._schedNotice = `Off-peak holiday rows: ${line}.`;
+    if (this._schedLoadedFor === schedId) await this._loadWeek(this._zone()!);
+  }
+
+  /** Item 63: every zone x season pair the config names (for Apply and the drift check). */
+  private _holidayPairs(): Array<{ zone: string; season: string }> {
+    const cfg = this._config;
+    if (!cfg || !resolveOffPeak(cfg.features)) return [];
+    const seasons = (cfg.seasons ?? defaultSeasons()).map((s) => String(s.key));
+    return cfg.zones.filter((z) => z.name).flatMap((z) => seasons.map((season) => ({ zone: slugify(z.name), season })));
+  }
+
+  /**
+   * Item 63: sync every derived holiday schedule. `reason` names the trigger
+   * in the notice. Writes only on drift; Custom is never touched.
+   */
+  private async _syncAllHolidays(reason: string): Promise<string | null> {
+    if (!this.hass) return null;
+    const pairs = this._holidayPairs();
+    if (pairs.length === 0) return null;
+    const out = await syncHolidaySchedules(this.hass, this._prefix, pairs);
+    const line = describeHolidaySync(out.filter((o) => o.status !== 'unchanged' && o.status !== 'custom'));
+    this._holidayNotice = line ? `${reason}: ${line}.` : undefined;
+    return line;
   }
 
   private _schedLoadedFor?: string;
@@ -2314,6 +2647,11 @@ export class MzcsCard extends LitElement {
     if (!this.hass) return;
     const id = globalEntityId('off_peak_paused_on', this._prefix);
     if (!entityExists(this.hass, id)) return; // not provisioned yet - Apply first
+    // Item 63 (maintainer, 2026-09-07): pausing means "treat today as a normal
+    // day" for EVERY zone - holiday rows and the offset both drop until
+    // midnight - and it asks first, in case the chip was tapped by accident.
+    // Resuming stays one tap.
+    if (!paused && !this._confirmPause()) return;
     try {
       await this.hass.callService('input_text', 'set_value', {
         entity_id: id,
@@ -2322,6 +2660,43 @@ export class MzcsCard extends LitElement {
     } catch {
       // The chip re-renders from live state, so a failed write simply leaves
       // the current state visible; nothing to roll back.
+    }
+  }
+
+  /** QA reviewer C, m3: leaving Custom replaces hand-edited holiday rows - ask first. */
+  private _confirmLeaveCustom(zone: ZoneConfig, next: string): boolean {
+    const msg =
+      `Replace ${zone.name}'s custom holiday rows?\n\n` +
+      `Switching to ${next} rewrites its holiday schedule from the season rows. The custom rows are not kept; ` +
+      `switching back to Custom later starts from that copy.`;
+    try {
+      return window.confirm(msg);
+    } catch {
+      return true;
+    }
+  }
+
+  /** Item 63: the accident guard on the pause direction of the off-peak chip. */
+  private _confirmPause(): boolean {
+    const cfg = this._config;
+    const following = (cfg?.zones ?? [])
+      .filter((z) => z.name && holidayRowsInUse(this._holidaySource(z)))
+      .map((z) => `${z.name} (following ${MzcsCard._describeSource(this._holidaySource(z) ?? '')})`);
+    const dayName = new Date().toLocaleDateString(undefined, { weekday: 'long' });
+    const back =
+      following.length === 0
+        ? '.'
+        : following.length === 1
+          ? `, and ${following[0]} goes back to its normal ${dayName} rows.`
+          : `, and ${following.join(', ')} go back to their normal ${dayName} rows.`;
+    const msg =
+      `Treat today as a normal ${dayName}?\n\n` +
+      `Off-peak comfort pauses for every zone until midnight: the comfort offset is not applied${back}` +
+      `\n\nTap the chip again to resume.`;
+    try {
+      return window.confirm(msg);
+    } catch {
+      return true; // no dialog available (headless) - behave as before
     }
   }
 
@@ -2369,12 +2744,19 @@ export class MzcsCard extends LitElement {
     return new Map(steeringRooms(zone.room_sensors).map((r) => [r.entity, r.label]));
   }
 
+  /** Item 51: the steer_target helper's bounds in the install's units. */
+  private _steerBounds(): { lo: number; hi: number; dflt: number } {
+    return this._units() === 'C' ? { lo: 10, hi: 35, dflt: 24 } : { lo: 50, hi: 95, dflt: 76 };
+  }
+
   private _openSteerSheet(zone: ZoneConfig, roomEntity: string, label: string, defTemp: number | null): void {
     const om = Number(this.hass?.states[globalEntityId('override_minutes', this._prefix)]?.state);
     this._steerMins = Number.isFinite(om) && om > 0 ? Math.min(480, Math.max(15, Math.round(om))) : 60;
-    // Clamped into the steer_target helper's own 50-95 bounds - an
-    // out-of-range set_value throws server-side (QA finding 2).
-    this._steerTemp = Math.min(95, Math.max(50, defTemp != null ? Math.round(defTemp) : 76));
+    // Clamped into the steer_target helper's own bounds (50-95 °F, 10-35 °C
+    // since item 51) - an out-of-range set_value throws server-side (QA
+    // finding 2).
+    const b = this._steerBounds();
+    this._steerTemp = Math.min(b.hi, Math.max(b.lo, defTemp != null ? Math.round(defTemp) : b.dflt));
     this._steerError = undefined;
     this._steerSheet = { zone: slugify(zone.name), room: roomEntity, label };
   }
@@ -2385,7 +2767,8 @@ export class MzcsCard extends LitElement {
     const hass = this.hass;
     const mins = Math.min(480, Math.max(5, Math.round(this._steerMins)));
     const dur = `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}:00`;
-    const temp = Math.min(95, Math.max(50, Math.round(this._steerTemp)));
+    const b = this._steerBounds();
+    const temp = Math.min(b.hi, Math.max(b.lo, Math.round(this._steerTemp)));
     // TARGET first, then the room, then the timer (QA finding 2): a live
     // override re-reads both continuously, so writing the room before its
     // target would steer the new room toward the OLD room's target for a
@@ -2646,6 +3029,52 @@ export class MzcsCard extends LitElement {
     `;
   }
 
+  /** Item 66: the runtime row's "why is it running" readout for a power zone. */
+  private _runningExplain(zone: ZoneConfig): { reason: string | null; label: string; title: string; stale: string | null } | null {
+    const hass = this.hass;
+    const power = typeof zone.power_entity === 'string' && zone.power_entity.trim() ? zone.power_entity.trim() : undefined;
+    if (!hass || !power || !zone.name) return null;
+    const slug = slugify(zone.name);
+    const num = (id: string, fallback: number): number => {
+      const n = Number(hass.states[id]?.state);
+      return Number.isFinite(n) ? n : fallback;
+    };
+    const ov = runningOverrides(zone.running) ?? {};
+    const windowMinutes = resolveTrendMinutes(this._config?.features?.run_trend_minutes) ?? DEFAULT_TREND_MINUTES;
+    const e = runningExplain(hass, {
+      running: zoneEntityId('running_sensor', this._prefix, slug),
+      climate: zone.entity,
+      power,
+      trend: zoneEntityId('room_trend', this._prefix, slug),
+      windowMinutesForRate: windowMinutes,
+      thresholds: {
+        powerW: ov.power_w ?? num(globalEntityId('run_power_w', this._prefix), 100),
+        deltaDeg: ov.delta_deg ?? num(globalEntityId('run_delta_deg', this._prefix), 1),
+        trendRate: ov.trend_rate ?? num(globalEntityId('run_trend_rate', this._prefix), 0.5),
+      },
+      windowMinutes,
+    });
+    const watts = e.watts !== null ? `${Math.round(e.watts)} W` : '';
+    const label =
+      e.reason === 'power'
+        ? `running · ${watts || 'power'}`
+        : e.reason === 'cooling'
+          ? 'running · cooling, room falling'
+          : e.reason === 'heating'
+            ? 'running · heating, room rising'
+            : e.reason === 'hvac_action'
+              ? 'running'
+              : '';
+    const title =
+      e.reason === 'power'
+        ? 'The power sensor reads above the running threshold'
+        : e.reason === 'cooling' || e.reason === 'heating'
+          ? 'Power is below the threshold; the room is past setpoint and moving toward it (the temperature branch)'
+          : '';
+    const stale = e.staleMinutes !== null ? (e.staleMinutes >= 120 ? `${Math.floor(e.staleMinutes / 60)}h` : `${e.staleMinutes}m`) : null;
+    return { reason: e.reason, label, title, stale };
+  }
+
   /** Minutes left on an active override, from the timer's finishes_at. */
   private _steerRemaining(finishesAt?: string): string | null {
     if (!finishesAt) return null;
@@ -2673,8 +3102,17 @@ export class MzcsCard extends LitElement {
       queueMicrotask(() => void this._loadWeek(zone));
     }
     const seasonName =
-      this.hass.states[globalEntityId('season_select', this._prefix)]?.state ?? '';
-    const week = this._schedWeek;
+      (this.hass.states[globalEntityId('season_select', this._prefix)]?.state ?? '') +
+      (this._schedTarget === 'holiday' && this._holidayEditable(zone) ? ' · holiday rows' : '');
+    // Item 63: on a holiday with holiday rows in use, the next block comes from
+    // the holiday week and carries NO offset - the engine's own rule.
+    const editingHoliday = this._schedTarget === 'holiday' && this._holidayEditable(zone);
+    const holInUse = !editingHoliday && this._holidayInUse(zone);
+    const holSource = this._holidaySource(zone);
+    // Holiday rows are never offset - neither the ones in force nor the ones
+    // being edited in the drawer (the engine writes them as written).
+    const noOffset = holInUse || editingHoliday;
+    const week = holInUse ? this._holidayWeek : this._schedWeek;
     const next = week ? nextBlockAfter(week, new Date()) : null;
     const nextTemp = next ? (next.cool_temp ?? next.heat_temp) : null;
     // Item 7: while off-peak is active the engine applies an adjusted setpoint,
@@ -2698,7 +3136,7 @@ export class MzcsCard extends LitElement {
         ? Math.max(0, Math.min(offPeak.offset, (next.cool_temp - next.heat_temp - 2) / 2))
         : (offPeak?.offset ?? 0);
     const shownTemp =
-      next && nextTemp != null && offPeak?.adjusting && nextIsToday
+      next && nextTemp != null && offPeak?.adjusting && nextIsToday && !noOffset
         ? next.cool_temp != null
           ? nextTemp - previewOffset
           : nextTemp + previewOffset
@@ -2712,7 +3150,8 @@ export class MzcsCard extends LitElement {
     // "Would saving change anything", not "do drafts exist". A granularity
     // switch clones values without altering them, and calling that unsaved told
     // users a running schedule was not running (QA S1).
-    const unsaved = week ? draftsChangeWeek(week, this._activeDet(week), this._schedDrafts, this._schedEdited) : false;
+    const editWeek = this._schedWeek;
+    const unsaved = editWeek ? draftsChangeWeek(editWeek, this._activeDet(editWeek), this._schedDrafts, this._schedEdited) : false;
     return html`
       <button
         class="schedrow ${unsaved ? 'unsaved' : ''}"
@@ -2728,13 +3167,15 @@ export class MzcsCard extends LitElement {
                 class="opchip ${offPeak.paused ? 'paused' : ''}"
                 role="button"
                 title=${offPeak.paused
-                  ? 'Off-peak comfort is paused for today - tap to resume'
-                  : `Off-peak day: comfort offset ${offPeak.offset}° is applied - tap to pause for today`}
+                  ? 'Off-peak is paused for today - tap to resume'
+                  : holInUse
+                    ? `Off-peak day: following ${MzcsCard._describeSource(holSource ?? '')} - tap to run today as a normal day`
+                    : `Off-peak day: comfort offset ${offPeak.offset}° is applied - tap to pause for today`}
                 @click=${(e: Event) => {
                   e.stopPropagation();
                   void this._toggleOffPeakPause(offPeak.paused);
                 }}
-                >${offPeak.paused ? 'Off-peak paused' : 'Off-peak'}</span
+                >${offPeak.paused ? 'Off-peak paused' : holInUse ? `Off-peak · ${holSource}` : 'Off-peak'}</span
               >`
             : nothing}
           ${unsaved ? html`<span class="unsavedchip">unsaved</span>` : nothing}
@@ -2818,8 +3259,35 @@ export class MzcsCard extends LitElement {
         </div>
       `;
     }
+    const holEditable = this._holidayEditable(zone);
+    const holSourceLabel = this._holidaySource(zone);
     return html`
       <div class="schedbody">
+        ${holEditable
+          ? html`<div class="chips granchips holtarget">
+              <span class="muted" style="font-size:11px;">Editing</span>
+              ${(
+                [
+                  ['season', 'Season rows'],
+                  ['holiday', 'Off-peak holiday rows'],
+                ] as Array<['season' | 'holiday', string]>
+              ).map(
+                ([t, tl]) => html`
+                  <button
+                    class=${this._schedTarget === t ? 'chip mode-on' : 'chip'}
+                    .disabled=${this._schedBusy}
+                    @click=${() => this._switchSchedTarget(t)}
+                  >
+                    ${tl}
+                  </button>
+                `,
+              )}
+            </div>`
+          : holSourceLabel && holidayRowsInUse(holSourceLabel)
+            ? html`<p class="muted" style="font-size:11px;margin:0 0 6px;">
+                On off-peak holidays this zone follows its ${holSourceLabel}, as written (no offset).
+              </p>`
+            : nothing}
         <div class="chips granchips">
           ${(
             [
@@ -2931,6 +3399,17 @@ export class MzcsCard extends LitElement {
         </div>
       </div>
     `;
+  }
+
+  /** Item 63: switch the drawer between the season rows and the Custom holiday rows. */
+  private _switchSchedTarget(t: 'season' | 'holiday'): void {
+    if (t === this._schedTarget) return;
+    const week = this._schedWeek;
+    if (week && draftsChangeWeek(week, this._activeDet(week), this._schedDrafts, this._schedEdited)) {
+      this._schedNotice = 'Save or discard your edits before switching between season and holiday rows.';
+      return;
+    }
+    this._schedTarget = t;
   }
 
   private _renderBlockEditor(det: DetectedSets) {
@@ -3172,8 +3651,11 @@ export class MzcsCard extends LitElement {
           // (setpoint reads below 45, the block editor's own unit heuristic)
           // must not open a sheet that would arm an override it cannot mean
           // (0.7.7 review C4).
-          const fahrenheit = setpoint != null && setpoint >= 45;
-          const canOpen = Boolean(steer && steerLabel != null && !isSteering && !r.stale && r.temp != null && fahrenheit);
+          // Item 51: the sheet opens in the install's units; a setpoint that
+          // reads in the OTHER unit (a °C thermostat on an °F install, or the
+          // reverse) still refuses - it would arm an override it cannot mean.
+          const unitOk = setpoint != null && (this._units() === 'C' ? setpoint < 45 : setpoint >= 45);
+          const canOpen = Boolean(steer && steerLabel != null && !isSteering && !r.stale && r.temp != null && unitOk);
           const openSheet = () => {
             if (canOpen) this._openSteerSheet(zone, rs.entity, steerLabel!, setpoint);
           };
@@ -3272,9 +3754,9 @@ export class MzcsCard extends LitElement {
       <div class="steersheet">
         <p class="steertitle">Steer this zone until ${roomLabel} reaches:</p>
         <div class="steerrow">
-          <button class="ctl" @click=${() => (this._steerTemp = Math.max(50, this._steerTemp - 1))}>−</button>
+          <button class="ctl" @click=${() => (this._steerTemp = Math.max(this._steerBounds().lo, this._steerTemp - 1))}>−</button>
           <span class="steerval">${this._steerTemp}°</span>
-          <button class="ctl" @click=${() => (this._steerTemp = Math.min(95, this._steerTemp + 1))}>+</button>
+          <button class="ctl" @click=${() => (this._steerTemp = Math.min(this._steerBounds().hi, this._steerTemp + 1))}>+</button>
           <span class="steergap"></span>
           <button class="ctl" @click=${() => (this._steerMins = Math.max(15, this._steerMins - 15))}>−</button>
           <span class="steerval">${this._steerMins} min</span>
@@ -4195,6 +4677,39 @@ export class MzcsCard extends LitElement {
       background: transparent;
       color: var(--mzcs-muted);
       border: 1px solid var(--mzcs-muted);
+    }
+    .runchip {
+      font-size: 11px;
+      color: var(--mzcs-text-dim);
+    }
+    .runchip.stale {
+      color: var(--mzcs-warn);
+    }
+    .reminder {
+      border: 1px solid var(--mzcs-warn);
+      border-radius: 8px;
+      padding: 6px 8px;
+      font-size: 11px;
+      margin: 2px 0 8px;
+      line-height: 1.5;
+    }
+    .reminder .remzone {
+      display: inline-block;
+      margin: 2px 6px 2px 0;
+      padding: 0 6px;
+      border-radius: 999px;
+      background: var(--mzcs-track);
+    }
+    .reminder .chip {
+      margin-left: 4px;
+    }
+    .managerow select.holsel {
+      width: auto;
+      max-width: 60%;
+    }
+    .holtarget {
+      align-items: center;
+      gap: 6px;
     }
     .room.steerable {
       cursor: pointer;

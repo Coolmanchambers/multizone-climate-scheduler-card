@@ -59,6 +59,8 @@ interface CalendarDay {
   d: number;
   /** Hour of day in the chosen zone, 0-23. */
   hour: number;
+  /** Minute of the hour in the chosen zone, 0-59. */
+  minute: number;
 }
 
 /**
@@ -73,6 +75,7 @@ function calendarIn(timeZone: string | undefined): (t: number) => CalendarDay {
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
+    minute: '2-digit',
     // Both spellings: `hour12` wins where both are honoured, and an engine that
     // ignores `hourCycle` would otherwise hand back 12-hour parts, where
     // midnight prints "12" and the carry bucket would silently be kept.
@@ -89,8 +92,90 @@ function calendarIn(timeZone: string | undefined): (t: number) => CalendarDay {
     const p: Record<string, string> = {};
     for (const part of fmt.formatToParts(t)) p[part.type] = part.value;
     const hour = Number(p.hour) % 24; // some engines print "24" for midnight
-    return { date: `${p.year}-${p.month}-${p.day}`, y: Number(p.year), m: Number(p.month), d: Number(p.day), hour };
+    return { date: `${p.year}-${p.month}-${p.day}`, y: Number(p.year), m: Number(p.month), d: Number(p.day), hour, minute: Number(p.minute) };
   };
+}
+
+/**
+ * The instant of local midnight on a calendar date in `timeZone`. Starts from
+ * the UTC instant of that wall-clock date and corrects by the offset the zone
+ * shows there; two passes cover an offset that changes at the boundary. A
+ * midnight that does not exist (a zone whose DST starts at 00:00) converges
+ * on the first instant that does. Falls back to the browser zone when the
+ * name is unrecognised, like calendarIn.
+ */
+function zonedMidnight(y: number, m: number, d: number, cal: (t: number) => CalendarDay): number {
+  const target = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  let t = Date.UTC(y, m - 1, d);
+  for (let i = 0; i < 3; i++) {
+    const c = cal(t);
+    const wallMin = (Date.UTC(c.y, c.m - 1, c.d) - Date.UTC(y, m - 1, d)) / 60_000 + c.hour * 60 + c.minute;
+    if (wallMin === 0) return t;
+    t -= wallMin * 60_000;
+  }
+  // A midnight that does not exist (DST starting at 00:00 - Cairo, Beirut)
+  // makes the loop above oscillate and can settle an hour EARLY, on the
+  // previous date (QA reviewer B, C8). Walk to the first instant that is on
+  // the target date: forward while still on the day before, back while past
+  // it, in 15-minute steps (offsets are whole quarter hours).
+  const STEP = 15 * 60_000;
+  for (let i = 0; i < 12 && cal(t).date < target; i++) t += STEP;
+  for (let i = 0; i < 12 && cal(t - STEP).date >= target; i++) t -= STEP;
+  return t;
+}
+
+export interface ServerDayBound {
+  /** browser-local midnight of the server's calendar date - the label key the 30-day view uses */
+  day: number;
+  /** the server zone's midnight instants that open and close the day */
+  start: number;
+  end: number;
+}
+
+/**
+ * The last `days` calendar days of the SERVER's zone, oldest first (item 64):
+ * where a run belongs is decided by the zone the install lives in, not by
+ * the viewer's browser - the 30-day view already cut days that way, and the
+ * 10-day view disagreed with it for a cross-zone viewer. An absent or
+ * unrecognised zone yields the browser's own midnights, the pre-item-64 cut.
+ */
+export function serverDayBounds(nowMs: number, days: number, timeZone: string | undefined): ServerDayBound[] {
+  let cal: (t: number) => CalendarDay;
+  let known = true;
+  try {
+    if (timeZone) new Intl.DateTimeFormat('en-US', { timeZone });
+    else known = false;
+  } catch {
+    known = false;
+  }
+  if (!known) {
+    const out: ServerDayBound[] = [];
+    for (let i = days - 1; i >= 0; i--) {
+      const d = new Date(nowMs);
+      d.setHours(0, 0, 0, 0);
+      d.setDate(d.getDate() - i);
+      const start = d.getTime();
+      d.setDate(d.getDate() + 1);
+      out.push({ day: start, start, end: d.getTime() });
+    }
+    return out;
+  }
+  cal = calendarIn(timeZone);
+  const today = cal(nowMs);
+  const out: ServerDayBound[] = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const t = new Date(Date.UTC(today.y, today.m - 1, today.d - i));
+    const y = t.getUTCFullYear();
+    const m = t.getUTCMonth() + 1;
+    const d = t.getUTCDate();
+    const n = new Date(Date.UTC(y, m - 1, d + 1));
+    out.push({
+      day: new Date(y, m - 1, d).getTime(),
+      start: zonedMidnight(y, m, d, cal),
+      end: zonedMidnight(n.getUTCFullYear(), n.getUTCMonth() + 1, n.getUTCDate(), cal),
+    });
+  }
+  return out;
 }
 
 /**

@@ -15,7 +15,30 @@
     },
     "meta": {
       "source": "hvac_action",
-      "power": "sensor.zone_one_power"
+      "power": "sensor.zone_one_power",
+      "trend_minutes": 15
+    }
+  },
+  {
+    "id": "sensor.climate_zone_one_room_temp",
+    "kind": "template_sensor",
+    "spec": {
+      "name": "Climate Zone One room temp"
+    },
+    "meta": {
+      "model": "room_temp",
+      "source": "climate.zone_one"
+    }
+  },
+  {
+    "id": "sensor.climate_zone_one_room_trend",
+    "kind": "stats_sensor",
+    "spec": {
+      "name": "Climate Zone One room trend"
+    },
+    "meta": {
+      "model": "statistics_change",
+      "minutes": 15
     }
   },
   {
@@ -1833,6 +1856,48 @@
     }
   },
   {
+    "id": "input_number.climate_run_power_w",
+    "kind": "helper",
+    "spec": {
+      "name": "Climate run power w",
+      "min": 5,
+      "max": 5000,
+      "step": 5,
+      "unit": "W"
+    },
+    "meta": {
+      "seed": 100
+    }
+  },
+  {
+    "id": "input_number.climate_run_delta_deg",
+    "kind": "helper",
+    "spec": {
+      "name": "Climate run delta deg",
+      "min": 0.5,
+      "max": 5,
+      "step": 0.5,
+      "unit": "°"
+    },
+    "meta": {
+      "seed": 1
+    }
+  },
+  {
+    "id": "input_number.climate_run_trend_rate",
+    "kind": "helper",
+    "spec": {
+      "name": "Climate run trend rate",
+      "min": 0,
+      "max": 10,
+      "step": 0.1,
+      "unit": "°/h"
+    },
+    "meta": {
+      "seed": 0.5
+    }
+  },
+  {
     "id": "sensor.climate_next_block",
     "kind": "template_sensor",
     "spec": {
@@ -1874,7 +1939,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Climate: schedule engine",
-      "sig": "e8f4ca14"
+      "sig": "65097179"
     }
   },
   {
@@ -1906,7 +1971,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Climate: Zone One fan timer finished",
-      "sig": "fac7b42f"
+      "sig": "65a1805a"
     }
   },
   {
@@ -1914,7 +1979,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Climate: Zone Two fan timer finished",
-      "sig": "19dee477"
+      "sig": "8bcf7e0a"
     }
   },
   {
@@ -1922,7 +1987,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Climate: Zone Three fan timer finished",
-      "sig": "e226bee9"
+      "sig": "46b8e336"
     }
   }
 ]

@@ -367,15 +367,68 @@ export class MzcsCardEditor extends LitElement {
                 },
                 'Power sensor (optional)',
               )}
+              ${this._selector(
+                { entity: { domain: ['input_boolean', 'binary_sensor'] } },
+                z.guard_entity ?? '',
+                (v) => {
+                  // Item 44: reaches the engine's gate for THIS zone only.
+                  const id = typeof v === 'string' ? v.trim() : '';
+                  this._setZone(i, { guard_entity: id || undefined });
+                },
+                'Guard entity (optional)',
+              )}
+              ${z.guard_entity?.trim()
+                ? html`<p class="muted">
+                    While the guard entity is on, the schedule engine stands down for this zone
+                    and leaves the thermostat as it is - for an external writer that is not a
+                    thermostat preset (a demand-response bump, a presence flag). It resumes at
+                    its next trigger once the guard is off.
+                  </p>`
+                : nothing}
               ${z.power_entity?.trim()
                 ? html`<p class="muted">
                     With a power sensor, the provisioned "running" detection turns on when the
-                    sensor reads over 100 W (it must report watts, not kW) or when hvac is active
-                    with the room past setpoint (heat_cool relies on the power reading alone) -
+                    sensor reads above the running power threshold (W or kW, read at creation) or
+                    when hvac is active with the room past setpoint AND moving toward it (a
+                    provisioned trend helper; heat_cool relies on the power reading alone) -
                     instead of hvac_action, for brands that never report it (some mini-splits).
-                    Applies when the running sensor is created; an existing one keeps its
-                    detection until you delete it and re-Apply.
-                  </p>`
+                    The thresholds are live helpers on the settings Tuning tab; the fields below
+                    override them for this zone only, at creation. Applies when the running
+                    sensor is created; an existing one keeps its detection until you delete it
+                    and re-Apply.
+                  </p>
+                  <div class="fieldrow3">
+                    ${(
+                      [
+                        ['power_w', 'Power above (W)', 100],
+                        ['delta_deg', 'Room past setpoint (°)', 1],
+                        ['trend_rate', 'Moving at least (°/h)', 0.5],
+                      ] as Array<['power_w' | 'delta_deg' | 'trend_rate', string, number]>
+                    ).map(
+                      ([key, label, dflt]) => html`
+                        <label class="fieldrow">
+                          <span>${label}</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            placeholder=${String(dflt)}
+                            .value=${z.running?.[key] != null ? String(z.running[key]) : ''}
+                            @change=${(e: Event) => {
+                              // Blank = back to the global helper; 0 is a real value
+                              // (trend 0 = the old behaviour), so it is kept.
+                              const raw = (e.target as HTMLInputElement).value.trim();
+                              const v = raw === '' ? NaN : Number(raw);
+                              const running = { ...(z.running ?? {}) };
+                              if (Number.isFinite(v) && v >= 0) running[key] = v;
+                              else delete running[key];
+                              this._setZone(i, { running: Object.keys(running).length ? running : undefined });
+                            }}
+                          />
+                        </label>
+                      `,
+                    )}
+                  </div>`
                 : nothing}
             </div>
           `,
@@ -640,6 +693,31 @@ export class MzcsCardEditor extends LitElement {
             `
           : nothing}
 
+        <label class="fieldrow">
+          <span>Room-trend window (min)</span>
+          <input
+            type="number"
+            min="1"
+            max="240"
+            placeholder="15"
+            .value=${c.features?.run_trend_minutes != null ? String(c.features.run_trend_minutes) : ''}
+            @change=${(e: Event) => {
+              // Item 66: creation seed for every power zone's trend helper.
+              const raw = (e.target as HTMLInputElement).value.trim();
+              const v = raw === '' ? NaN : Math.round(Math.min(240, Math.max(1, Number(raw))));
+              const features = { ...this._config?.features };
+              if (Number.isFinite(v) && v !== 15) features.run_trend_minutes = v;
+              else delete features.run_trend_minutes;
+              this._emit({ features });
+            }}
+          />
+        </label>
+        <p class="muted">
+          How many minutes of thermostat readings the running detection looks back over to
+          decide the room is moving (power zones only; applies when the trend helper is
+          created). Default 15.
+        </p>
+
         <h4>Display</h4>
         <label class="fieldrow">
           Last-seen age on room rows
@@ -700,6 +778,31 @@ export class MzcsCardEditor extends LitElement {
         </p>
 
         <h4>Advanced</h4>
+        <label class="fieldrow">
+          <span>Temperature units</span>
+          <select
+            .value=${c.units === 'C' || c.units === 'F' ? c.units : ''}
+            @change=${(e: Event) => {
+              // Item 51: absent = follow Home Assistant's unit system.
+              // Blank = the key is REMOVED (QA reviewer C, m1: a copy without
+              // the key merged over the old config kept it).
+              const v = (e.target as HTMLSelectElement).value;
+              this._emit({ units: v === 'C' || v === 'F' ? v : undefined } as Partial<MzcsCardConfig>);
+            }}
+          >
+            <option value="">°F (default)</option>
+            <option value="F">°F</option>
+            <option value="C">°C</option>
+          </select>
+        </label>
+        <p class="muted">
+          Decides the ranges, seeds and units of the degree-valued helpers (deviation
+          thresholds, cooling degree-day base, steering band and target, off-peak offset), the
+          outdoor and room-temperature sensors' unit and the learning fallback. Default °F.
+          Changing it on a provisioned install plans Updates on those helpers, and Home
+          Assistant clamps their current values into the new range - re-check them on the
+          Tuning tab afterwards.
+        </p>
         <label class="fieldrow">
           Entity prefix
           <input

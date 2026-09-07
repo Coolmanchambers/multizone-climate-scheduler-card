@@ -638,7 +638,10 @@ describe('next-block sensor season map (item 47)', () => {
     expect(res.ok).toBe(true);
     expect(flowFields(calls).state).toBe(
       `{% set season = {"Owner's Summer": 'owners_summer', 'Winter': 'winter'}.get(states('input_select.climate_season'), states('input_select.climate_season') | lower) %}` +
-        `{% set evs = states.schedule | selectattr('entity_id', 'search', '^schedule\\.climate_[a-z0-9_]+_' ~ season ~ '$') | map(attribute='attributes.next_event') | reject('none') | list %}` +
+        `{% set others = ['owners_summer', 'winter'] | reject('eq', season) | select('search', '_' ~ season ~ '$') | list %}` +
+        `{% set ns = namespace(ids=states.schedule | selectattr('entity_id', 'search', '^schedule\\.climate_[a-z0-9_]+_' ~ season ~ '$') | list) %}` +
+        `{% if others %}{% set ns.ids = ns.ids | rejectattr('entity_id', 'search', '_(' ~ (others | join('|')) ~ ')$') | list %}{% endif %}` +
+        `{% set evs = ns.ids | map(attribute='attributes.next_event') | reject('none') | list %}` +
         `{{ evs | min if evs | count > 0 else 'unknown' }}`,
     );
   });
@@ -651,7 +654,10 @@ describe('next-block sensor season map (item 47)', () => {
     expect(res.ok).toBe(true);
     expect(flowFields(calls).state).toBe(
       `{% set season = {'Summer': 'summer', 'Winter': 'winter'}.get(states('input_select.climate_season'), states('input_select.climate_season') | lower) %}` +
-        `{% set evs = states.schedule | selectattr('entity_id', 'search', '^schedule\\.climate_[a-z0-9_]+_' ~ season ~ '$') | map(attribute='attributes.next_event') | reject('none') | list %}` +
+        `{% set others = ['summer', 'winter'] | reject('eq', season) | select('search', '_' ~ season ~ '$') | list %}` +
+        `{% set ns = namespace(ids=states.schedule | selectattr('entity_id', 'search', '^schedule\\.climate_[a-z0-9_]+_' ~ season ~ '$') | list) %}` +
+        `{% if others %}{% set ns.ids = ns.ids | rejectattr('entity_id', 'search', '_(' ~ (others | join('|')) ~ ')$') | list %}{% endif %}` +
+        `{% set evs = ns.ids | map(attribute='attributes.next_event') | reject('none') | list %}` +
         `{{ evs | min if evs | count > 0 else 'unknown' }}`,
     );
   });
@@ -1201,7 +1207,10 @@ describe('power-heuristic running sensor (item 29)', () => {
     // the comparison FALSE. float(0) on both sides fabricated a huge delta
     // when current_temperature dropped out mid-heat and pinned running ON.
     expect(fields.state).toBe(
-      "{{ (states('sensor.upstairs_power') | float(0)) > 100 or (is_state('climate.upstairs', 'cool') and (state_attr('climate.upstairs', 'current_temperature') | float(-9999)) - (state_attr('climate.upstairs', 'temperature') | float(9999)) >= 1) or (is_state('climate.upstairs', 'heat') and (state_attr('climate.upstairs', 'temperature') | float(-9999)) - (state_attr('climate.upstairs', 'current_temperature') | float(9999)) >= 1) }}",
+      // Item 66: thresholds are helper reads, the delta branches AND the room
+      // trend (gradient in °/h). The full matrix of shapes is pinned in
+      // running-trend.test.ts; this is the executor's own copy.
+      "{{ (states('sensor.upstairs_power') | float(0)) > (states('input_number.climate_run_power_w') | float(100)) or (is_state('climate.upstairs', 'cool') and (state_attr('climate.upstairs', 'current_temperature') | float(-9999)) - (state_attr('climate.upstairs', 'temperature') | float(9999)) >= (states('input_number.climate_run_delta_deg') | float(1)) and (states('sensor.climate_upstairs_room_trend') | float(0)) * 4 <= -(states('input_number.climate_run_trend_rate') | float(0.5))) or (is_state('climate.upstairs', 'heat') and (state_attr('climate.upstairs', 'temperature') | float(-9999)) - (state_attr('climate.upstairs', 'current_temperature') | float(9999)) >= (states('input_number.climate_run_delta_deg') | float(1)) and (states('sensor.climate_upstairs_room_trend') | float(0)) * 4 >= (states('input_number.climate_run_trend_rate') | float(0.5))) }}",
     );
     expect(fields.device_class).toBe('running');
   });

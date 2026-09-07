@@ -80,8 +80,11 @@ describe('spec §7.2/§7.4 - the adjustment step, pinned exactly', () => {
     // (QA round-5 finding E7). The pause helper holds an ISO INSTANT the
     // engine converts to ITS OWN local day, so a browser in another timezone
     // cannot pause the wrong day (QA C4/E-L4); it still expires at midnight.
+    // Item 63: the day gate moved into the shared resolution step (`op_day`,
+    // pinned in holiday.test.ts) and the offset is withheld while holiday
+    // rows are in use (`not hol`).
     expect(vars.adj).toBe(
-      "{{ (states('input_number.climate_off_peak_offset') | float(0)) if is_state('binary_sensor.off_peak_today', 'on') and ((states('input_text.climate_off_peak_paused_on') | as_datetime) is none or (states('input_text.climate_off_peak_paused_on') | as_datetime | as_local).date() != now().date()) else 0 }}",
+      "{{ (states('input_number.climate_off_peak_offset') | float(0)) if op_day and not hol else 0 }}",
     );
   });
 
@@ -133,8 +136,10 @@ describe('spec §7.2/§7.4 - the adjustment step, pinned exactly', () => {
       target_temp_low: '{{ app_lo }}',
       hvac_mode: 'heat_cool',
     });
-    const single = (choose[2]!.sequence as Node[])[0] as Node;
-    expect((single.data as Node).temperature).toBe('{{ app_cool if blk_cool is not none else app_heat }}');
+    // Item 62: the single-target branch is [mode-if-differs, temperature].
+    const single = (choose[2]!.sequence as Node[])[1] as Node;
+    expect((single.data as Node).temperature).toBe("{{ app_heat if blk_mode == 'heat' else (app_cool if blk_cool is not none else app_heat) }}");
+    expect((single.data as Node).hvac_mode).toBeUndefined();
   });
 
   it("'off' blocks are untouched - off means off (§7.2)", () => {
@@ -147,9 +152,10 @@ describe('spec §7.2/§7.4 - the adjustment step, pinned exactly', () => {
 
   it('a quoted entity id cannot break out of the Jinja string', () => {
     const p = engineAutomation('climate', ZONES, SEASONS, 'eco', "binary_sensor.off'peak");
-    const adj = String((adjustStep(p)!.variables as Node).adj);
-    expect(adj).toContain("is_state('binary_sensor.offpeak', 'on')");
-    expect(adj.match(/'/g)!.length % 2).toBe(0);
+    const resolve = zoneSeq(p).find((s) => String(s.alias).startsWith("Resolve today's schedule")) as Node;
+    const opDay = String((resolve.variables as Node).op_day);
+    expect(opDay).toContain("is_state('binary_sensor.offpeak', 'on')");
+    expect(opDay.match(/'/g)!.length % 2).toBe(0);
   });
 });
 
@@ -182,12 +188,21 @@ describe('inventory and cross-variant properties', () => {
     expect(pause.meta).toBeUndefined();
   });
 
-  it('off-peak adds exactly two objects to the default inventory', () => {
+  it('off-peak adds exactly its two helpers plus the item-63 holiday objects to the default inventory', () => {
     const base = new Set(inventoryFor(canonicalInput()).map((o) => o.id));
     const added = inventoryFor(canonicalInput(OFF_PEAK)).filter((o) => !base.has(o.id));
     expect(added.map((o) => o.id).sort()).toEqual([
       'input_number.climate_off_peak_offset',
+      'input_select.climate_zone_one_holiday_source',
+      'input_select.climate_zone_three_holiday_source',
+      'input_select.climate_zone_two_holiday_source',
       'input_text.climate_off_peak_paused_on',
+      'schedule.climate_zone_one_summer_holiday',
+      'schedule.climate_zone_one_winter_holiday',
+      'schedule.climate_zone_three_summer_holiday',
+      'schedule.climate_zone_three_winter_holiday',
+      'schedule.climate_zone_two_summer_holiday',
+      'schedule.climate_zone_two_winter_holiday',
     ]);
   });
 

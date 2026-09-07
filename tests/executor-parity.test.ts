@@ -47,9 +47,9 @@ function executorPayload(uid: string, input: ProvisionInput): Record<string, unk
   const offPeakEntity = resolveOffPeak(input.features)?.entity ?? null;
   if (uid === `${p}_mzcs_engine`)
     return engineAutomation(p, zones, seasons, ecoPreset, offPeakEntity, input.features.steering);
-  if (uid === `${p}_mzcs_steering`) return steeringAutomation(p, zones, seasons, ecoPreset);
+  if (uid === `${p}_mzcs_steering`) return steeringAutomation(p, zones, seasons, ecoPreset, offPeakEntity, input.units);
   if (uid === `${p}_mzcs_watchdog`) return watchdogAutomation(p);
-  if (uid === `${p}_mzcs_runtime_learning`) return learningAutomation(p, zones);
+  if (uid === `${p}_mzcs_runtime_learning`) return learningAutomation(p, zones, input.units);
   if (uid === `${p}_mzcs_runtime_alert`) return runtimeAlertAutomation(p, zones);
   const fanMatch = uid.match(new RegExp(`^${p}_mzcs_fan_timer_(.+)$`));
   if (fanMatch) {
@@ -184,7 +184,15 @@ describe('the executor mapping above still mirrors its source', () => {
 
   it('passes the steering flag to the engine and maps the steering uid', () => {
     expect(body).toContain('ctx.steering');
-    expect(body).toMatch(/steeringAutomation\(p,\s*ctx\.zones,\s*ctx\.seasons,/);
+    expect(body).toMatch(/steeringAutomation\(\s*p,\s*ctx\.zones,\s*ctx\.seasons,/);
+  });
+
+  it('passes the off-peak entity to the steering generator too (item 63)', () => {
+    // Dropping it is NEW-3 again: the executor would write a steering
+    // automation without the holiday resolution while the differ signs one
+    // WITH it - a permanent phantom Update on every steering+off-peak install.
+    const steerCall = body.slice(body.indexOf('steeringAutomation('), body.indexOf('watchdogAutomation('));
+    expect(steerCall).toContain('ctx.offPeakEntity');
   });
 
   it('passes the fan guard to the fan generator', () => {
@@ -192,9 +200,11 @@ describe('the executor mapping above still mirrors its source', () => {
     expect(body).toMatch(/fanAutomation\(p,\s*zone,\s*ctx\.fanGuard\)/);
   });
 
-  it('passes the zone list to the learning and alert generators', () => {
-    expect(body).toMatch(/learningAutomation\(p,\s*ctx\.zones\)/);
+  it('passes the zone list to the learning and alert generators, and the units to learning (item 51)', () => {
+    expect(body).toMatch(/learningAutomation\(p,\s*ctx\.zones,\s*ctx\.units/);
     expect(body).toMatch(/runtimeAlertAutomation\(p,\s*ctx\.zones\)/);
+    const steerCall = body.slice(body.indexOf('steeringAutomation('), body.indexOf('watchdogAutomation('));
+    expect(steerCall).toContain('ctx.units');
   });
 
   it('covers exactly the six generator kinds, no more and no fewer', () => {

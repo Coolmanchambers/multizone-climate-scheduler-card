@@ -2,7 +2,7 @@
   "climate_mzcs_engine": {
     "id": "climate_mzcs_engine",
     "alias": "Climate: schedule engine",
-    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Applies the active season's schedule block to each ENABLED zone at block transitions. Per-zone applied-block markers mean manual changes and external raises HOLD until the next block; the 15-minute tick only recovers missed transitions. Zones stand down while their Eco preset is active. heat_cool blocks apply dual setpoints. On off-peak days (per the configured entity) applied setpoints shift toward comfort by the off-peak offset helper. [mzcs-sig:69382758]",
+    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Applies the active season's schedule block to each ENABLED zone at block transitions. Per-zone applied-block markers mean manual changes and external raises HOLD until the next block; the 15-minute tick only recovers missed transitions. Zones stand down while their Eco preset is active. heat_cool blocks apply dual setpoints. On off-peak days (per the configured entity) applied setpoints shift toward comfort by the off-peak offset helper. [mzcs-sig:7e4ba1dd]",
     "mode": "queued",
     "max": 5,
     "triggers": [
@@ -148,14 +148,40 @@
                   ],
                   "sequence": [
                     {
-                      "alias": "Apply single target",
+                      "alias": "Set the mode first when the thermostat is not already in it",
+                      "if": [
+                        {
+                          "condition": "template",
+                          "value_template": "{{ blk_mode is not none and not is_state(repeat.item.climate, blk_mode) }}"
+                        }
+                      ],
+                      "then": [
+                        {
+                          "alias": "Switch the mode",
+                          "action": "climate.set_hvac_mode",
+                          "target": {
+                            "entity_id": "{{ repeat.item.climate }}"
+                          },
+                          "data": {
+                            "hvac_mode": "{{ blk_mode }}"
+                          }
+                        },
+                        {
+                          "alias": "Wait for the thermostat to report the new mode",
+                          "wait_template": "{{ is_state(repeat.item.climate, blk_mode) }}",
+                          "timeout": "00:00:15",
+                          "continue_on_timeout": true
+                        }
+                      ]
+                    },
+                    {
+                      "alias": "Apply single target (temperature only)",
                       "action": "climate.set_temperature",
                       "target": {
                         "entity_id": "{{ repeat.item.climate }}"
                       },
                       "data": {
-                        "temperature": "{{ blk_cool if blk_cool is not none else blk_heat }}",
-                        "hvac_mode": "{{ blk_mode }}"
+                        "temperature": "{{ blk_heat if blk_mode == 'heat' else (blk_cool if blk_cool is not none else blk_heat) }}"
                       }
                     }
                   ]
@@ -345,7 +371,7 @@
   "climate_mzcs_fan_timer_zone_one": {
     "id": "climate_mzcs_fan_timer_zone_one",
     "alias": "Climate: Zone One fan timer finished",
-    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Turns the Zone One fan off when its fan timer ends. [mzcs-sig:fac7b42f]",
+    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Turns the Zone One fan off when its fan timer ends. [mzcs-sig:65a1805a]",
     "mode": "single",
     "triggers": [
       {
@@ -361,20 +387,56 @@
     "actions": [
       {
         "alias": "Turn the Zone One fan off",
-        "action": "climate.set_fan_mode",
-        "target": {
-          "entity_id": "climate.zone_one"
-        },
-        "data": {
-          "fan_mode": "off"
-        }
+        "choose": [
+          {
+            "conditions": [
+              {
+                "condition": "template",
+                "value_template": "{{ 'off' in (state_attr('climate.zone_one', 'fan_modes') or []) }}"
+              }
+            ],
+            "sequence": [
+              {
+                "alias": "Fan mode off",
+                "action": "climate.set_fan_mode",
+                "target": {
+                  "entity_id": "climate.zone_one"
+                },
+                "data": {
+                  "fan_mode": "off"
+                }
+              }
+            ]
+          },
+          {
+            "conditions": [
+              {
+                "condition": "template",
+                "value_template": "{{ 'auto' in (state_attr('climate.zone_one', 'fan_modes') or []) }}"
+              }
+            ],
+            "sequence": [
+              {
+                "alias": "Fan mode auto (this thermostat has no off)",
+                "action": "climate.set_fan_mode",
+                "target": {
+                  "entity_id": "climate.zone_one"
+                },
+                "data": {
+                  "fan_mode": "auto"
+                }
+              }
+            ]
+          }
+        ],
+        "default": []
       }
     ]
   },
   "climate_mzcs_fan_timer_zone_two": {
     "id": "climate_mzcs_fan_timer_zone_two",
     "alias": "Climate: Zone Two fan timer finished",
-    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Turns the Zone Two fan off when its fan timer ends. [mzcs-sig:19dee477]",
+    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Turns the Zone Two fan off when its fan timer ends. [mzcs-sig:8bcf7e0a]",
     "mode": "single",
     "triggers": [
       {
@@ -390,20 +452,56 @@
     "actions": [
       {
         "alias": "Turn the Zone Two fan off",
-        "action": "climate.set_fan_mode",
-        "target": {
-          "entity_id": "climate.zone_two"
-        },
-        "data": {
-          "fan_mode": "off"
-        }
+        "choose": [
+          {
+            "conditions": [
+              {
+                "condition": "template",
+                "value_template": "{{ 'off' in (state_attr('climate.zone_two', 'fan_modes') or []) }}"
+              }
+            ],
+            "sequence": [
+              {
+                "alias": "Fan mode off",
+                "action": "climate.set_fan_mode",
+                "target": {
+                  "entity_id": "climate.zone_two"
+                },
+                "data": {
+                  "fan_mode": "off"
+                }
+              }
+            ]
+          },
+          {
+            "conditions": [
+              {
+                "condition": "template",
+                "value_template": "{{ 'auto' in (state_attr('climate.zone_two', 'fan_modes') or []) }}"
+              }
+            ],
+            "sequence": [
+              {
+                "alias": "Fan mode auto (this thermostat has no off)",
+                "action": "climate.set_fan_mode",
+                "target": {
+                  "entity_id": "climate.zone_two"
+                },
+                "data": {
+                  "fan_mode": "auto"
+                }
+              }
+            ]
+          }
+        ],
+        "default": []
       }
     ]
   },
   "climate_mzcs_fan_timer_zone_three": {
     "id": "climate_mzcs_fan_timer_zone_three",
     "alias": "Climate: Zone Three fan timer finished",
-    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Turns the Zone Three fan off when its fan timer ends. [mzcs-sig:e226bee9]",
+    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Turns the Zone Three fan off when its fan timer ends. [mzcs-sig:46b8e336]",
     "mode": "single",
     "triggers": [
       {
@@ -419,13 +517,49 @@
     "actions": [
       {
         "alias": "Turn the Zone Three fan off",
-        "action": "climate.set_fan_mode",
-        "target": {
-          "entity_id": "climate.zone_three"
-        },
-        "data": {
-          "fan_mode": "off"
-        }
+        "choose": [
+          {
+            "conditions": [
+              {
+                "condition": "template",
+                "value_template": "{{ 'off' in (state_attr('climate.zone_three', 'fan_modes') or []) }}"
+              }
+            ],
+            "sequence": [
+              {
+                "alias": "Fan mode off",
+                "action": "climate.set_fan_mode",
+                "target": {
+                  "entity_id": "climate.zone_three"
+                },
+                "data": {
+                  "fan_mode": "off"
+                }
+              }
+            ]
+          },
+          {
+            "conditions": [
+              {
+                "condition": "template",
+                "value_template": "{{ 'auto' in (state_attr('climate.zone_three', 'fan_modes') or []) }}"
+              }
+            ],
+            "sequence": [
+              {
+                "alias": "Fan mode auto (this thermostat has no off)",
+                "action": "climate.set_fan_mode",
+                "target": {
+                  "entity_id": "climate.zone_three"
+                },
+                "data": {
+                  "fan_mode": "auto"
+                }
+              }
+            ]
+          }
+        ],
+        "default": []
       }
     ]
   }

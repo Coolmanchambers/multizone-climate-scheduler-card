@@ -17,7 +17,7 @@ export interface HassEntity {
 export interface HassLike {
   states: Record<string, HassEntity | undefined>;
   /** Core version, for the diagnostics blob. Absent in older fixtures. */
-  config?: { version?: string; time_zone?: string };
+  config?: { version?: string; time_zone?: string; unit_system?: { temperature?: string } };
   callService(
     domain: string,
     service: string,

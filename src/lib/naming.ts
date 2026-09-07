@@ -14,7 +14,10 @@ export type ZoneClass =
   | 'sensor_schedule'
   | 'applied_block_marker'
   | 'zone_enabled'
-  | 'k_factor';
+  | 'k_factor'
+  | 'holiday_source'
+  | 'room_temp'
+  | 'room_trend';
 
 export type GlobalClass =
   | 'season_select'
@@ -33,12 +36,15 @@ export type GlobalClass =
   | 'steer_max_offset'
   | 'off_peak_offset'
   | 'off_peak_paused_on'
+  | 'run_power_w'
+  | 'run_delta_deg'
+  | 'run_trend_rate'
   | 'next_block_sensor'
   | 'outdoor_temp_sensor'
   | 'outdoor_daily_mean'
   | 'theme';
 
-export type ObjectClass = ZoneClass | GlobalClass | 'zone_schedule';
+export type ObjectClass = ZoneClass | GlobalClass | 'zone_schedule' | 'zone_holiday_schedule';
 
 export interface ParsedId {
   cls: ObjectClass;
@@ -59,6 +65,16 @@ const ZONE_CLASS_DEFS: Record<ZoneClass, { domain: string; suffix: string }> = {
   applied_block_marker: { domain: 'input_text', suffix: 'applied_block' },
   zone_enabled: { domain: 'input_boolean', suffix: 'enabled' },
   k_factor: { domain: 'input_number', suffix: 'k' },
+  // Item 63: which rows an off-peak holiday follows, per zone (options in
+  // src/lib/holiday.ts). Provisioned only with features.off_peak_entity.
+  holiday_source: { domain: 'input_select', suffix: 'holiday_source' },
+  // Item 66 (power zones only): a template sensor mirroring the thermostat's
+  // current temperature (HA's helper flows accept sensor sources, not a
+  // climate attribute) and a `statistics` helper reporting its CHANGE over
+  // the trend window - the running sensor's delta branch requires the room
+  // to be moving the right way.
+  room_temp: { domain: 'sensor', suffix: 'room_temp' },
+  room_trend: { domain: 'sensor', suffix: 'room_trend' },
 };
 
 const GLOBAL_CLASS_DEFS: Record<GlobalClass, { domain: string; suffix: string }> = {
@@ -78,6 +94,10 @@ const GLOBAL_CLASS_DEFS: Record<GlobalClass, { domain: string; suffix: string }>
   steer_max_offset: { domain: 'input_number', suffix: 'steer_max_offset' },
   off_peak_offset: { domain: 'input_number', suffix: 'off_peak_offset' },
   off_peak_paused_on: { domain: 'input_text', suffix: 'off_peak_paused_on' },
+  // Item 66: running-detection tunables (power zones only). W, degrees, °/h.
+  run_power_w: { domain: 'input_number', suffix: 'run_power_w' },
+  run_delta_deg: { domain: 'input_number', suffix: 'run_delta_deg' },
+  run_trend_rate: { domain: 'input_number', suffix: 'run_trend_rate' },
   next_block_sensor: { domain: 'sensor', suffix: 'next_block' },
   outdoor_temp_sensor: { domain: 'sensor', suffix: 'outdoor_temp' },
   outdoor_daily_mean: { domain: 'sensor', suffix: 'outdoor_daily_mean' },
@@ -106,6 +126,18 @@ export function zoneEntityId(cls: ZoneClass, prefix: string, zone: string): stri
 
 export function zoneScheduleId(prefix: string, zone: string, season: string): string {
   return `schedule.${prefix}_${zone}_${season}`;
+}
+
+/** Suffix that turns a zone x season schedule id into its holiday twin (item 63). */
+export const HOLIDAY_SUFFIX = '_holiday';
+
+/**
+ * The off-peak holiday schedule for a zone x season (item 63): the rows the
+ * engine reads instead of the season schedule on an off-peak day when the
+ * zone's holiday_source is not the default. Card-synced mirror or Custom.
+ */
+export function zoneHolidayScheduleId(prefix: string, zone: string, season: string): string {
+  return `${zoneScheduleId(prefix, zone, season)}${HOLIDAY_SUFFIX}`;
 }
 
 /**
@@ -220,6 +252,13 @@ export function parseEntityId(
     }
     if (domain === 'schedule' && seasons.includes(tail)) {
       return { cls: 'zone_schedule', zone, season: tail };
+    }
+    // Item 63: `<zone>_<season>_holiday`. Checked AFTER the plain season match
+    // so a season literally keyed `x_holiday` beside a season `x` is still the
+    // collision buildDesired refuses, never a silent reclassification.
+    if (domain === 'schedule' && tail.endsWith(HOLIDAY_SUFFIX)) {
+      const season = tail.slice(0, -HOLIDAY_SUFFIX.length);
+      if (seasons.includes(season)) return { cls: 'zone_holiday_schedule', zone, season };
     }
   }
   return null;

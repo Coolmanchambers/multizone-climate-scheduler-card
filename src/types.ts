@@ -63,6 +63,32 @@ export interface ZoneConfig {
    * recreated (template bodies are never compared or overwritten).
    */
   power_entity?: string;
+  /**
+   * Item 44: an optional guard entity (`input_boolean` / `binary_sensor`).
+   * While it is ON the engine stands down for this zone - for external
+   * writers that are not a thermostat preset (a demand-response bump, a
+   * custom presence flag). The thermostat keeps whatever it holds; the engine
+   * resumes at its next trigger once the guard is off. Absent = no guard,
+   * exactly as before; blank is absent.
+   */
+  guard_entity?: string;
+  /**
+   * Item 66: per-zone overrides of the running-detection tunables (power
+   * zones only). Each one, when set, is baked into THIS zone's running
+   * template at creation instead of the global helper read. Absent = the
+   * global helper (tunable live on the Tuning tab).
+   */
+  running?: RunningOverrides;
+}
+
+/** Item 66: per-zone running-detection overrides; see ZoneConfig.running. */
+export interface RunningOverrides {
+  /** watts above which the equipment counts as running (default helper: 100) */
+  power_w?: number;
+  /** degrees the room must be past setpoint for the delta branch (default helper: 1) */
+  delta_deg?: number;
+  /** °/h the room must be moving toward setpoint for the delta branch (default helper: 0.5; 0 = old behaviour) */
+  trend_rate?: number;
 }
 
 export interface SeasonConfig {
@@ -135,9 +161,39 @@ export function resolveDisplay(display?: DisplayConfig): ResolvedDisplay {
   };
 }
 
+/** Item 51: the temperature unit the provisioned helpers and templates use. */
+export type TemperatureUnits = 'F' | 'C';
+
+/**
+ * Resolve the units the card provisions in: the config's `units` when it is
+ * a known value, else 'F' - the historical behaviour, byte-identical for
+ * every existing install. Deliberately NOT Home Assistant's unit system (QA
+ * reviewer A, M2): a metric Home Assistant driving Fahrenheit thermostats
+ * exists, and an Update that re-ranges live helpers clamps their values
+ * server-side - that must be an explicit choice. `hassIsMetric` lets the
+ * card HINT that the option exists.
+ */
+export function resolveUnits(config: { units?: unknown } | undefined): TemperatureUnits {
+  const u = config?.units;
+  return u === 'C' ? 'C' : 'F';
+}
+
+/** True when Home Assistant's own unit system is metric (°C). */
+export function hassIsMetric(hassUnit?: string): boolean {
+  return typeof hassUnit === 'string' && /c/i.test(hassUnit);
+}
+
 export interface MzcsCardConfig {
   type: string;
   prefix?: string;
+  /**
+   * Item 51: 'F' or 'C'. Absent = 'F' (every install provisioned that way
+   * before the option existed). Decides the degree-valued helpers' ranges,
+   * seeds and units, the outdoor temperature sensor's unit, the learning
+   * fallback and the steering band. The card hints when Home Assistant is
+   * metric and this is unset.
+   */
+  units?: TemperatureUnits;
   zones: ZoneConfig[];
   seasons?: SeasonConfig[];
   season_switch?: SeasonSwitchMode;
@@ -174,6 +230,12 @@ export interface MzcsCardConfig {
      * = off (the pre-0.7.5 behavior). v1 is cool-only.
      */
     steering?: boolean;
+    /**
+     * Item 66: minutes of thermostat readings the provisioned room-trend
+     * helper looks back over (creation seed; default 15). Applies when the
+     * trend helper is created.
+     */
+    run_trend_minutes?: number;
   };
 }
 

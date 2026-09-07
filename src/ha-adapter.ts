@@ -41,6 +41,75 @@ export function climateSummary(hass: HassLike, entityId: string): ClimateSummary
   };
 }
 
+/**
+ * Item 66: why a power zone's running sensor is on, and whether its power
+ * feed has gone quiet. Mirrors the provisioned template's three branches with
+ * the same helper reads (or the zone's overrides) so the card can say WHICH
+ * one holds the sensor on; `stale` is the minutes since the power entity last
+ * reported when that is longer than the trend window while the thermostat is
+ * not off - the feed that stalls for hours on some clouds. Reads only; a
+ * missing entity yields null / no reason.
+ */
+export interface RunningExplain {
+  reason: 'power' | 'cooling' | 'heating' | 'hvac_action' | null;
+  /** watts read from the power entity (scaled from kW), when readable */
+  watts: number | null;
+  /** minutes since the power entity last reported, when past the window */
+  staleMinutes: number | null;
+}
+
+export function runningExplain(
+  hass: HassLike,
+  opts: {
+    running: string;
+    climate: string;
+    power?: string;
+    /** the statistics CHANGE sensor over the trend window (degrees) */
+    trend?: string;
+    thresholds: { powerW: number; deltaDeg: number; trendRate: number };
+    windowMinutes: number;
+    /** the window the trend sensor was created with (converts change to °/h); defaults to windowMinutes */
+    windowMinutesForRate?: number;
+    nowMs?: number;
+  },
+): RunningExplain {
+  const now = opts.nowMs ?? Date.now();
+  const on = hass.states[opts.running]?.state === 'on';
+  const climate = hass.states[opts.climate];
+  const pw = opts.power ? hass.states[opts.power] : undefined;
+  let watts: number | null = null;
+  if (pw) {
+    const n = Number(pw.state);
+    if (Number.isFinite(n)) watts = /^kw$/i.test(String(pw.attributes.unit_of_measurement ?? '').trim()) ? n * 1000 : n;
+  }
+  let staleMinutes: number | null = null;
+  if (pw && climate && climate.state !== 'off' && climate.state !== 'unavailable') {
+    const t = Date.parse(String(pw.last_reported ?? pw.last_updated ?? ''));
+    if (Number.isFinite(t)) {
+      const mins = (now - t) / 60_000;
+      if (mins > opts.windowMinutes) staleMinutes = Math.floor(mins);
+    }
+  }
+  if (!on || !climate) return { reason: null, watts, staleMinutes };
+  if (!opts.power) return { reason: 'hvac_action', watts, staleMinutes };
+  if (watts !== null && watts > opts.thresholds.powerW) return { reason: 'power', watts, staleMinutes };
+  const cur = Number(climate.attributes.current_temperature);
+  const set = Number(climate.attributes.temperature);
+  // The trend sensor's state is the change in degrees over its window;
+  // the rate is that per hour (a missing sensor reads 0 = not moving).
+  const change = opts.trend ? Number(hass.states[opts.trend]?.state) : NaN;
+  const rate = (Number.isFinite(change) ? change : 0) * (60 / (opts.windowMinutesForRate ?? opts.windowMinutes));
+  if (climate.state === 'cool' && Number.isFinite(cur) && Number.isFinite(set) && cur - set >= opts.thresholds.deltaDeg && rate <= -opts.thresholds.trendRate) {
+    return { reason: 'cooling', watts, staleMinutes };
+  }
+  if (climate.state === 'heat' && Number.isFinite(cur) && Number.isFinite(set) && set - cur >= opts.thresholds.deltaDeg && rate >= opts.thresholds.trendRate) {
+    return { reason: 'heating', watts, staleMinutes };
+  }
+  // On, but no branch we can see holds it (a template older than item 66, or
+  // a reading changed between the sensor's update and ours).
+  return { reason: null, watts, staleMinutes };
+}
+
 export function fanTimerActive(hass: HassLike, timerEntityId: string): boolean {
   return hass.states[timerEntityId]?.state === 'active';
 }
@@ -443,13 +512,14 @@ export async function fetchDailyRuntimeFromHistory(
   if (!hass.callWS) {
     return { ok: false, error: 'This Home Assistant connection cannot read history.' };
   }
-  const start = new Date(nowMs);
-  start.setHours(0, 0, 0, 0);
-  start.setDate(start.getDate() - (days - 1));
+  // Item 64: days are the SERVER's calendar days (hass.config.time_zone), the
+  // same cut the 30-day view uses, so a cross-zone viewer sees one answer.
+  const bounds = serverDayBounds(nowMs, days, hass.config?.time_zone);
+  const start = bounds[0]!.start;
   try {
     const res = (await hass.callWS({
       type: 'history/history_during_period',
-      start_time: start.toISOString(),
+      start_time: new Date(start).toISOString(),
       end_time: new Date(nowMs).toISOString(),
       entity_ids: [runningSensorId],
       minimal_response: true,
@@ -457,13 +527,13 @@ export async function fetchDailyRuntimeFromHistory(
       significant_changes_only: false,
     })) as Record<string, WsHistoryRow[]>;
     const points = wsHistoryToPoints(res?.[runningSensorId] ?? []);
-    return { ok: true, rows: dailyRuntimeFromHistory(points, days, nowMs) };
+    return { ok: true, rows: dailyRuntimeFromHistory(points, days, nowMs, 'on', bounds) };
   } catch (e) {
     return { ok: false, error: errorText(e) };
   }
 }
 
-import { ltsWindowStart, normalizeHourlyLtsRows } from './lib/runtime-lts';
+import { ltsWindowStart, normalizeHourlyLtsRows, serverDayBounds } from './lib/runtime-lts';
 import type { LtsDay } from './lib/runtime-lts';
 
 /**

@@ -705,7 +705,7 @@ describe('registry row: features.off_peak_entity / off_peak_offset (absent -> fe
     expectSameProvisioning(viaConfig(baseConfig()), viaConfig({ ...baseConfig(), features: {} }));
   });
 
-  it('configuring the entity adds EXACTLY the two off-peak helpers and re-signs only the engine', () => {
+  it('configuring the entity adds EXACTLY the two off-peak helpers plus the item-63 holiday objects, and re-signs only the engine', () => {
     const off = viaConfig(baseConfig());
     const on = viaConfig({
       ...baseConfig(),
@@ -714,10 +714,18 @@ describe('registry row: features.off_peak_entity / off_peak_offset (absent -> fe
     const offById = new Map(buildDesired(off).map((o) => [o.id, o]));
     const onDesired = buildDesired(on);
     const added = onDesired.filter((o) => !offById.has(o.id)).map((o) => o.id);
-    expect(added.sort()).toEqual([
-      'input_number.climate_off_peak_offset',
-      'input_text.climate_off_peak_paused_on',
-    ]);
+    // Item 63: one holiday-source select per zone and one holiday schedule
+    // per zone x season ride the same feature flag.
+    const zones = on.zones.map((z) => z.slug);
+    const seasons = on.seasons.map((s) => s.key);
+    expect(added.sort()).toEqual(
+      [
+        'input_number.climate_off_peak_offset',
+        'input_text.climate_off_peak_paused_on',
+        ...zones.map((z) => `input_select.climate_${z}_holiday_source`),
+        ...zones.flatMap((z) => seasons.map((k) => `schedule.climate_${z}_${k}_holiday`)),
+      ].sort(),
+    );
     // Every shared NON-automation object keeps its exact spec; among the
     // automations, only the engine's signature moves.
     for (const o of onDesired) {
@@ -772,6 +780,85 @@ describe('QA round-5: offset seed rounds to the helper step', () => {
   });
 });
 
+describe('registry row: units (absent -> F, item 51, added after 0.7.9)', () => {
+  it('(b)(c) absent, F and junk provision identically, through the real config path', () => {
+    expectSameProvisioning(viaConfig(baseConfig()), viaConfig({ ...baseConfig(), units: 'F' }));
+    expectSameProvisioning(viaConfig(baseConfig()), viaConfig({ ...baseConfig(), units: 'K' as unknown as 'F' }));
+  });
+
+  it('C moves exactly the degree-valued helper specs and the learning signature', () => {
+    const f = buildDesired(viaConfig(baseConfig()));
+    const c = buildDesired(viaConfig({ ...baseConfig(), units: 'C' }));
+    expect(c.map((o) => o.id)).toEqual(f.map((o) => o.id));
+    const moved = c.filter((o, i) => JSON.stringify(o.spec) !== JSON.stringify(f[i]!.spec)).map((o) => o.id);
+    expect(moved.sort()).toEqual([
+      'automation:climate_mzcs_runtime_learning',
+      'input_number.climate_cdd_base',
+      'input_number.climate_dev_amber_max',
+      'input_number.climate_dev_green_max',
+    ]);
+  });
+});
+
+describe('registry rows: zones[].running + features.run_trend_minutes (item 66, added after 0.7.9)', () => {
+  it('(b)(c) absent, empty and junk provision identically, through the real config path', () => {
+    const base = viaConfig({
+      ...baseConfig(),
+      zones: [{ entity: 'climate.zone_a', name: 'Zone A', power_entity: 'sensor.zone_a_power' }],
+    });
+    const junk = viaConfig({
+      ...baseConfig(),
+      zones: [{ entity: 'climate.zone_a', name: 'Zone A', power_entity: 'sensor.zone_a_power', running: { power_w: 'x', delta_deg: -1 } as unknown as { power_w: number } }],
+      features: { run_trend_minutes: 'abc' as unknown as number },
+    });
+    expectSameProvisioning(base, junk);
+  });
+
+  it('set values reach ONLY creation meta: every compared spec and every signature is unmoved', () => {
+    const plain = buildDesired(
+      viaConfig({ ...baseConfig(), zones: [{ entity: 'climate.zone_a', name: 'Zone A', power_entity: 'sensor.zone_a_power' }] }),
+    );
+    const set = buildDesired(
+      viaConfig({
+        ...baseConfig(),
+        zones: [{ entity: 'climate.zone_a', name: 'Zone A', power_entity: 'sensor.zone_a_power', running: { power_w: 250 } }],
+        features: { run_trend_minutes: 30 },
+      }),
+    );
+    expect(set.map((o) => [o.id, o.spec])).toEqual(plain.map((o) => [o.id, o.spec]));
+  });
+});
+
+describe('registry row: zones[].guard_entity (absent -> no guard term, item 44, added after 0.7.9)', () => {
+  it('(b)(c) absent and blank provision identically, through the real config path', () => {
+    const blank = {
+      ...baseConfig(),
+      zones: [{ entity: 'climate.zone_a', name: 'Zone A', guard_entity: '   ' }],
+    };
+    expectSameProvisioning(viaConfig(baseConfig()), viaConfig(blank));
+  });
+
+  it('a set guard entity moves ONLY the engine signature; every spec and every other signature is unmoved', () => {
+    const plain = buildDesired(viaConfig(baseConfig()));
+    const guarded = buildDesired(
+      viaConfig({
+        ...baseConfig(),
+        zones: [{ entity: 'climate.zone_a', name: 'Zone A', guard_entity: 'input_boolean.zone_a_guard' }],
+      }),
+    );
+    expect(guarded.length).toBe(plain.length);
+    const plainById = new Map(plain.map((o) => [o.id, o]));
+    for (const o of guarded) {
+      const p = plainById.get(o.id)!;
+      if (o.id === 'automation:climate_mzcs_engine') {
+        expect(o.spec.sig).not.toBe(p.spec.sig);
+      } else {
+        expect(o.spec, o.id).toEqual(p.spec);
+      }
+    }
+  });
+});
+
 describe('registry row: zones[].power_entity (absent -> hvac_action template, item 29, added 0.7.7)', () => {
   it('(b)(c) absent and blank provision identically, through the real config path', () => {
     const blank = {
@@ -781,7 +868,7 @@ describe('registry row: zones[].power_entity (absent -> hvac_action template, it
     expectSameProvisioning(viaConfig(baseConfig()), viaConfig(blank));
   });
 
-  it('a set power entity reaches ONLY the running sensor meta - specs and signatures unmoved', () => {
+  it('a set power entity reaches the running sensor meta and ADDS the item-66 objects; every shared spec and every signature is unmoved', () => {
     const plain = buildDesired(viaConfig(baseConfig()));
     const withPower = buildDesired(
       viaConfig({
@@ -789,16 +876,21 @@ describe('registry row: zones[].power_entity (absent -> hvac_action template, it
         zones: [{ entity: 'climate.zone_a', name: 'Zone A', power_entity: 'sensor.zone_a_power' }],
       }),
     );
-    expect(withPower.length).toBe(plain.length);
     const plainById = new Map(plain.map((o) => [o.id, o]));
+    const added = withPower.filter((o) => !plainById.has(o.id)).map((o) => o.id);
+    expect(added.sort()).toEqual([
+      'input_number.climate_run_delta_deg',
+      'input_number.climate_run_power_w',
+      'input_number.climate_run_trend_rate',
+      'sensor.climate_zone_a_room_temp',
+      'sensor.climate_zone_a_room_trend',
+    ]);
     for (const o of withPower) {
-      const p = plainById.get(o.id)!;
+      const p = plainById.get(o.id);
+      if (!p) continue;
       expect(o.spec, o.id).toEqual(p.spec);
-      if (o.id === 'binary_sensor.climate_zone_a_running') {
-        expect(o.meta).toEqual({ source: 'hvac_action', power: 'sensor.zone_a_power' });
-      } else {
-        expect(o.meta, o.id).toEqual(p.meta);
-      }
     }
+    const running = withPower.find((o) => o.id === 'binary_sensor.climate_zone_a_running')!;
+    expect(running.meta).toEqual({ source: 'hvac_action', power: 'sensor.zone_a_power', trend_minutes: 15 });
   });
 });

@@ -144,8 +144,9 @@ nothing reads them today.
 **Automations:** the schedule engine, one fan-timer automation per zone, nightly runtime
 learning, the runtime anomaly alert, and an engine watchdog.
 
-**Only with a feature enabled:** off-peak comfort adds its offset and pause helpers;
-comfort steering adds, per zone, a target-room selector, an override timer, a target
+**Only with a feature enabled:** off-peak comfort adds its offset and pause helpers, plus -
+per zone - a "holiday source" selector and, per zone and season, a holiday schedule (see
+[Which rows a holiday follows](#which-rows-a-holiday-follows)); comfort steering adds, per zone, a target-room selector, an override timer, a target
 temperature, and a sensor schedule, plus four global tunables and the steering automation.
 The dry-run lists every one before anything is written.
 
@@ -407,6 +408,66 @@ off-peak flip (or an offset tune) mid-block re-applies the schedule within 15 mi
 also releases a manual hold made during that block. That is the trade that makes a holiday
 comfortable from its first block.
 
+#### Which rows a holiday follows
+
+By default an off-peak day runs the rows of the weekday it falls on (a holiday Monday runs
+your Monday rows) with the comfort offset applied. Often that is not what you want: on a
+holiday the house is occupied like a weekend, and the rows you already wrote for Saturday
+are the right ones. So each zone has its own **On off-peak holidays, follow** setting on the
+settings **Zones** tab:
+
+| Choice | On an off-peak day the zone runs |
+|---|---|
+| **Weekday rows** (default) | The rows of the day it is, plus the comfort offset - exactly as before |
+| **Weekend rows** | Your Saturday rows (the weekend set on a weekday/weekend schedule), as written |
+| **Monday … Sunday** | That day's rows, as written |
+| **Custom** | Its own holiday rows, which you edit from the schedule drawer |
+
+Every choice except the default runs the chosen rows **as written - the comfort offset is
+not added on top**. The card keeps a holiday copy of the chosen rows per zone and season
+(you will see it in the dry-run as `schedule.<prefix>_<zone>_<season>_holiday`) and re-syncs
+it whenever you save the schedule, change the setting, or open the Zones tab; the engine
+reads that copy on an off-peak day. With **Custom** the copy is yours: the schedule drawer
+gains a **Season rows / Off-peak holiday rows** switch and you edit the holiday rows like any
+other. An empty custom holiday schedule falls back to the normal rows rather than holding.
+
+The setting is per zone and does not change with the season. When the active season
+changes, the Zones tab shows a reminder naming each zone and its choice so you can check it
+still makes sense; **Got it** dismisses it on that device. Two things are not kept: switching a
+zone away from **Custom** rewrites its holiday rows from the season rows (the card asks
+first), and turning off off-peak comfort in the card editor removes the holiday schedules with
+the rest of the feature's objects on the next Apply (their rows are written to the Apply log).
+
+On a holiday the next-block line comes from the holiday rows and the chip reads
+**Off-peak · Weekend rows**. Tapping it means "treat today as a normal day" for every zone -
+the holiday rows and the offset both stop until midnight - so it asks you to confirm first.
+
+### Running detection on power zones
+
+A thermostat that reports `hvac_action` tells the card when it is running. Brands that never
+do (some mini-splits) get a `power_entity` instead, and the provisioned running sensor is then
+an OR of two measured heuristics, each of which fails on its own:
+
+- **Power above a threshold** (default 100 W; W or kW sensors, read at creation). Some cloud
+  power feeds stall for hours, so this cannot be the only branch.
+- **The temperature branch:** hvac in cool (or heat), the room at least a threshold past the
+  setpoint (default 1°), **and the room moving toward it** at least a threshold rate (default
+  0.5 °/h). The "moving" part comes from two provisioned helpers: a template sensor mirroring
+  the thermostat's own reading (`sensor.<prefix>_<zone>_room_temp`) and a statistics helper
+  reporting how much it changed over a window you can size (`sensor.<prefix>_<zone>_room_trend`,
+  `features.run_trend_minutes`, default 15). Without it, a unit sitting in cool with an idle
+  compressor and a stuck room counted as runtime - 50 minutes of it in one morning, measured.
+  A rate of 0 counts any room that is not moving the wrong way (flat included).
+
+All three thresholds are live helpers on the settings **Tuning** tab (created with the first
+power zone), and `zones[].running` overrides them per zone at creation. The Runtime row of a
+power zone says which branch is holding the sensor on (`running · 320 W`, or
+`running · cooling, room falling`) and shows **power feed stale** when the power entity has been
+silent for longer than the trend window while the unit is on. When both branches fail together
+the sensor under-counts, never over-counts - the fail-safe direction. Other hardware than the
+one this was measured on is exactly what beta testers are for: send the readout with your
+report.
+
 ### Comfort steering
 
 A thermostat cools its whole zone from one sensor in one spot. When what you actually care
@@ -602,7 +663,9 @@ display:                              # optional, presentation only
 | `zones[].entity` | string | — | Any `climate.*` entity. |
 | `zones[].room_sensors` | list | — | Temperature sensors shown as deviation chips. Each item is either an entity id or `{entity, name, last_seen}` when you want a different label than the entity's friendly name, or a last-seen companion. |
 | `zones[].room_sensors[].last_seen` | string | — | Optional timestamp entity carrying when the sensor's device last actually reported (e.g. a Zigbee2MQTT `_last_seen` entity). When set and reporting, it joins the stale check for that row and shows an age label; if it goes missing or unavailable the row quietly falls back to the standard check, with no age shown. The editor can suggest matches. Without it the row behaves exactly as before. |
-| `zones[].power_entity` | string | — | Optional power sensor (W) for the zone's equipment. When set, the provisioned running-detection uses power draw (>100 W) OR an hvac-active setpoint-delta check instead of `hvac_action` - for brands that never report `hvac_action` (some mini-splits). In `heat_cool` mode only the power branch applies (the setpoint is a pair). Applies when the running sensor is created; an existing sensor keeps its detection until deleted and re-applied. Deleting it also removes that zone's `runtime_today` helper (Home Assistant removes a helper whose source entity is deleted), so the next preview shows **two** creates for the zone; both come back under the same entity ids and the runtime history continues. |
+| `zones[].power_entity` | string | — | Optional power sensor (W or kW, read at creation) for the zone's equipment. When set, the provisioned running-detection uses power draw above a threshold OR "hvac active, room past setpoint **and moving toward it**" instead of `hvac_action` - for brands that never report `hvac_action` (some mini-splits). See [Running detection on power zones](#running-detection-on-power-zones). In `heat_cool` mode only the power branch applies (the setpoint is a pair). Applies when the running sensor is created; an existing sensor keeps its detection until deleted and re-applied. Deleting it also removes that zone's `runtime_today` helper (Home Assistant removes a helper whose source entity is deleted), so the next preview shows **two** creates for the zone; both come back under the same entity ids and the runtime history continues. |
+| `zones[].running` | object | — | Optional per-zone overrides of the running-detection thresholds, `{ power_w, delta_deg, trend_rate }`, baked into that zone's running sensor when it is created (power zones only). Leave out to use the live helpers on the Tuning tab. `trend_rate: 0` counts a flat room too (close to the pre-0.7.10 behaviour). |
+| `features.run_trend_minutes` | number | `15` | Minutes of thermostat readings the provisioned room-trend helper looks back over (power zones only; applies when the helper is created, 1-240). |
 | `seasons[].key` | string | — | **Required.** Fixed id used in this season's entity names. Choose it once and leave it — changing it renames every object for that season. |
 | `seasons[].name` | string | — | Display name. Safe to rename at any time; the `key` is what entity ids use. |
 | `seasons[].default_mode` | enum | — | `cool`, `heat`, `heat_cool`, or `off`. |
@@ -612,6 +675,8 @@ display:                              # optional, presentation only
 | `features.anomaly_alerts` | bool | `true` | Creates the evening runtime alert automation. |
 | `features.fan_guard` | string | — | A helper that suppresses fan-off while it is on. |
 | `features.eco_preset` | string \| `false` | `eco` | Standby preset the engine stands down for; `false` disables the gate. |
+| `units` | `F` \| `C` | `F` | Temperature units for the provisioned helpers and templates (deviation thresholds, cooling degree-day base, steering band and target, off-peak offset, outdoor and room-temp sensors, learning fallback). The default is °F, as every install before this option was; set `C` on a Celsius install (the settings panel hints when your Home Assistant is metric). Changing it on a provisioned install plans Updates on those helpers, and Home Assistant clamps their current values into the new ranges - re-check the Tuning tab afterwards. |
+| `zones[].guard_entity` | string | — | Optional `input_boolean` or `binary_sensor`. While it is **on** the engine stands down for this zone and leaves the thermostat as it is; it resumes at its next trigger once the guard is off. For external writers that are not a thermostat preset - a demand-response bump, a presence flag. |
 | `features.off_peak_entity` | string | — | A `binary_sensor` or `input_boolean` that is **ON when today is off-peak**. While on, the engine applies each block moved toward comfort by the offset (cooling lower, heating higher; `off` blocks unchanged). Omit to keep the feature off. See [Off-peak comfort](#off-peak-comfort). |
 | `features.off_peak_offset` | number | `2` | Degrees of extra comfort, 0-10. This is the **initial value** for the provisioned offset helper - after Apply, tune the live value on the settings Tuning tab. |
 | `features.steering` | bool | `false` | Comfort steering (cool-only v1): tap a room to drive the zone until THAT room reaches a target, plus an optional room-by-time-of-day schedule. Adds per-zone helpers and a steering automation on the next Apply. See [Comfort steering](#comfort-steering). |
@@ -672,6 +737,11 @@ still active — see [the warning above](#turn-off-your-thermostats-own-schedule
 
 **Runtime says "learning" forever.** You need a weather entity configured, and enough warm days
 for the nightly learning to run. It skips mild days by design.
+
+**A power zone's Runtime row says "power feed stale".** The power sensor has not reported for
+longer than the trend window while the unit is on - some cloud integrations go quiet for hours.
+The running sensor is relying on the temperature branch meanwhile (room past setpoint and
+moving toward it), which under-counts at setpoint hold; the chip is there so you know why.
 
 **I set `power_entity` on a zone and its running sensor did not change.** The power heuristic
 is applied when the running sensor is *created*; an existing sensor keeps whatever detection it

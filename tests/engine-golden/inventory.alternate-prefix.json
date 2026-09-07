@@ -1873,7 +1873,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Hvac: schedule engine",
-      "sig": "30c62efc"
+      "sig": "c1771de1"
     }
   },
   {
@@ -1905,7 +1905,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Hvac: Zone One fan timer finished",
-      "sig": "cec04818"
+      "sig": "34971fe3"
     }
   },
   {
@@ -1913,7 +1913,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Hvac: Zone Two fan timer finished",
-      "sig": "7618fc60"
+      "sig": "d148ac93"
     }
   },
   {
@@ -1921,7 +1921,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Hvac: Zone Three fan timer finished",
-      "sig": "120bda92"
+      "sig": "f91acc3f"
     }
   }
 ]

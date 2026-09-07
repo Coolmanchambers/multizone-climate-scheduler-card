@@ -91,10 +91,22 @@ never collide in HA's name→object_id slugification (S12c incident rule).
 **Per zone:**
 - `timer.climate_<zone>_fan` + automation "Climate: <Zone> fan timer finished"
 - `binary_sensor.climate_<zone>_running` (template; from hvac_action, or - when the zone
-  configures `power_entity`, 0.7.7 item 29 - an OR of power-above-standby and an hvac-active
+  configures `power_entity`, 0.7.7 item 29 - an OR of power-above-threshold and an hvac-active
   setpoint-delta check, for brands that never expose hvac_action - in `heat_cool` only the
   power branch applies, the setpoint being a pair; the choice is CREATION-only
-  meta, never compared) [adopted if pre-existing]
+  meta, never compared) [adopted if pre-existing]. **Item 66 (release after 0.7.9):** the
+  thresholds are helper reads (`input_number.climate_run_power_w` 100 W, `_run_delta_deg` 1°,
+  `_run_trend_rate` 0.5 °/h - created once when any zone has a power sensor; per-zone
+  `zones[].running` overrides bake literals at creation), a kW power sensor is scaled to watts
+  from its unit at creation, and the delta branch also requires the zone's
+  `sensor.climate_<zone>_room_trend` state - a provisioned `statistics` helper (characteristic
+  `change`, window `features.run_trend_minutes` as `max_age`, default 15 min, class
+  `room_trend`) over `sensor.climate_<zone>_room_temp` (class `room_temp`, a template sensor
+  mirroring the thermostat's `current_temperature` in the install's unit; Home Assistant's
+  helper flows take sensor sources, not climate attributes) - converted to °/h with the
+  window baked into the running template - to be at least the rate toward setpoint. A
+  missing trend sensor fails the rate test (under-count, never a fabricated run); rate 0
+  counts a flat room too.
 - `sensor.climate_<zone>_runtime_today` (history_stats; feeds today's figure and the learning
   automation. Home Assistant removes this entry by itself when the running sensor it reads is
   deleted (helper source-entity tracking), so deleting a running sensor plans BOTH as creates
@@ -117,6 +129,14 @@ never collide in HA's name→object_id slugification (S12c incident rule).
 - `input_number.climate_season_confirm_days` (3), `input_number.climate_season_dwell_days` (14)
   [reserved: recommender]
 - `input_number.climate_dev_green_max` (2), `input_number.climate_dev_amber_max` (4)
+  (**units, item 51:** every degree-valued helper - these two, `cdd_base`, the steering band
+  `off_peak_offset` and each zone's `steer_target` - takes its range, seed and unit from the
+  install's units: `units:` in the config, default F (never Home Assistant's unit system on
+  its own - a metric HA driving °F thermostats exists, and an Update that re-ranges a live
+  helper clamps its value); Celsius: green 1/1-6, amber 2/1-8, cdd base 24/15-27, steer min
+  20/10-27, max 29/21-35, offset 3/1-6, target 10-35, off-peak 1/0-5; the outdoor and
+  room-temp sensors are written in that unit and the learning/expected-runtime fallback is 24
+  instead of 75)
 - `input_number.climate_runtime_alert_margin` (35), `input_number.climate_runtime_alert_days`
   (3) [reserved: consecutive-days alert is post-v1], `input_number.climate_runtime_learn_days`
   (30), `input_number.climate_cdd_base` (75)
@@ -125,6 +145,14 @@ never collide in HA's name→object_id slugification (S12c incident rule).
   + `input_text.climate_off_peak_paused_on` (ISO date meaning "off-peak paused for this day";
   empty otherwise) - both created ONLY when `features.off_peak_entity` is configured (added
   0.7.5, item 7; additive)
+- **Per zone, off-peak installs only (item 63, release after 0.7.9):**
+  `input_select.climate_<zone>_holiday_source` (class `holiday_source`; options `Weekday rows`
+  / `Weekend rows` / `Monday`..`Sunday` / `Custom`; Home Assistant selects the first at
+  creation, which is the pre-existing behaviour; spec = name + options, state never written by
+  provisioning) and, **per zone x season**, `schedule.climate_<zone>_<season>_holiday` (class
+  `zone_holiday_schedule`; name-only spec like every schedule; seeded from the season seed
+  week; the card keeps it equal to the rows the select names, or leaves it alone for
+  `Custom`). See §7d.
 - `sensor.climate_next_block` (template; state = earliest next_event across the active season's
   schedules; the card computes its next-block line locally)
 - `sensor.climate_outdoor_temp` (template from the configured weather entity) +
@@ -149,8 +177,17 @@ never collide in HA's name→object_id slugification (S12c incident rule).
   and with steering on it keeps a zone whose thermostat is not yet cooling. Both changed the
   engine signature deliberately in 0.7.7: every install plans one engine Update (and one
   runtime-learning Update, see below).
+  **Single-target writes (release after 0.7.9, item 62):** the mode is set first, only when the
+  thermostat is not already in it (then the engine waits up to 15 s for it to report the mode),
+  and the temperature goes in its own call - a combined call made a SmartThings/Samsung
+  mini-split restore its remembered setpoint. **Skip-gate term list, in order:** enabled, block
+  present, thermostat available, marker differs, standby preset, [steering: override timer on a
+  cooling block], [off-peak: a thermostat switched OFF holds while only the marker's `|op` part
+  changed - item 65], [`zones[].guard_entity` configured anywhere: the zone's guard is on -
+  item 44]. Every emitted variant is pinned as an exact string.
 - "Climate: <Zone> fan timer finished" (per zone; stands down while the configured fan-guard
-  helper is on)
+  helper is on; since the release after 0.7.9 sends `fan_mode: off` only when the thermostat
+  lists it, `auto` when it lists that instead, nothing otherwise - item 51)
 - "Climate: runtime learning" (nightly 23:58 EMA of k per zone, clamped to the k helper's max
   since 0.7.7 - the clamp is what keeps an out-of-range write from aborting the loop; the
   step's `continue_on_error` only covers Home Assistant errors, not a range refusal; skips
@@ -178,12 +215,20 @@ zones:
     # optional timestamp companion that joins that row's stale check and shows an age
     # power_entity: sensor.upstairs_hvac_power   # optional (W): running detection for
     #                               # brands without hvac_action; creation-only meta (§5)
+    # guard_entity: input_boolean.upstairs_dr_hold   # optional: the engine stands down for
+    #                               # this zone while it is on (item 44; engine gate term)
+    # running: { power_w: 250, delta_deg: 2, trend_rate: 1 }   # optional per-zone overrides
+    #                               # of the running-detection helpers (item 66; creation meta)
   - entity: climate.downstairs_thermostat
     name: Downstairs
 seasons:
   - { key: summer, name: Summer, default_mode: cool }
   - { key: winter, name: Winter, default_mode: heat_cool }
 season_switch: manual        # manual (semi | full reserved for the post-v1 recommender)
+# units: C                    # optional (item 51): F (default) | C - degree-valued helper
+#                             # ranges/seeds/units, outdoor + room-temp sensor units, learning
+#                             # fallback, steering band and target
+# features.run_trend_minutes: 15   # optional (item 66): the room-trend window (creation meta)
 weather_entity: weather.forecast_home   # optional; enables the CDD learning chain
 features: { fan_timer: [15, 30, 60], anomaly_alerts: true, fan_guard: input_boolean.hvac_fan_guard }
 # features.eco_preset: 'away'   # optional: standby preset the engine respects ('eco' default;
@@ -256,6 +301,38 @@ per-zone steer loop and the daypart pilot described above; created only under
 `override_minutes`) → Start; active room shows a highlighted row, countdown chip and cancel;
 stale/unreadable rooms refuse to start, visibly.
 
+## 7d. Off-peak holiday source - **SHIPPED in the release after 0.7.9 (item 63)**
+
+Per zone, never global; per zone only, not per season (maintainer decision 2026-09-07). On an
+off-peak day (the `features.off_peak_entity` entity is `on` and today is not paused) a zone
+whose `holiday_source` select is not `Weekday rows` follows its
+`schedule.<prefix>_<zone>_<season>_holiday` **as written - no off-peak offset** - provided that
+schedule has a current block (an empty Custom schedule falls back to the season schedule). A
+zone left on `Weekday rows` behaves exactly as before: its season rows plus the offset.
+
+The engine can only read a schedule entity's current block, so the choice is realised as a
+real schedule entity. The **card** derives it for every choice but Custom (Weekday rows = a
+day-for-day mirror; Weekend rows = Saturday on all seven days; a named day = that day on all
+seven) and re-syncs it after every Save of the season schedule, after Apply, when the select
+changes, and as a drift check when the Zones tab opens (strict read, write only on
+difference, Custom never touched). The **engine** (and the steering automation, so a daypart
+on a holiday targets the holiday block) resolves the schedule per zone in one shared step:
+`op_day` (day entity on and not paused), `hol_id`, `hol` (op_day and select not default and
+the holiday schedule has a block), `sched` (holiday id when `hol`, else the season id); `adj`
+is 0 while `hol`. The holiday schedules join the engine's schedule-state trigger. The marker
+format is unchanged (`|op<adj>`: a holiday block differs by content or by `op0`).
+
+**Declared signature moves (R3):** every install with `features.off_peak_entity` plans ONE
+engine Update; an install with off-peak AND steering plans ONE steering Update as well.
+Installs without off-peak are byte-identical (pinned).
+
+Pausing off-peak for the day means "treat today as a normal day": the holiday rows and the
+offset both stop until midnight; the chip confirms before pausing. The season-change reminder
+on the Zones tab is per browser (localStorage), by decision. Switching a zone away from
+`Custom` rewrites its holiday rows from the season rows (the card confirms first). Removing
+`features.off_peak_entity` un-desires the holiday schedules like every other off-peak object:
+the next Apply deletes them, Custom rows included, snapshot-logged first (§8).
+
 ## 7c. Kill switch (PRODUCT REQUIREMENT - final build)
 
 Per zone: `input_boolean.{prefix}_{zone}_enabled` (class `zone_enabled`) + a "Scheduling · all
@@ -268,7 +345,10 @@ Invariants the wizard and engine MUST uphold:
    deletes it with the zone (zone_enabled is part of the standard desired inventory).
 2. **Born disabled.** input_boolean creation defaults to off; provisioning NEVER enables a
    zone. A fresh install or newly added zone does nothing to the house until the user
-   explicitly turns it on.
+   explicitly turns it on. Since the release after 0.7.9 the executor switches a freshly
+   created zone switch OFF explicitly (item 51): Home Assistant restores an `input_boolean`'s
+   last state for seven days, so a switch re-created under an id deleted by hand a few days
+   earlier came back ON. Creation only; no later code path writes it.
 3. **Reconfiguration never flips toggles.** The differ's zone_enabled spec carries config only
    (name) - never state - so no wizard apply, rename, or granularity change can silently
    enable or disable scheduling. (Guarded by a unit test.)

@@ -4,6 +4,97 @@ All notable changes to the Multi-Zone Climate Scheduler Card are documented here
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **Pick which rows an off-peak holiday follows, per zone.** Until now a holiday ran the rows of
+  the weekday it fell on, with the comfort offset added. Each zone now has an "On off-peak
+  holidays, follow" setting on the Zones tab: Weekday rows (the old behaviour), Weekend rows,
+  a specific day, or Custom holiday rows edited from the schedule drawer. Every choice but the
+  default runs the chosen rows exactly as written, with no offset. The card keeps a holiday
+  copy of the chosen rows per zone and season (`schedule.<prefix>_<zone>_<season>_holiday`)
+  and re-syncs it on every save, on Apply, when the setting changes and when the Zones tab
+  opens; the engine reads the copy on an off-peak day, and comfort steering reads the same
+  resolved schedule so a daypart on a holiday targets the holiday block. A reminder on the
+  Zones tab lists each zone's choice when the active season changes.
+- **Pausing off-peak asks first.** The Off-peak chip now confirms before pausing, states what
+  will happen (every zone runs today as a normal day until midnight, holiday rows included),
+  and reads "Off-peak · Weekend rows" while a zone is following holiday rows.
+- **A stronger engine test net (item 38).** Every `repeat.for_each` row, every `choose` branch
+  order and every service call's data are now pinned per automation across the whole variant
+  matrix; the executor's sensor templates (running, mirror, expected runtime, next block,
+  outdoor, history_stats, statistics) are captured from the real executor into goldens; the
+  differ-acts-on-a-stale-signature path is exercised end to end; an unreadable entity registry
+  is proven to adopt and never delete; and a two-zone variant joins the matrix.
+
+- **Running detection on power zones no longer counts an idle compressor (item 66).** The
+  temperature branch ("hvac active, room past setpoint") held a mini-split's running sensor on
+  for 50 minutes with the compressor idle and the room stuck. It now also requires the room to
+  be moving toward setpoint, read from two provisioned helpers: a template sensor mirroring the
+  thermostat's own reading (`sensor.<prefix>_<zone>_room_temp`) and a statistics helper
+  reporting its change over the window (`sensor.<prefix>_<zone>_room_trend`,
+  `features.run_trend_minutes`, default 15 min). Built to travel: the 100 W, 1° and 0.5 °/h thresholds are live helpers on the
+  Tuning tab (created with the first power zone), `zones[].running` overrides them per zone,
+  a kW power sensor is scaled at creation, and the Runtime row says which branch holds the
+  sensor on and flags a power feed that has gone quiet. Applies when the running sensor is
+  created; an existing one keeps its template until deleted and re-applied.
+- **A per-zone guard entity (item 44).** `zones[].guard_entity` (editor: *Guard entity*) names
+  an `input_boolean` or `binary_sensor`; while it is on, the engine stands down for that zone
+  and leaves the thermostat alone, then resumes at its next trigger once it is off. For external
+  writers that are not a thermostat preset - a demand-response bump, a presence flag. Absent =
+  no guard, exactly as before; the Config tab shows it.
+
+### Fixed
+- **Celsius installs (item 51).** The degree-valued helpers (deviation thresholds, cooling
+  degree-day base, steering band, off-peak offset) were Fahrenheit literals, the outdoor
+  temperature sensor was written in °F and the learning fallback was 75 - so cooling-degree-day
+  learning could never fire on a Celsius install. `units: C` in the config now provisions
+  Celsius ranges, seeds and templates (including the steering target); the default stays °F,
+  so every existing install is byte-identical, and the settings panel hints when your Home
+  Assistant is metric. Switching units on a provisioned install plans Updates on the
+  degree-valued helpers and Home Assistant clamps their current values into the new ranges.
+- **Fan timers on thermostats without a "fan off" mode (item 51).** The timer's end sent
+  `fan_mode: off`, a Nest spelling most brands reject, so the fan never stopped. It now sends
+  `off` when the thermostat lists it, `auto` when it lists that instead, nothing otherwise.
+  Every fan automation plans one Update.
+- **A heat block that also carries a cool setpoint now writes its heat setpoint (item 51),**
+  instead of preferring the cool side.
+- **The next-block sensor no longer counts a sibling season keyed `<x>_<season>` (item 51),**
+  e.g. `late_summer` alongside `summer`. Creation-time template; existing sensors keep theirs
+  until re-created.
+- **A zone switch re-created within a week of a manual delete starts OFF (item 51).** Home
+  Assistant restores an `input_boolean`'s last state for seven days, so a switch that was ON
+  before the delete came back ON; Apply now switches a freshly created zone switch off,
+  explicitly, at creation only.
+- **The 10-day runtime view cuts its days in the server's time zone (item 64),** like the 30-day
+  view has since 0.7.9, so a viewer in another zone no longer sees the two views disagree about
+  which day a late-evening run belongs to. The day drill-in follows the same bounds.
+- **Single-target writes now set the mode first, then the temperature on its own (item 62).**
+  One call carrying both `hvac_mode` and `temperature` made a SmartThings/Samsung mini-split
+  restore the mode's remembered setpoint over the one it had just accepted - found live on the
+  first engine write to such a unit. The engine now changes the mode only when the thermostat
+  is not already in it, waits for it to report the new mode (15 s at most), and writes the
+  temperature alone. Nest and other thermostats see the same end state as before.
+- **A thermostat switched off by hand stays off through an off-peak pause or resume (item
+  65).** On off-peak installs the applied-block marker carries the adjustment, so a pause,
+  resume or offset tune changed the marker and re-applied the block - turning a unit somebody
+  had just switched off back on. Now a zone whose thermostat is off holds while only the
+  adjustment part of the marker changed; the next real block transition still re-asserts.
+
+### Changed
+- **Every install plans one engine Update** on the first dry-run after updating: the
+  single-target write is now two steps (item 62). Off-peak installs get, in the same Update,
+  the holiday resolution step, the per-zone holiday-source select in the zone loop, the holiday
+  schedules in the trigger, the offset withheld while holiday rows are in use, and the item-65
+  hold term. Installs with off-peak **and** comfort steering plan one steering Update as well.
+  **Every fan-timer automation plans one Update** (item 51's fan-mode branch). Celsius
+  installs additionally plan one learning Update and Updates on the degree-valued helpers.
+  Nothing else moves.
+- **Off-peak installs create new objects on the next Apply:** one holiday-source select per
+  zone and one holiday schedule per zone and season, all born as the old behaviour. **Installs
+  with a power zone create** a room-temperature mirror and a room-trend statistics helper per
+  power zone and the three running tunables (seeded with the previous literals plus 0.5 °/h).
+
 ## [0.7.9] - 2026-09-07
 
 ### Added
