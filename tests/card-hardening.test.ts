@@ -120,6 +120,16 @@ describe('C4/C7: steering unit gate, block-name bound, setConfig resets', () => 
     expect(runtime).not.toContain("d.day < today.getTime()");
     expect(CARD_SRC).toContain('Math.min(this._steerBounds().hi, this._steerTemp + 1)');
     expect(CARD_SRC).not.toContain('Math.min(95, this._steerTemp + 1)');
+    // 0.7.14 (maintainer): while an override runs, the thermostat's live
+    // setpoint is the pilot's commanded number, so the sheet seeds from the
+    // SCHEDULED block instead of the live setpoint.
+    const open = bodyOf('private _openSteerSheet');
+    expect(open).toContain("const steering = this._steeringFor(zone)?.active === true;");
+    expect(open).toContain('const seed = steering ? (this._scheduledSetpoint(zone) ?? defTemp) : defTemp;');
+    expect(open).toContain('seed != null ? Math.round(seed) : b.dflt');
+    const sched = bodyOf('private _scheduledSetpoint');
+    expect(sched).toContain('holidayRowsInUse(src) && twin != null && twin.attributes.block != null');
+    expect(sched).toContain('Number(a.cool_temp ?? a.heat_temp)');
     const setSource = bodyOf('private async _setHolidaySource');
     expect(setSource).toContain('!this._confirmLeaveCustom(zone, source)');
     const editor = readFileSync(new URL('../src/editor.ts', import.meta.url), 'utf8');

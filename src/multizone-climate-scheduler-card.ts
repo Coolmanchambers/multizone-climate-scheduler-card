@@ -2767,14 +2767,44 @@ export class MzcsCard extends LitElement {
     return this._units() === 'C' ? { lo: 10, hi: 35, dflt: 24 } : { lo: 50, hi: 95, dflt: 76 };
   }
 
+  /**
+   * The setpoint of the block the engine has in force for this zone, read
+   * from the schedule entity the engine itself reads: the holiday twin while
+   * holiday rows are in use (off-peak active, source not the default, twin
+   * has a current block - the generated `hol` rule), else the season
+   * schedule. Null when no block is current or nothing is provisioned.
+   */
+  private _scheduledSetpoint(zone: ZoneConfig): number | null {
+    const season = this._activeSeasonKey();
+    if (!this.hass || !season || !zone.name) return null;
+    const slug = slugify(zone.name);
+    const twin = this.hass.states[zoneHolidayScheduleId(this._prefix, slug, season)];
+    const src = this._holidaySource(zone);
+    const useTwin =
+      !!this._offPeakState()?.active && holidayRowsInUse(src) && twin != null && twin.attributes.block != null;
+    const st = useTwin ? twin : this.hass.states[zoneScheduleId(this._prefix, slug, season)];
+    const a = st?.attributes ?? {};
+    const v = Number(a.cool_temp ?? a.heat_temp);
+    return a.block != null && Number.isFinite(v) ? v : null;
+  }
+
   private _openSteerSheet(zone: ZoneConfig, roomEntity: string, label: string, defTemp: number | null): void {
     const om = Number(this.hass?.states[globalEntityId('override_minutes', this._prefix)]?.state);
     this._steerMins = Number.isFinite(om) && om > 0 ? Math.min(480, Math.max(15, Math.round(om))) : 60;
+    // The sheet starts at the temperature the user has the ZONE at. While an
+    // override is already running, the thermostat's live setpoint is the
+    // steering pilot's commanded number (it drives the thermostat below the
+    // target to pull the room in), which read as a "custom temp" of 73 on a
+    // 78 schedule (maintainer, 2026-09-07) - so it seeds from the scheduled
+    // block instead. With no override running the live setpoint IS what the
+    // user has the zone at (the schedule, or their own hand change).
+    const steering = this._steeringFor(zone)?.active === true;
+    const seed = steering ? (this._scheduledSetpoint(zone) ?? defTemp) : defTemp;
     // Clamped into the steer_target helper's own bounds (50-95 °F, 10-35 °C
     // since item 51) - an out-of-range set_value throws server-side (QA
     // finding 2).
     const b = this._steerBounds();
-    this._steerTemp = Math.min(b.hi, Math.max(b.lo, defTemp != null ? Math.round(defTemp) : b.dflt));
+    this._steerTemp = Math.min(b.hi, Math.max(b.lo, seed != null ? Math.round(seed) : b.dflt));
     this._steerError = undefined;
     this._steerSheet = { zone: slugify(zone.name), room: roomEntity, label };
   }
@@ -3765,6 +3795,10 @@ export class MzcsCard extends LitElement {
     return html`
       <div class="steersheet">
         <p class="steertitle">Steer this zone until ${roomLabel} reaches:</p>
+        <p class="muted" style="font-size:10px;margin:0 0 4px;">
+          Starts at the zone's setpoint - use − / + only if you want this room warmer or cooler
+          than that.
+        </p>
         <div class="steerrow">
           <button class="ctl" @click=${() => (this._steerTemp = Math.max(this._steerBounds().lo, this._steerTemp - 1))}>−</button>
           <span class="steerval">${this._steerTemp}°</span>

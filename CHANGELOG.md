@@ -4,6 +4,16 @@ All notable changes to the Multi-Zone Climate Scheduler Card are documented here
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.7.14] - 2026-09-07
+
+### Fixed
+- **The room sheet opens at the zone's setpoint, not at the steering pilot's number.** While
+  an override was already running, tapping a room opened the sheet at whatever the pilot had
+  just commanded the thermostat to (73 on a 78 schedule), which read as a custom temperature
+  nobody asked for. The sheet now seeds from the scheduled block while steering is active
+  (the holiday rows on an off-peak day, the season rows otherwise) and from the thermostat's
+  own setpoint the rest of the time, with a line saying so. Card only.
+
 ## [0.7.13] - 2026-09-07
 
 ### Changed
