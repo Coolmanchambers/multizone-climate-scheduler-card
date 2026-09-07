@@ -439,8 +439,11 @@ zone away from **Custom** rewrites its holiday rows from the season rows (the ca
 first), and turning off off-peak comfort in the card editor removes the holiday schedules with
 the rest of the feature's objects on the next Apply (their rows are written to the Apply log).
 
-On a holiday the next-block line comes from the holiday rows and the chip reads
-**Off-peak · Weekend rows**. Tapping it means "treat today as a normal day" for every zone -
+On a holiday every zone's chip names its setting - **Off-peak · Weekend rows**, **Off-peak ·
+Weekday rows**, and so on - the next-block line comes from the rows in force, and the schedule
+drawer badges the running set **today · holiday** with a line saying what the zone is doing. A
+zone on Weekday rows shows this too: it is running its normal rows for the day, as written,
+and that is the feature working. Tapping the chip means "treat today as a normal day" for every zone -
 every zone goes back to its normal rows until midnight - so it asks you to confirm first.
 
 ### Running detection on power zones

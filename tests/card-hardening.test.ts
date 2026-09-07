@@ -137,9 +137,15 @@ describe('C4/C7: steering unit gate, block-name bound, setConfig resets', () => 
     expect(CARD_SRC).toContain('white-space: nowrap;');
     // The drawer's "today" badge follows the holiday source while its rows run.
     const body = bodyOf('private _renderScheduleBody');
-    expect(body).toContain("const holToday = this._schedTarget === 'season' && this._holidayInUse(zone);");
-    expect(body).toContain('holToday ? holidayDayKey(holSrcNow, realTodayKey) : realTodayKey');
+    // 0.7.13 (maintainer): every zone badges the holiday while off-peak is in
+    // force, and the set badged is the one actually running.
+    expect(body).toContain("const holToday = this._schedTarget === 'season' && !!this._offPeakState()?.active;");
+    expect(body).toContain('holToday && this._holidayInUse(zone) ? holidayDayKey(holSrcNow, realTodayKey) : realTodayKey');
     expect(body).toContain("const todayBadge = holToday ? 'today · holiday' : 'today';");
+    // ...and the chip names the selected source for every zone, Weekday rows included.
+    expect(sched).toContain('offPeak.active && holSource');
+    expect(sched).toContain('? `Off-peak · ${holSource}`');
+    expect(sched).not.toContain('holInUse ? `Off-peak · ${holSource}`');
     expect(body).not.toMatch(/const isToday = days\.includes\(todayKey\)/);
   });
 

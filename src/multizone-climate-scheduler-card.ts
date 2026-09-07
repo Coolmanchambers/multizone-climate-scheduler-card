@@ -2372,6 +2372,31 @@ export class MzcsCard extends LitElement {
   }
 
   /** Item 63: "the weekend rows" / "Sunday's rows" / "its custom holiday rows". */
+  /**
+   * The line above the schedule strips. On an off-peak day it says what the
+   * zone is doing RIGHT NOW for every source - "Weekday rows" included, so a
+   * user who chose it can see the feature working (maintainer, 0.7.13). On a
+   * normal day it says what the source will do.
+   */
+  private _holidayExplain(zone: ZoneConfig, source: string) {
+    const dayName = new Date().toLocaleDateString(undefined, { weekday: 'long' });
+    const active = !!this._offPeakState()?.active;
+    if (active && this._holidayInUse(zone)) {
+      return html`Today is an off-peak holiday, so this zone is running its <b>${source}</b>
+        below, as written - not the rows for ${dayName}.`;
+    }
+    if (active && holidayRowsInUse(source)) {
+      return html`Today is an off-peak holiday. This zone is set to <b>${source}</b>, but that
+        holiday schedule has no rows right now, so it runs its normal ${dayName} rows.`;
+    }
+    if (active) {
+      return html`Today is an off-peak holiday. This zone is on <b>${source}</b>, so it runs its
+        normal ${dayName} rows below, as written - working as intended.`;
+    }
+    if (holidayRowsInUse(source)) return html`On off-peak holidays this zone follows its ${source}, as written.`;
+    return html`On off-peak holidays this zone runs the rows of the weekday it falls on (${source}), as written.`;
+  }
+
   private static _describeSource(source: string): string {
     if (source === HOLIDAY_CUSTOM) return 'its custom holiday rows';
     if (source.endsWith(' rows')) return `the ${source.toLowerCase()}`;
@@ -3138,12 +3163,16 @@ export class MzcsCard extends LitElement {
                   ? 'Off-peak is paused for today - tap to resume'
                   : holInUse
                     ? `Off-peak day: following ${MzcsCard._describeSource(holSource ?? '')} - tap to run today as a normal day`
-                    : 'Off-peak day: this zone keeps its normal rows - tap to treat today as a normal day for every zone'}
+                    : `Off-peak day: this zone is on ${holSource ?? HOLIDAY_DEFAULT}, so it runs its normal ${new Date().toLocaleDateString(undefined, { weekday: 'long' })} rows - tap to treat today as a normal day for every zone`}
                 @click=${(e: Event) => {
                   e.stopPropagation();
                   void this._toggleOffPeakPause(offPeak.paused);
                 }}
-                >${offPeak.paused ? 'Off-peak paused' : holInUse ? `Off-peak · ${holSource}` : 'Off-peak'}</span
+                >${offPeak.paused
+                  ? 'Off-peak paused'
+                  : offPeak.active && holSource
+                    ? `Off-peak · ${holSource}`
+                    : 'Off-peak'}</span
               >`
             : nothing}
           ${unsaved ? html`<span class="unsavedchip">unsaved</span>` : nothing}
@@ -3177,13 +3206,18 @@ export class MzcsCard extends LitElement {
     const today = new Date().getDay();
     const realTodayKey = (['sunday','monday','tuesday','wednesday','thursday','friday','saturday'] as DayKey[])[today]!;
     // Item 63 (reported on mobile, 2026-09-07): on an off-peak holiday the zone
-    // its holiday source names, so badging the WEEKDAY set "today" told the
-    // user the opposite of what the engine was doing. Badge the set actually in
-    // force and say it is the holiday. Only while the drawer shows the SEASON
-    // rows: with the holiday rows on screen, what is displayed IS what runs.
-    const holToday = this._schedTarget === 'season' && this._holidayInUse(zone);
+    // runs the rows its holiday source names, so badging the WEEKDAY set
+    // "today" told the user the opposite of what the engine was doing. Badge
+    // the set actually in force and say it is the holiday. 0.7.13 (maintainer):
+    // EVERY zone gets the holiday badge while off-peak is in force - a zone on
+    // "Weekday rows" is working as intended too, and the user should see that.
+    // Only while the drawer shows the SEASON rows: with the holiday rows on
+    // screen, what is displayed IS what runs.
+    const holToday = this._schedTarget === 'season' && !!this._offPeakState()?.active;
     const holSrcNow = this._holidaySource(zone);
-    const todayKey = holToday ? holidayDayKey(holSrcNow, realTodayKey) : realTodayKey;
+    // Which set is running: the source's day while holiday rows are in force,
+    // otherwise the real day (Weekday rows, or a Custom schedule with no rows).
+    const todayKey = holToday && this._holidayInUse(zone) ? holidayDayKey(holSrcNow, realTodayKey) : realTodayKey;
     const todayBadge = holToday ? 'today · holiday' : 'today';
     // Shared color scale across every set so identical temps match everywhere.
     const temps: number[] = [];
@@ -3261,14 +3295,9 @@ export class MzcsCard extends LitElement {
                 `,
               )}
             </div>`
-          : holSourceLabel && holidayRowsInUse(holSourceLabel)
+          : holSourceLabel
             ? html`<p class="muted" style="font-size:11px;margin:0 0 6px;">
-                ${this._holidayInUse(zone)
-                  ? html`Today is an off-peak holiday, so this zone is running its
-                      <b>${holSourceLabel}</b> below, as written - not the rows for
-                      ${new Date().toLocaleDateString(undefined, { weekday: 'long' })}.`
-                  : html`On off-peak holidays this zone follows its ${holSourceLabel}, as
-                      written.`}
+                ${this._holidayExplain(zone, holSourceLabel)}
               </p>`
             : nothing}
         <div class="chips granchips">

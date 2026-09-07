@@ -4,6 +4,17 @@ All notable changes to the Multi-Zone Climate Scheduler Card are documented here
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.7.13] - 2026-09-07
+
+### Changed
+- **On an off-peak day every zone shows what it is doing, "Weekday rows" included.** The chip
+  now reads "Off-peak · Weekday rows" (or whichever source the zone is set to) for every zone
+  while off-peak is in force, and the schedule drawer badges the running set "today · holiday"
+  for every zone, with a line explaining it: a zone on Weekday rows runs its normal rows for
+  the day, as written - working as intended. Until now a Weekday-rows zone showed a bare
+  "Off-peak" chip and a plain "today" badge, which read as if the feature were skipping it.
+  Card only; no provisioned object changes.
+
 ## [0.7.12] - 2026-09-07
 
 ### Removed
