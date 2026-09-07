@@ -634,15 +634,14 @@ describe('item 38: exact gate + ordered calls across the WHOLE matrix', () => {
     const steer = steering
       ? " and not (is_state(repeat.item.override_timer, 'active') and blk_mode == 'cool' and is_state(repeat.item.climate, 'cool'))"
       : '';
-    // Item 65 (off-peak only): a hand OFF holds when only the `|op` part of
-    // the marker changed. Item 44: the guard term, only when a zone has one.
-    const hold = offPeak
-      ? " and not (is_state(repeat.item.climate, 'off') and blk_mode != 'off' and states(repeat.item.marker).rsplit('|op', 1)[0] == mark.rsplit('|op', 1)[0])"
-      : '';
+    // Item 44: the guard term, only when a zone has one. (Item 65's hold term
+    // left with the marker's |op part in 0.7.12: off-peak installs no longer
+    // add a gate term of their own.)
+    void offPeak;
     const guardTerm = guard ? " and not (repeat.item.guard is defined and is_state(repeat.item.guard, 'on'))" : '';
-    if (eco === false) return `${base}${steer}${hold}${guardTerm} }}`;
+    if (eco === false) return `${base}${steer}${guardTerm} }}`;
     const preset = (typeof eco === 'string' ? eco : 'eco').replace(/['\\]/g, '');
-    return `${base} and state_attr(repeat.item.climate, 'preset_mode') != '${preset}'${steer}${hold}${guardTerm} }}`;
+    return `${base} and state_attr(repeat.item.climate, 'preset_mode') != '${preset}'${steer}${guardTerm} }}`;
   };
 
   const rows = [{ name: 'default', overrides: {} as Record<string, unknown> }, ...VARIANTS];
@@ -729,9 +728,10 @@ describe('0.7.7 review: the applied-block marker is composed of the block CONTEN
     it(`${v.name}: the mark variable is EXACTLY the composed expression`, () => {
       const step = zoneSequence(eng).find((s) => (s.variables as Node | undefined)?.mark) as Node;
       expect(step, 'a step defining `mark` must exist').toBeDefined();
-      expect((step.variables as Node).mark).toBe(
-        offPeak ? `{{ ${BASE} ~ '|op' ~ adj }}` : `{{ ${BASE} }}`,
-      );
+      // 0.7.12: the same expression on every install (the off-peak |op
+      // suffix went with the offset).
+      void offPeak;
+      expect((step.variables as Node).mark).toBe(`{{ ${BASE} }}`);
       // It is computed AFTER the block read and BEFORE the gate that reads it.
       const seq = zoneSequence(eng);
       const read = seq.findIndex((s) => String(s.alias).startsWith("Read this zone's active block"));

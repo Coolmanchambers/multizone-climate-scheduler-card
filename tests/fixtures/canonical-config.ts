@@ -90,6 +90,8 @@ export interface FixtureOverrides {
     fan_guard?: string;
     eco_preset?: string | false;
     off_peak_entity?: string;
+    /** 0.7.5 - 0.7.11 helper seed, IGNORED since 0.7.12; kept so the compat
+     * tests can prove a config that still carries it provisions identically. */
     off_peak_offset?: number;
     steering?: boolean;
     run_trend_minutes?: number;
@@ -299,13 +301,7 @@ export const VARIANTS: Array<{
     name: 'off-peak',
     overrides: { features: { off_peak_entity: 'binary_sensor.off_peak_today' } },
     affects: ['climate_mzcs_engine'],
-    note: 'Off-peak comfort adds the applied-setpoint step and re-keys the marker in the engine only.',
-  },
-  {
-    name: 'off-peak-custom-offset',
-    overrides: { features: { off_peak_entity: 'binary_sensor.off_peak_today', off_peak_offset: 5 } },
-    affects: ['climate_mzcs_engine'],
-    note: 'The offset is a helper SEED: relative to the default only the engine moves (because the entity is set), and the engine must be byte-identical to the off-peak variant - the seed reaches inventory meta only.',
+    note: 'Off-peak adds the schedule-resolution step (holiday source) to the engine only; setpoints and marker are the default strings (the offset is retired, 0.7.12).',
   },
   {
     name: 'power-heuristic',

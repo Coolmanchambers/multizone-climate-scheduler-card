@@ -133,7 +133,7 @@ const ZONE_WATCH: ZoneClass[] = [
   'holiday_source',
 ];
 /** Global entity classes the card renders from, beyond MANAGE_TUNABLES.
- * off_peak_paused_on: the chip and adjusted next-block line read it (item 7);
+ * off_peak_paused_on: the chip and the next-block line read it (item 7);
  * on installs without the feature the id simply never exists, which the
  * reference-equality gate handles for free. */
 const GLOBAL_WATCH: GlobalClass[] = ['season_select', 'theme', 'off_peak_paused_on'];
@@ -144,9 +144,8 @@ const MANAGE_TUNABLES: Array<{ cls: GlobalClass; label: string }> = [
   { cls: 'runtime_alert_margin', label: 'Runtime alert margin (%)' },
   { cls: 'runtime_learn_days', label: 'Runtime learn window (days)' },
   { cls: 'cdd_base', label: 'Cooling degree-day base (°)' },
-  // Provisioned only when features.off_peak_entity is set; the entityExists
-  // filter hides the row everywhere else (item 7).
-  { cls: 'off_peak_offset', label: 'Off-peak comfort offset (°)' },
+  // (The off-peak comfort offset row left in 0.7.12 with the offset itself;
+  // the helper is deleted on the next Apply.)
   // Item 66: running-detection tunables - provisioned only when a zone has a
   // power sensor, hidden everywhere else by the same filter.
   { cls: 'run_power_w', label: 'Running · power above (W)' },
@@ -1566,9 +1565,9 @@ export class MzcsCard extends LitElement {
       })}
       ${this._holidayNotice ? html`<p class="unsavedhint">${this._holidayNotice}</p>` : nothing}
       <p class="muted" style="font-size:11px;margin:2px 0 6px;">
-        ${HOLIDAY_DEFAULT} = the rows of the weekday the holiday falls on, plus the comfort
-        offset (as before). Any other choice runs those rows exactly as written on a holiday,
-        with no offset. ${HOLIDAY_CUSTOM} gives the zone its own holiday rows, edited from the
+        ${HOLIDAY_DEFAULT} = the rows of the weekday the holiday falls on, unchanged. Any
+        other choice runs those rows on a holiday instead. Either way the rows run exactly as
+        written. ${HOLIDAY_CUSTOM} gives the zone its own holiday rows, edited from the
         schedule drawer.
       </p>
     `;
@@ -1772,9 +1771,8 @@ export class MzcsCard extends LitElement {
     }
     for (const cls of GLOBAL_WATCH) ids.push(globalEntityId(cls, p));
     for (const t of MANAGE_TUNABLES) ids.push(globalEntityId(t.cls, p));
-    // Item 7: the chip and the adjusted next-block line also read the user's
-    // own day entity (the pause helper is in GLOBAL_WATCH, the offset in
-    // MANAGE_TUNABLES).
+    // Item 7: the chip and the next-block line also read the user's own day
+    // entity (the pause helper is in GLOBAL_WATCH).
     const offPeak = resolveOffPeak(cfg.features);
     if (offPeak) ids.push(offPeak.entity);
     this._watchedIds = { key: memoKey, ids };
@@ -2406,7 +2404,7 @@ export class MzcsCard extends LitElement {
    */
   private _holidayInUse(zone: ZoneConfig): boolean {
     const op = this._offPeakState();
-    if (!op?.adjusting) return false;
+    if (!op?.active) return false;
     if (!holidayRowsInUse(this._holidaySource(zone))) return false;
     const week = this._holidayWeek;
     return !!week && currentBlockAt(week, new Date()) !== null;
@@ -2621,34 +2619,32 @@ export class MzcsCard extends LitElement {
 
   /**
    * Live off-peak status (item 7), or null when the feature is not configured.
-   * `adjusting` mirrors the engine's own condition - entity ON and not paused
-   * for today. The pause helper holds an ISO INSTANT (tz-safe absolute time);
-   * the engine derives "paused today" in the SERVER's local day, the chip in
-   * the browser's - a phone across midnight from the install can disagree on
-   * the label for a couple of hours, but the authoritative gate no longer
-   * pauses the wrong day (QA findings C4/E-L4).
+   * `active` mirrors the engine's own `op_day` - entity ON and not paused for
+   * today. The pause helper holds an ISO INSTANT (tz-safe absolute time); the
+   * engine derives "paused today" in the SERVER's local day, the chip in the
+   * browser's - a phone across midnight from the install can disagree on the
+   * label for a couple of hours, but the authoritative gate no longer pauses
+   * the wrong day (QA findings C4/E-L4).
    */
-  private _offPeakState(): { on: boolean; paused: boolean; adjusting: boolean; offset: number } | null {
+  private _offPeakState(): { on: boolean; paused: boolean; active: boolean } | null {
     const op = resolveOffPeak(this._config?.features);
     if (!op || !this.hass) return null;
     const on = this.hass.states[op.entity]?.state === 'on';
     const pausedTs = Date.parse(this.hass.states[globalEntityId('off_peak_paused_on', this._prefix)]?.state ?? '');
     const paused = Number.isFinite(pausedTs) && new Date(pausedTs).toDateString() === new Date().toDateString();
-    const offRaw = Number(this.hass.states[globalEntityId('off_peak_offset', this._prefix)]?.state);
-    const offset = Number.isFinite(offRaw) ? offRaw : op.offsetSeed;
-    return { on, paused, adjusting: on && !paused, offset };
+    return { on, paused, active: on && !paused };
   }
 
   /** A wrong off-peak flag needs a same-day escape hatch (item 7 design
    * decision). Pausing writes the CURRENT INSTANT (ISO, absolute) into the
-   * pause helper; the engine skips the offset while that instant falls on its
-   * own local today. Resuming clears it. Expires at midnight on its own. */
+   * pause helper; the engine treats the day as normal while that instant
+   * falls on its own local today. Resuming clears it. Expires at midnight. */
   private async _toggleOffPeakPause(paused: boolean): Promise<void> {
     if (!this.hass) return;
     const id = globalEntityId('off_peak_paused_on', this._prefix);
     if (!entityExists(this.hass, id)) return; // not provisioned yet - Apply first
     // Item 63 (maintainer, 2026-09-07): pausing means "treat today as a normal
-    // day" for EVERY zone - holiday rows and the offset both drop until
+    // day" for EVERY zone - every zone goes back to its normal rows until
     // midnight - and it asks first, in case the chip was tapped by accident.
     // Resuming stays one tap.
     if (!paused && !this._confirmPause()) return;
@@ -2683,16 +2679,13 @@ export class MzcsCard extends LitElement {
       .filter((z) => z.name && holidayRowsInUse(this._holidaySource(z)))
       .map((z) => `${z.name} (following ${MzcsCard._describeSource(this._holidaySource(z) ?? '')})`);
     const dayName = new Date().toLocaleDateString(undefined, { weekday: 'long' });
-    const back =
+    const body =
       following.length === 0
-        ? '.'
+        ? `Off-peak pauses for every zone until midnight. No zone is following holiday rows right now, so the thermostats keep their normal ${dayName} rows either way.`
         : following.length === 1
-          ? `, and ${following[0]} goes back to its normal ${dayName} rows.`
-          : `, and ${following.join(', ')} go back to their normal ${dayName} rows.`;
-    const msg =
-      `Treat today as a normal ${dayName}?\n\n` +
-      `Off-peak comfort pauses for every zone until midnight: the comfort offset is not applied${back}` +
-      `\n\nTap the chip again to resume.`;
+          ? `Off-peak pauses for every zone until midnight: ${following[0]} goes back to its normal ${dayName} rows.`
+          : `Off-peak pauses for every zone until midnight: ${following.join(', ')} go back to their normal ${dayName} rows.`;
+    const msg = `Treat today as a normal ${dayName}?\n\n${body}\n\nTap the chip again to resume.`;
     try {
       return window.confirm(msg);
     } catch {
@@ -3105,44 +3098,18 @@ export class MzcsCard extends LitElement {
       (this.hass.states[globalEntityId('season_select', this._prefix)]?.state ?? '') +
       (this._schedTarget === 'holiday' && this._holidayEditable(zone) ? ' · holiday rows' : '');
     // Item 63: on a holiday with holiday rows in use, the next block comes from
-    // the holiday week and carries NO offset - the engine's own rule.
+    // the holiday week. Whatever week is in force, the number shown is the
+    // number the engine writes: the comfort offset that used to shift it (and
+    // the preview arithmetic that mirrored it) went in 0.7.12.
     const editingHoliday = this._schedTarget === 'holiday' && this._holidayEditable(zone);
     const holInUse = !editingHoliday && this._holidayInUse(zone);
     const holSource = this._holidaySource(zone);
-    // Holiday rows are never offset - neither the ones in force nor the ones
-    // being edited in the drawer (the engine writes them as written).
-    const noOffset = holInUse || editingHoliday;
     const week = holInUse ? this._holidayWeek : this._schedWeek;
     const next = week ? nextBlockAfter(week, new Date()) : null;
     const nextTemp = next ? (next.cool_temp ?? next.heat_temp) : null;
-    // Item 7: while off-peak is active the engine applies an adjusted setpoint,
-    // so the next-block text shows the ADJUSTED number - otherwise the card
-    // displays the schedule's raw value while the thermostat sits offset° away
-    // from it, which reads as a bug (spec §6). Direction mirrors the engine's
-    // single-target rule: the cool side moves down, a heat-only block moves up.
     const offPeak = this._offPeakState();
-    // Adjust the displayed target only when the next block lands TODAY - the
-    // day entity's current state says nothing about tomorrow's blocks, and
-    // showing tomorrow's number adjusted recreates the exact card-vs-
-    // thermostat mismatch this display exists to prevent (QA finding 6).
-    const now = new Date();
-    const nextIsToday =
-      next?.minutesUntil != null && next.minutesUntil < 1440 - (now.getHours() * 60 + now.getMinutes());
-    // heat_cool blocks get the engine's deadband-CAPPED adjustment (hc_adj):
-    // the offset can never shrink the range below a 2-degree gap, so the
-    // preview must not show a number the engine will not write (0.7.7 review).
-    const previewOffset =
-      next && offPeak && next.cool_temp != null && next.heat_temp != null
-        ? Math.max(0, Math.min(offPeak.offset, (next.cool_temp - next.heat_temp - 2) / 2))
-        : (offPeak?.offset ?? 0);
-    const shownTemp =
-      next && nextTemp != null && offPeak?.adjusting && nextIsToday && !noOffset
-        ? next.cool_temp != null
-          ? nextTemp - previewOffset
-          : nextTemp + previewOffset
-        : nextTemp;
     const nextLine = next
-      ? `Next · ${fmtTime(next.time)} ${next.name}${shownTemp != null ? ` → ${shownTemp}°` : ''}`
+      ? `Next · ${fmtTime(next.time)} ${next.name}${nextTemp != null ? ` → ${nextTemp}°` : ''}`
       : 'Schedule';
     // Drafts outlive the drawer being collapsed, and a collapsed row that looks
     // identical to a saved schedule is how someone comes back believing their
@@ -3171,7 +3138,7 @@ export class MzcsCard extends LitElement {
                   ? 'Off-peak is paused for today - tap to resume'
                   : holInUse
                     ? `Off-peak day: following ${MzcsCard._describeSource(holSource ?? '')} - tap to run today as a normal day`
-                    : `Off-peak day: comfort offset ${offPeak.offset}° is applied - tap to pause for today`}
+                    : 'Off-peak day: this zone keeps its normal rows - tap to treat today as a normal day for every zone'}
                 @click=${(e: Event) => {
                   e.stopPropagation();
                   void this._toggleOffPeakPause(offPeak.paused);
@@ -3298,10 +3265,10 @@ export class MzcsCard extends LitElement {
             ? html`<p class="muted" style="font-size:11px;margin:0 0 6px;">
                 ${this._holidayInUse(zone)
                   ? html`Today is an off-peak holiday, so this zone is running its
-                      <b>${holSourceLabel}</b> below, as written (no offset) - not the rows for
+                      <b>${holSourceLabel}</b> below, as written - not the rows for
                       ${new Date().toLocaleDateString(undefined, { weekday: 'long' })}.`
-                  : html`On off-peak holidays this zone follows its ${holSourceLabel}, as written
-                      (no offset).`}
+                  : html`On off-peak holidays this zone follows its ${holSourceLabel}, as
+                      written.`}
               </p>`
             : nothing}
         <div class="chips granchips">

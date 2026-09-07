@@ -137,14 +137,17 @@ export function automationSignatures(
 }
 
 /**
- * Seam 1 - the applied-setpoint step. Every feature that adjusts what the
- * engine writes (off-peak comfort now, any future contributor) plugs in HERE,
- * never as its own template branch: one place computes the applied values, so
- * two features can never fight over the same setpoint.
+ * Seam 1 - the applied-setpoint step. Any feature that adjusts what the
+ * engine writes plugs in HERE, never as its own template branch: one place
+ * computes the applied values, so two features can never fight over the same
+ * setpoint. Nothing adjusts today: the off-peak comfort OFFSET was retired in
+ * 0.7.12 (maintainer, 2026-09-07: the holiday source picks WHICH rows run on
+ * an off-peak day, and they run as written - no offset on top, for any
+ * choice). The seam stays because it is where such a feature would go.
  *
- * With no adjustment feature configured, `step` is null and every expression
- * is the legacy `blk_*` string VERBATIM - the default engine output must stay
- * byte-identical (pinned by the golden/signature tests).
+ * Every expression is the legacy `blk_*` string VERBATIM on every install -
+ * the default engine output must stay byte-identical (pinned by the
+ * golden/signature tests).
  */
 interface AdjustmentSeam {
   /** Item 63: the schedule-resolution step BEFORE the block read (off-peak
@@ -164,11 +167,12 @@ interface AdjustmentSeam {
 }
 
 /**
- * The marker's content expression, shared by the legacy seam and the off-peak
- * seam (which appends the applied adjustment). Every field that changes what
- * the engine WRITES is in it, so a block whose content changed re-applies at
- * the next trigger while a manual thermostat change (which touches none of
- * these) still holds until the next block.
+ * The marker's content expression, the same on every install. Every field
+ * that changes what the engine WRITES is in it, so a block whose content
+ * changed re-applies at the next trigger while a manual thermostat change
+ * (which touches none of these) still holds until the next block. Off-peak
+ * installs carried an `|op<adj>` suffix until 0.7.12; a holiday block differs
+ * by content, so nothing is lost without it.
  */
 const MARKER_BASE = "season ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat";
 const MARKER_BASE_EXPR = `{{ ${MARKER_BASE} }}`;
@@ -196,9 +200,12 @@ function cleanEntity(id: string | null): string {
  *             schedule falls back to the normal rows rather than holding;
  *   sched   - the schedule the block read uses.
  *
- * On a holiday-rows day the OFFSET is not applied (maintainer decision
- * 2026-09-07: the chosen rows run as written); a zone left on the default
- * keeps its normal rows plus the offset, exactly as before this feature.
+ * Whatever `sched` resolves to runs AS WRITTEN (maintainer decision
+ * 2026-09-07, completed in 0.7.12 when the comfort offset was retired): a
+ * zone on the default keeps its normal rows, any other choice runs the
+ * holiday twin, and nothing is shifted on top. The strings here are shared
+ * with the steering automation and pinned - the retirement changed none of
+ * them, so steering signatures did not move.
  */
 export function holidayResolutionStep(prefix: string, entity: string, pausedHelper: string): Record<string, unknown> {
   return {
@@ -240,49 +247,19 @@ function adjustmentSeam(prefix: string, offPeakEntity: string | null): Adjustmen
   // hand-edited entity id would terminate the Jinja string literal.
   const entity = cleanEntity(offPeakEntity);
   if (!entity) return legacy;
-  const offsetHelper = globalEntityId('off_peak_offset', prefix);
   const pausedHelper = globalEntityId('off_peak_paused_on', prefix);
+  // Off-peak installs differ from the legacy seam ONLY in resolving which
+  // schedule the block read uses (item 63). The setpoints, the marker and the
+  // record step are the legacy strings: the comfort offset that used to be
+  // applied here (`adj` / `hc_adj` / `app_*`, marker suffix `|op<adj>`) was
+  // retired in 0.7.12. The day entity and the pause helper still gate the
+  // holiday resolution; a missing/unavailable entity reads as a normal day.
+  // The pause helper holds an ISO INSTANT written by the card; the engine
+  // derives "paused today" in ITS OWN local day (QA findings C4/E-L4).
   return {
+    ...legacy,
     resolve: holidayResolutionStep(prefix, entity, pausedHelper),
     schedExpr: 'sched',
-    // `adj` is 0 unless the day entity is ON and today is not paused, so a
-    // missing/unavailable/deleted entity or offset helper fails safe to the
-    // written schedule (spec test 4; the helper fallback is float(0), NOT the
-    // seed - QA finding E7). The pause helper holds an ISO INSTANT written by
-    // the card; the engine derives "paused today" in ITS OWN local day, so a
-    // browser in another timezone cannot desynchronize pause from apply (QA
-    // findings C4/E-L4). It still expires at midnight with no reset
-    // automation.
-    // NO absolute clamp on the adjusted values, deliberately: the offset is
-    // hard-bounded 0-10 by the provisioned helper, and both candidate clamp
-    // sources are provably wrong on real hardware (a mini-split reports
-    // min/max_temp as CELSIUS bounds against Fahrenheit setpoints - measured
-    // live; fixed degree literals break Celsius installs the other way).
-    // There IS a relative guard: `hc_adj` caps the heat_cool adjustment so the
-    // band never shrinks below a 2-degree deadband (the card editor's own
-    // minimum gap) - without it a card-legal 72/70 block plus the default
-    // offset 2 commands an INVERTED range to real hardware (QA finding E1,
-    // found independently by two reviewers).
-    step: {
-      alias: 'Compute the applied setpoints (off-peak comfort)',
-      variables: {
-        // Item 63: `op_day` is the same day gate as before, resolved once in
-        // the step above; `not hol` = no offset while holiday rows are in use.
-        adj: `{{ (states('${offsetHelper}') | float(0)) if op_day and not hol else 0 }}`,
-        hc_adj: `{{ [ adj, [ ((blk_cool | float(0)) - (blk_heat | float(0)) - 2) / 2, 0 ] | max ] | min if blk_cool is not none and blk_heat is not none else adj }}`,
-        app_cool: `{{ (blk_cool | float(0)) - adj if blk_cool is not none else none }}`,
-        app_heat: `{{ (blk_heat | float(0)) + adj if blk_heat is not none else none }}`,
-        app_hi: `{{ (blk_cool | float(0)) - hc_adj if blk_cool is not none else none }}`,
-        app_lo: `{{ (blk_heat | float(0)) + hc_adj if blk_heat is not none else none }}`,
-        mark: `{{ ${MARKER_BASE} ~ '|op' ~ adj }}`,
-      },
-    },
-    coolExpr: '{{ app_hi }}',
-    heatExpr: '{{ app_lo }}',
-    singleExpr: '{{ app_heat if blk_mode == \'heat\' else (app_cool if blk_cool is not none else app_heat) }}',
-    // The marker carries the applied adjustment, so an off-peak flip OR an
-    // offset tune re-applies within one 15-minute safety tick (spec §5).
-    markerExpr: 'mark',
   };
 }
 
@@ -341,15 +318,14 @@ export function engineAutomation(
   // schedule key through an explicit name->key map, falling back to lowercase
   // for pre-rename installs where key == lower(name).
   const seasonMap = seasonMapExpr(seasons);
-  // The first sentence has always been emitted on EVERY install (the legacy
-  // seam's step is truthy) - it is part of the pinned default description, so
-  // it must stay. Only the item-63 clause is off-peak-only.
-  const offPeakSentence = seam.step
-    ? ' On off-peak days (per the configured entity) applied setpoints shift toward comfort by the off-peak offset helper.' +
-      (seam.resolve
-        ? ' A zone whose holiday-source select is not "Weekday rows" follows its holiday schedule as written instead, with no offset.'
-        : '')
-    : '';
+  // The legacy sentence has been emitted on EVERY install since 0.7.5 and is
+  // part of the pinned default description, so installs WITHOUT off-peak keep
+  // it verbatim (it describes nothing they have; retire it at the next
+  // intentional default move, never on its own). Off-peak installs, whose
+  // signature moves in 0.7.12 anyway, get the sentence that is true.
+  const offPeakSentence = seam.resolve
+    ? ' On off-peak days (per the configured entity) each zone follows the rows its holiday-source select names, as written: "Weekday rows" keeps its normal rows, any other choice runs its holiday schedule. Nothing is offset.'
+    : ' On off-peak days (per the configured entity) applied setpoints shift toward comfort by the off-peak offset helper.';
   const steeringSentence = steering
     ? ' Comfort steering owns a zone while its room-override timer is active; this engine skips it until the steering automation reverts.'
     : '';
@@ -437,19 +413,11 @@ export function engineAutomation(
                         "not (is_state(repeat.item.override_timer, 'active') and blk_mode == 'cool' and is_state(repeat.item.climate, 'cool'))",
                       ]
                     : []),
-                  // Item 65 (off-peak installs, where the marker carries an
-                  // adjustment part): a thermostat somebody switched OFF by
-                  // hand keeps holding when ONLY the `|op` part of the marker
-                  // changed (an off-peak flip, a pause/resume, an offset tune)
-                  // - the block itself is unchanged, so nothing has "moved on".
-                  // A real block transition (season, name, mode or setpoints)
-                  // still re-asserts, which is the documented hold rule. Live
-                  // 2026-09-07: a filter-clean OFF was undone by a resume.
-                  ...(seam.resolve
-                    ? [
-                        "not (is_state(repeat.item.climate, 'off') and blk_mode != 'off' and states(repeat.item.marker).rsplit('|op', 1)[0] == mark.rsplit('|op', 1)[0])",
-                      ]
-                    : []),
+                  // Item 65's hold term ("a hand OFF survives a marker change
+                  // in the |op part only") left with the |op part in 0.7.12:
+                  // the marker is now pure block content on every install, so
+                  // the `mark != states(marker)` term above already holds a
+                  // hand OFF until the block itself changes.
                   // Item 44: a configured guard entity holds the zone while it
                   // is on. Rows without a guard have no key, so the term is
                   // vacuously true for them; emitted only when some zone has

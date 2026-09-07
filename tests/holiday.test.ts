@@ -18,9 +18,9 @@ import type { TimeRange } from '../src/lib/schedule-ranges';
  * Item 63 - which rows an off-peak holiday follows, per zone.
  *
  * Maintainer decisions (2026-09-07): per zone, never global; the chosen rows
- * run AS WRITTEN (no offset on top); a zone left on the default keeps its
- * normal rows plus the offset exactly as before; the pause chip means "treat
- * today as a normal day" for both. The engine can only read a schedule
+ * run AS WRITTEN; a zone left on the default keeps its normal rows (since
+ * 0.7.12 with nothing added - the comfort offset is retired); the pause chip
+ * means "treat today as a normal day". The engine can only read a schedule
  * entity's current block, so every non-default choice is a real schedule
  * entity the card keeps in sync (or the user edits, for Custom).
  */
@@ -250,12 +250,10 @@ describe('item 63: the engine resolves the schedule per zone on off-peak install
     ]);
   });
 
-  it('the offset is withheld while holiday rows are in use: adj gates on op_day AND not hol', () => {
+  it('nothing is offset (0.7.12): the engine has no adjustment step and no adj variable', () => {
     const eng = allPayloads(canonicalInput(OFF_PEAK))['climate_mzcs_engine'] as Node;
-    const step = zoneSeq(eng).find((s) => String(s.alias).startsWith('Compute the applied setpoints')) as Node;
-    expect((step.variables as Node).adj).toBe(
-      "{{ (states('input_number.climate_off_peak_offset') | float(0)) if op_day and not hol else 0 }}",
-    );
+    expect(zoneSeq(eng).find((s) => String(s.alias).startsWith('Compute the applied setpoints'))).toBeUndefined();
+    expect(JSON.stringify(eng)).not.toContain('adj');
   });
 
   it('holiday schedule transitions fire the engine: the schedule trigger lists the twins after the season schedules', () => {
@@ -277,15 +275,15 @@ describe('item 63: the engine resolves the schedule per zone on off-peak install
     ]);
   });
 
-  it('the skip gate gains nothing from 63 (only the item-65 hold term rides the off-peak path) and the marker expression is unchanged', () => {
+  it('the skip gate and the marker are the DEFAULT strings on an off-peak install (no hold term, no |op part, 0.7.12)', () => {
     const eng = allPayloads(canonicalInput(OFF_PEAK))['climate_mzcs_engine'] as Node;
     const gate = zoneSeq(eng).find((s) => String(s.alias).startsWith('Skip when zone disabled')) as Node;
     expect(gate.value_template).toBe(
-      "{{ is_state(repeat.item.enabled, 'on') and blk is not none and states(repeat.item.climate) not in ['unavailable', 'unknown'] and mark != states(repeat.item.marker) and state_attr(repeat.item.climate, 'preset_mode') != 'eco' and not (is_state(repeat.item.climate, 'off') and blk_mode != 'off' and states(repeat.item.marker).rsplit('|op', 1)[0] == mark.rsplit('|op', 1)[0]) }}",
+      "{{ is_state(repeat.item.enabled, 'on') and blk is not none and states(repeat.item.climate) not in ['unavailable', 'unknown'] and mark != states(repeat.item.marker) and state_attr(repeat.item.climate, 'preset_mode') != 'eco' }}",
     );
-    const step = zoneSeq(eng).find((s) => String(s.alias).startsWith('Compute the applied setpoints')) as Node;
+    const step = zoneSeq(eng).find((s) => String(s.alias) === 'Compute the applied-block marker') as Node;
     expect((step.variables as Node).mark).toBe(
-      "{{ season ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat ~ '|op' ~ adj }}",
+      "{{ season ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat }}",
     );
   });
 

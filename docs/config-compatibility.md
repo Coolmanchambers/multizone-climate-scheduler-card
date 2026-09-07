@@ -102,7 +102,7 @@ One row per config shape that has ever changed. Add a row and a compat test in t
 | `zones[].room_sensors[].last_seen` | absent (pre-0.7.4) | optional timestamp entity id | `normalizeRoomSensors` (junk stripped silently) |
 | `display` | absent (pre-0.7.4) | `{ last_seen, ageing_minutes, stale_hours }` | `resolveDisplay` |
 | `features.off_peak_entity` | absent (pre-0.7.5) | optional entity id; absent/blank = feature off | `resolveOffPeak` |
-| `features.off_peak_offset` | absent (pre-0.7.5) | optional helper SEED (default 2, clamped 0-10) | `resolveOffPeak` |
+| `features.off_peak_offset` | absent (pre-0.7.5); 0.7.5 - 0.7.11 optional helper SEED | **ignored since 0.7.12** (the comfort offset is retired); accepted, provisions identically to a config without it; the editor drops it on the next edit of the day entity | `resolveOffPeak` (does not read it) |
 | `features.steering` | absent (pre-0.7.5) | optional boolean; only `true` enables | `provisionInputFromConfig` (strict `=== true`) |
 | `zones[].power_entity` | absent (pre-0.7.7) | optional power sensor id; running-sensor CREATION meta only, never compared | `provisionInputFromConfig` (trimmed; blank = absent) |
 | `units` | absent (pre-0.7.10) | optional `F` \| `C`; absent = `F` (never Home Assistant's unit system on its own); decides the degree-valued helper specs/seeds, the outdoor and room-temp sensor units, the learning fallback, the steering band and target | `resolveUnits` (junk = default) |

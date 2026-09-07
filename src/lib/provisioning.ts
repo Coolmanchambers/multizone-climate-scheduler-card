@@ -101,9 +101,8 @@ export interface ProvisionInput {
     fan_guard?: string;
     /** standby preset for the engine's stand-down gate (see MzcsCardConfig) */
     eco_preset?: string | false;
-    /** off-peak comfort day entity + offset seed (item 7, see MzcsCardConfig) */
+    /** off-peak day entity (item 7, see MzcsCardConfig) */
     off_peak_entity?: string;
-    off_peak_offset?: number;
     /** Item 66: trend window seed in minutes (creation-only meta of the trend helper) */
     run_trend_minutes?: number;
   };
@@ -602,24 +601,10 @@ export function buildDesired(input: ProvisionInput): DesiredObject[] {
   }
   const offPeak = resolveOffPeak(input.features);
   if (offPeak) {
-    out.push({
-      id: globalEntityId('off_peak_offset', p),
-      kind: 'helper',
-      spec:
-        input.units === 'C'
-          ? { name: `${label} off peak offset`, min: 0, max: 5, step: 1, unit: '°C' }
-          : { name: `${label} off peak offset`, min: 0, max: 10, step: 1, unit: '°F' },
-      // Celsius: the configured value clamped into 0-5, else 1 (the 2 the
-      // resolver defaults to is a Fahrenheit number).
-      meta: {
-        seed:
-          input.units === 'C'
-            ? typeof input.features.off_peak_offset === 'number' && Number.isFinite(input.features.off_peak_offset)
-              ? Math.round(Math.min(5, Math.max(0, input.features.off_peak_offset)))
-              : 1
-            : offPeak.offsetSeed,
-      },
-    });
+    // 0.7.12: the comfort offset helper (`off_peak_offset`) is no longer
+    // desired. On an install that has it, the next Apply plans its Delete
+    // (managed + pristine, snapshot-logged) - the class stays in naming.ts so
+    // the registry reader still recognises it as ours.
     out.push({
       id: globalEntityId('off_peak_paused_on', p),
       kind: 'helper',
@@ -875,7 +860,6 @@ export function provisionInputFromConfig(
       fan_guard?: string;
       eco_preset?: string | false;
       off_peak_entity?: string;
-      off_peak_offset?: number;
       steering?: boolean;
       run_trend_minutes?: number;
     };
@@ -915,7 +899,6 @@ export function provisionInputFromConfig(
       fan_guard: config.features?.fan_guard,
       eco_preset: config.features?.eco_preset,
       off_peak_entity: config.features?.off_peak_entity,
-      off_peak_offset: config.features?.off_peak_offset,
       ...(resolveTrendMinutes(config.features?.run_trend_minutes) !== null
         ? { run_trend_minutes: resolveTrendMinutes(config.features?.run_trend_minutes)! }
         : {}),

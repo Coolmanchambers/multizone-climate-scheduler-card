@@ -682,7 +682,7 @@ describe('reserved slugs (item 43): editor-prevented, message-only at the bounda
   });
 });
 
-describe('registry row: features.off_peak_entity / off_peak_offset (absent -> feature off, added 0.7.5)', () => {
+describe('registry row: features.off_peak_entity (absent -> feature off, added 0.7.5; off_peak_offset ignored since 0.7.12)', () => {
   it('(a) a config without the keys resolves to feature-off, and junk shapes stay off', () => {
     expect(resolveOffPeak(undefined)).toBeNull();
     expect(resolveOffPeak({})).toBeNull();
@@ -690,22 +690,19 @@ describe('registry row: features.off_peak_entity / off_peak_offset (absent -> fe
     expect(resolveOffPeak({ off_peak_entity: 123 as unknown as string })).toBeNull();
   });
 
-  it('(a) the offset is a clamped seed with default 2', () => {
-    const e = { off_peak_entity: 'binary_sensor.off_peak_today' };
-    expect(resolveOffPeak(e)).toEqual({ entity: 'binary_sensor.off_peak_today', offsetSeed: 2 });
-    expect(resolveOffPeak({ ...e, off_peak_offset: 5 })!.offsetSeed).toBe(5);
-    // Out-of-range seeds clamp into the helper's own 0-10 bounds so the
-    // creation-time input_number.set_value cannot fail.
-    expect(resolveOffPeak({ ...e, off_peak_offset: 99 })!.offsetSeed).toBe(10);
-    expect(resolveOffPeak({ ...e, off_peak_offset: -3 })!.offsetSeed).toBe(0);
-    expect(resolveOffPeak({ ...e, off_peak_offset: NaN })!.offsetSeed).toBe(2);
+  it('(a) resolves to the trimmed entity and nothing else; a leftover off_peak_offset key is ignored', () => {
+    const e = { off_peak_entity: ' binary_sensor.off_peak_today ' };
+    expect(resolveOffPeak(e)).toEqual({ entity: 'binary_sensor.off_peak_today' });
+    for (const stale of [5, 99, -3, NaN, 'x']) {
+      expect(resolveOffPeak({ ...e, off_peak_offset: stale } as typeof e)).toEqual({ entity: 'binary_sensor.off_peak_today' });
+    }
   });
 
   it('(b)(c) a config without the keys provisions identically to one with an empty features block, through the real config path', () => {
     expectSameProvisioning(viaConfig(baseConfig()), viaConfig({ ...baseConfig(), features: {} }));
   });
 
-  it('configuring the entity adds EXACTLY the two off-peak helpers plus the item-63 holiday objects, and re-signs only the engine', () => {
+  it('configuring the entity adds EXACTLY the pause helper plus the item-63 holiday objects, and re-signs only the engine', () => {
     const off = viaConfig(baseConfig());
     const on = viaConfig({
       ...baseConfig(),
@@ -720,7 +717,6 @@ describe('registry row: features.off_peak_entity / off_peak_offset (absent -> fe
     const seasons = on.seasons.map((s) => s.key);
     expect(added.sort()).toEqual(
       [
-        'input_number.climate_off_peak_offset',
         'input_text.climate_off_peak_paused_on',
         ...zones.map((z) => `input_select.climate_${z}_holiday_source`),
         ...zones.flatMap((z) => seasons.map((k) => `schedule.climate_${z}_${k}_holiday`)),
@@ -772,11 +768,12 @@ describe('registry row: features.steering (absent -> off, generator landed 0.7.5
   });
 });
 
-describe('QA round-5: offset seed rounds to the helper step', () => {
-  it('a fractional off_peak_offset seeds a step-aligned value', () => {
-    const e = { off_peak_entity: 'binary_sensor.off_peak_today' };
-    expect(resolveOffPeak({ ...e, off_peak_offset: 2.5 })!.offsetSeed).toBe(3);
-    expect(resolveOffPeak({ ...e, off_peak_offset: 9.9 })!.offsetSeed).toBe(10);
+describe('registry row: features.off_peak_offset (0.7.5 - 0.7.11 helper seed; IGNORED since 0.7.12)', () => {
+  it('(b)(c) a config that still carries the key provisions identically to one without it, through the real config path', () => {
+    const on = { ...baseConfig(), features: { off_peak_entity: 'binary_sensor.off_peak_today' } };
+    const stale = { ...on, features: { ...on.features, off_peak_offset: 2.5 } } as unknown as MzcsCardConfig;
+    expectSameProvisioning(viaConfig(on), viaConfig(stale));
+    expect(buildDesired(viaConfig(stale)).map((o) => o.id)).not.toContain('input_number.climate_off_peak_offset');
   });
 });
 

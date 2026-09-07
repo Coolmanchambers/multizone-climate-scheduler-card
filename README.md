@@ -144,7 +144,7 @@ nothing reads them today.
 **Automations:** the schedule engine, one fan-timer automation per zone, nightly runtime
 learning, the runtime anomaly alert, and an engine watchdog.
 
-**Only with a feature enabled:** off-peak comfort adds its offset and pause helpers, plus -
+**Only with a feature enabled:** off-peak holidays add a pause helper, plus -
 per zone - a "holiday source" selector and, per zone and season, a holiday schedule (see
 [Which rows a holiday follows](#which-rows-a-holiday-follows)); comfort steering adds, per zone, a target-room selector, an override timer, a target
 temperature, and a sensor schedule, plus four global tunables and the steering automation.
@@ -368,16 +368,21 @@ device itself. The editor shows this warning when you untick it.
   <img src="docs/controls.png" alt="The controls expander showing Heat, Cool, Heat-Cool, Off and Eco buttons plus fan timer chips" width="420">
 </p>
 
-### Off-peak comfort
+### Off-peak holidays
 
-On days that cost less to run - typically weekends, plus utility holidays - you can prefer
-comfort over economy without touching your schedule. Point `features.off_peak_entity` (editor:
-**Off-peak comfort**) at a switch or binary sensor that is **ON when today is off-peak**. While
-it is on, the engine applies each block moved toward comfort by the offset: cooling setpoints
-lower, heating setpoints higher, `heat_cool` moved on both sides (capped so a 2° gap survives), `off` blocks untouched. The card
-shows an **Off-peak** chip next to the next-block line and the next-block temperature reflects
-the adjusted target. If the flag is wrong for a day (a holiday your utility does not observe),
-tap the chip to **pause off-peak for today** - it resumes by itself at midnight.
+On days that cost less to run - typically weekends, plus utility holidays - the house is
+usually occupied like a weekend, and a holiday Monday should not run your Monday rows. Point
+`features.off_peak_entity` (editor: **Off-peak day entity**) at a switch or binary sensor that
+is **ON when today is off-peak**. While it is on, each zone runs the rows its own **On
+off-peak holidays, follow** setting names (see [Which rows a holiday follows](#which-rows-a-holiday-follows)),
+exactly as written. The card shows an **Off-peak** chip under the next-block line. If the flag
+is wrong for a day (a holiday your utility does not observe), tap the chip to **treat today as
+a normal day** - it resumes by itself at midnight.
+
+> Until 0.7.11 this feature also shifted every setpoint toward comfort by an "off-peak
+> offset" helper. That offset is gone in 0.7.12: the rows you pick are the whole answer, and
+> they run as written. An install that has the old `input_number.<prefix>_off_peak_offset`
+> helper sees it planned for deletion on the next Apply.
 
 The card deliberately consumes ONE boolean and never reads calendars itself, so all the day
 judgement stays in an entity you own and can extend. The recommended recipe is two helpers:
@@ -398,33 +403,29 @@ judgement stays in an entity you own and can extend. The recommended recipe is t
    during its all-day events, so it works as the day flag on its own. A utility with seasonal windows can extend the same template - which is exactly why
    the logic belongs to you, and any existing peak/off-peak automation can drive it on day one.
 
-The offset itself lives in a provisioned helper (default 2°, range 0-10) on the settings
-**Tuning** tab, so you can tune it any time without re-provisioning. The engine fails safe: if
-the entity is missing or unavailable, the schedule applies exactly as written. On heat_cool
-blocks the adjustment is capped so at least a 2° gap always survives between the two setpoints.
+The engine fails safe: if the entity is missing or unavailable, today is a normal day and the
+schedule applies exactly as written.
 
-One nuance to the "manual changes hold until the next block" rule on off-peak installs: an
-off-peak flip (or an offset tune) mid-block re-applies the schedule within 15 minutes, which
-also releases a manual hold made during that block. That is the trade that makes a holiday
-comfortable from its first block.
+One nuance to the "manual changes hold until the next block" rule: an off-peak flip mid-block
+changes which block is in force for a zone that follows holiday rows, and a changed block
+re-applies within 15 minutes - which also releases a manual hold made during that block, the
+same as any block transition. A zone on **Weekday rows** sees no change from the flip.
 
 #### Which rows a holiday follows
 
 By default an off-peak day runs the rows of the weekday it falls on (a holiday Monday runs
-your Monday rows) with the comfort offset applied. Often that is not what you want: on a
-holiday the house is occupied like a weekend, and the rows you already wrote for Saturday
-are the right ones. So each zone has its own **On off-peak holidays, follow** setting on the
-settings **Zones** tab:
+your Monday rows). Often that is not what you want: on a holiday the house is occupied like a
+weekend, and the rows you already wrote for Saturday are the right ones. So each zone has its
+own **On off-peak holidays, follow** setting on the settings **Zones** tab:
 
 | Choice | On an off-peak day the zone runs |
 |---|---|
-| **Weekday rows** (default) | The rows of the day it is, plus the comfort offset - exactly as before |
-| **Weekend rows** | Your Saturday rows (the weekend set on a weekday/weekend schedule), as written |
-| **Monday … Sunday** | That day's rows, as written |
+| **Weekday rows** (default) | The rows of the day it is - nothing changes |
+| **Weekend rows** | Your Saturday rows (the weekend set on a weekday/weekend schedule) |
+| **Monday … Sunday** | That day's rows |
 | **Custom** | Its own holiday rows, which you edit from the schedule drawer |
 
-Every choice except the default runs the chosen rows **as written - the comfort offset is
-not added on top**. The card keeps a holiday copy of the chosen rows per zone and season
+Whatever you choose runs **as written**. The card keeps a holiday copy of the chosen rows per zone and season
 (you will see it in the dry-run as `schedule.<prefix>_<zone>_<season>_holiday`) and re-syncs
 it whenever you save the schedule, change the setting, or open the Zones tab; the engine
 reads that copy on an off-peak day. With **Custom** the copy is yours: the schedule drawer
@@ -440,7 +441,7 @@ the rest of the feature's objects on the next Apply (their rows are written to t
 
 On a holiday the next-block line comes from the holiday rows and the chip reads
 **Off-peak · Weekend rows**. Tapping it means "treat today as a normal day" for every zone -
-the holiday rows and the offset both stop until midnight - so it asks you to confirm first.
+every zone goes back to its normal rows until midnight - so it asks you to confirm first.
 
 ### Running detection on power zones
 
@@ -646,9 +647,8 @@ features:
   eco_preset: away                    # optional: standby preset the engine
                                       # respects ('eco' default; false disables)
   off_peak_entity: binary_sensor.off_peak_today  # optional: ON = today is off-peak,
-                                      # schedule applies with extra comfort
-  off_peak_offset: 2                  # optional: degrees of extra comfort
-                                      # (initial value for the offset helper)
+                                      # each zone runs the rows its holiday
+                                      # setting names (Zones tab)
   steering: false                     # optional: comfort steering (cool-only)
 display:                              # optional, presentation only
   last_seen: always                   # always | ageing | off
@@ -675,10 +675,9 @@ display:                              # optional, presentation only
 | `features.anomaly_alerts` | bool | `true` | Creates the evening runtime alert automation. |
 | `features.fan_guard` | string | — | A helper that suppresses fan-off while it is on. |
 | `features.eco_preset` | string \| `false` | `eco` | Standby preset the engine stands down for; `false` disables the gate. |
-| `units` | `F` \| `C` | `F` | Temperature units for the provisioned helpers and templates (deviation thresholds, cooling degree-day base, steering band and target, off-peak offset, outdoor and room-temp sensors, learning fallback). The default is °F, as every install before this option was; set `C` on a Celsius install (the settings panel hints when your Home Assistant is metric). Changing it on a provisioned install plans Updates on those helpers, and Home Assistant clamps their current values into the new ranges - re-check the Tuning tab afterwards. |
+| `units` | `F` \| `C` | `F` | Temperature units for the provisioned helpers and templates (deviation thresholds, cooling degree-day base, steering band and target, outdoor and room-temp sensors, learning fallback). The default is °F, as every install before this option was; set `C` on a Celsius install (the settings panel hints when your Home Assistant is metric). Changing it on a provisioned install plans Updates on those helpers, and Home Assistant clamps their current values into the new ranges - re-check the Tuning tab afterwards. |
 | `zones[].guard_entity` | string | — | Optional `input_boolean` or `binary_sensor`. While it is **on** the engine stands down for this zone and leaves the thermostat as it is; it resumes at its next trigger once the guard is off. For external writers that are not a thermostat preset - a demand-response bump, a presence flag. |
-| `features.off_peak_entity` | string | — | A `binary_sensor` or `input_boolean` that is **ON when today is off-peak**. While on, the engine applies each block moved toward comfort by the offset (cooling lower, heating higher; `off` blocks unchanged). Omit to keep the feature off. See [Off-peak comfort](#off-peak-comfort). |
-| `features.off_peak_offset` | number | `2` | Degrees of extra comfort, 0-10. This is the **initial value** for the provisioned offset helper - after Apply, tune the live value on the settings Tuning tab. |
+| `features.off_peak_entity` | string | — | A `binary_sensor` or `input_boolean` that is **ON when today is off-peak**. While on, each zone runs the rows its holiday setting names, as written. Omit to keep the feature off. See [Off-peak holidays](#off-peak-holidays). (`features.off_peak_offset`, the 0.7.5-0.7.11 comfort-offset seed, is ignored since 0.7.12 and can be deleted from the config.) |
 | `features.steering` | bool | `false` | Comfort steering (cool-only v1): tap a room to drive the zone until THAT room reaches a target, plus an optional room-by-time-of-day schedule. Adds per-zone helpers and a steering automation on the next Apply. See [Comfort steering](#comfort-steering). |
 | `display.last_seen` | enum | `always` | Age label on room rows that have a `last_seen` companion: `always`, `ageing` (only past the ageing threshold), or `off`. Rows without a companion never show one. |
 | `display.ageing_minutes` | number | `45` | Age at which the label turns amber (and appears, in `ageing` mode). |

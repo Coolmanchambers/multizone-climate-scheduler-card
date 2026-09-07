@@ -79,7 +79,8 @@ describe('item 51: Celsius installs', () => {
     expect(inv.get('input_number.climate_steer_min_setpoint')).toMatchObject({ spec: { min: 10, max: 27 }, meta: { seed: 20 } });
     expect(inv.get('input_number.climate_steer_max_setpoint')).toMatchObject({ spec: { min: 21, max: 35 }, meta: { seed: 29 } });
     expect(inv.get('input_number.climate_steer_max_offset')).toMatchObject({ spec: { min: 1, max: 6 }, meta: { seed: 3 } });
-    expect(inv.get('input_number.climate_off_peak_offset')).toMatchObject({ spec: { min: 0, max: 5, unit: '°C' }, meta: { seed: 1 } });
+    // 0.7.12: the off-peak offset helper is retired on every unit system.
+    expect(inv.has('input_number.climate_off_peak_offset')).toBe(false);
     // QA reviewer A, M1: the steer TARGET must follow the units too, or the
     // pilot's set_value is refused and the zone steers 3 °C warm.
     expect(inv.get('input_number.climate_zone_one_steer_target')).toMatchObject({ spec: { min: 10, max: 35, step: 1 } });

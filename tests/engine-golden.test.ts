@@ -112,13 +112,15 @@ const PINNED_VARIANTS: Record<string, Record<string, string>> = {
   // Item 7: the off-peak entity moves the engine ONLY; every other automation
   // must keep its default hash.
   // Item 63 moved the off-peak engine (holiday resolution step, holiday_source
-  // rows, holiday schedules in the trigger, adj gated on `not hol`): every
-  // off-peak install plans ONE engine Update in the release after 0.7.9.
-  'off-peak': { engine: 'd1969552', runtime_learning: '9060cb64', fan_timer_zone_one: '65a1805a' },
+  // rows, holiday schedules in the trigger) in 0.7.10, and 0.7.12 moved it
+  // again (the comfort offset retired: adjustment step, |op marker part and
+  // the item-65 hold term removed; description rewritten): every off-peak
+  // install plans ONE engine Update per release. Steering does not move.
+  'off-peak': { engine: '2639849e', runtime_learning: '9060cb64', fan_timer_zone_one: '65a1805a' },
   // Item 51: Celsius moves learning (cdd fallback 24) and, with steering, the steering band.
   'celsius': { engine: '65097179', runtime_learning: '708583be', fan_timer_zone_one: '65a1805a' },
   // Item 51: Celsius moves learning (cdd fallback 24) and, with steering, the steering band.
-  'celsius-steering-off-peak': { engine: '312178ea', steering: '315ce7c2', runtime_learning: '708583be', fan_timer_zone_one: '65a1805a' },
+  'celsius-steering-off-peak': { engine: '796636b6', steering: '315ce7c2', runtime_learning: '708583be', fan_timer_zone_one: '65a1805a' },
   // Item 44: a guard entity on one zone moves the engine ONLY; the rest keep
   // their default hashes.
   'guard-entity': { engine: '18849a7d', runtime_learning: '9060cb64', fan_timer_zone_one: '65a1805a' },
@@ -130,15 +132,11 @@ const PINNED_VARIANTS: Record<string, Record<string, string>> = {
     runtime_learning: '9060cb64',
     fan_timer_zone_one: '65a1805a',
   },
-  // The offset is a creation SEED read from a helper at runtime, so a custom
-  // value must produce the SAME engine as the plain off-peak variant - a
-  // config value leaking into the generator would show up here first.
-  'off-peak-custom-offset': { engine: 'd1969552' },
   // Item 63: with steering AND off-peak the steering automation reads the
   // resolved schedule too, so steering+off-peak installs plan a steering
   // Update as well; the rest keep their default hashes.
   'steering-off-peak': {
-    engine: '312178ea',
+    engine: '796636b6',
     steering: '93cb9f1c',
     runtime_learning: '9060cb64',
     fan_timer_zone_one: '65a1805a',

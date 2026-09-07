@@ -258,9 +258,9 @@ describe('item 38: every service call sends EXACTLY its expected data, in order'
         {
           action: 'climate.set_temperature',
           target: { entity_id: '{{ repeat.item.climate }}' },
-          data: offPeak
-            ? { target_temp_high: '{{ app_hi }}', target_temp_low: '{{ app_lo }}', hvac_mode: 'heat_cool' }
-            : { target_temp_high: '{{ blk_cool }}', target_temp_low: '{{ blk_heat }}', hvac_mode: 'heat_cool' },
+          // 0.7.12: the block's own values on EVERY install (the off-peak
+          // offset and its app_* expressions are retired).
+          data: { target_temp_high: '{{ blk_cool }}', target_temp_low: '{{ blk_heat }}', hvac_mode: 'heat_cool' },
         },
         { action: 'climate.set_hvac_mode', target: { entity_id: '{{ repeat.item.climate }}' }, data: { hvac_mode: 'off' } },
         // Item 62: mode first (when it differs), then the temperature ALONE.
@@ -269,39 +269,29 @@ describe('item 38: every service call sends EXACTLY its expected data, in order'
           action: 'climate.set_temperature',
           target: { entity_id: '{{ repeat.item.climate }}' },
           data: {
-            temperature: offPeak
-              ? "{{ app_heat if blk_mode == 'heat' else (app_cool if blk_cool is not none else app_heat) }}"
-              : "{{ blk_heat if blk_mode == 'heat' else (blk_cool if blk_cool is not none else blk_heat) }}",
+            temperature: "{{ blk_heat if blk_mode == 'heat' else (blk_cool if blk_cool is not none else blk_heat) }}",
           },
         },
         { action: 'input_text.set_value', target: { entity_id: '{{ repeat.item.marker }}' }, data: { value: '{{ mark }}' } },
       ]);
     });
 
-    it(`${r.name}: the engine's applied-setpoint step (off-peak seam) is exactly the reviewed expressions`, () => {
+    it(`${r.name}: the marker step is exactly the reviewed expression, and an off-peak install adds only the resolution step`, () => {
       const step = walk(payloads[`${p}_mzcs_engine`]!).find((n) => (n.variables as Node | undefined)?.mark)!;
+      // 0.7.12: the same marker on EVERY install - no |op suffix, no adj.
+      expect(step.variables).toEqual({ mark: "{{ season ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat }}" });
+      const resolve = walk(payloads[`${p}_mzcs_engine`]!).find((n) => n.alias === "Resolve today's schedule (off-peak holiday source)");
       if (!offPeak) {
-        expect(step.variables).toEqual({ mark: "{{ season ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat }}" });
+        expect(resolve).toBeUndefined();
         return;
       }
       const entity = String(input.features.off_peak_entity);
-      const offset = globalEntityId('off_peak_offset', p);
       const paused = globalEntityId('off_peak_paused_on', p);
       // Item 63: the day gate lives in the shared resolution step (pinned in
-      // holiday.test.ts); the offset is withheld while holiday rows are in use.
-      const resolve = walk(payloads[`${p}_mzcs_engine`]!).find((n) => n.alias === "Resolve today's schedule (off-peak holiday source)")!;
-      expect((resolve.variables as Node).op_day).toBe(
+      // holiday.test.ts).
+      expect((resolve!.variables as Node).op_day).toBe(
         `{{ is_state('${entity}', 'on') and ((states('${paused}') | as_datetime) is none or (states('${paused}') | as_datetime | as_local).date() != now().date()) }}`,
       );
-      expect(step.variables).toEqual({
-        adj: `{{ (states('${offset}') | float(0)) if op_day and not hol else 0 }}`,
-        hc_adj: '{{ [ adj, [ ((blk_cool | float(0)) - (blk_heat | float(0)) - 2) / 2, 0 ] | max ] | min if blk_cool is not none and blk_heat is not none else adj }}',
-        app_cool: '{{ (blk_cool | float(0)) - adj if blk_cool is not none else none }}',
-        app_heat: '{{ (blk_heat | float(0)) + adj if blk_heat is not none else none }}',
-        app_hi: '{{ (blk_cool | float(0)) - hc_adj if blk_cool is not none else none }}',
-        app_lo: '{{ (blk_heat | float(0)) + hc_adj if blk_heat is not none else none }}',
-        mark: "{{ season ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat ~ '|op' ~ adj }}",
-      });
     });
 
     it(`${r.name}: the watchdog and the alert only notify, with the reviewed text`, () => {

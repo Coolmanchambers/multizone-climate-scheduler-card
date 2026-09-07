@@ -41,7 +41,6 @@ const FULL: MzcsCardConfig = {
     fan_guard: 'input_boolean.fan_guard',
     eco_preset: 'away',
     off_peak_entity: 'binary_sensor.off_peak_today',
-    off_peak_offset: 4,
     steering: true,
   },
 };
@@ -86,7 +85,6 @@ describe('STANDING RULE: every editor-written key influences the Config tab', ()
     ['features.fan_guard', (c) => ({ ...c, features: { ...c.features, fan_guard: undefined } })],
     ['features.eco_preset', (c) => ({ ...c, features: { ...c.features, eco_preset: false } })],
     ['features.off_peak_entity', (c) => ({ ...c, features: { ...c.features, off_peak_entity: undefined } })],
-    ['features.off_peak_offset', (c) => ({ ...c, features: { ...c.features, off_peak_offset: 9 } })],
     ['features.steering', (c) => ({ ...c, features: { ...c.features, steering: undefined } })],
     ['display.last_seen', (c) => ({ ...c, display: { ...c.display, last_seen: 'off' } })],
     ['display.ageing_minutes', (c) => ({ ...c, display: { ...c.display, ageing_minutes: 90 } })],
@@ -117,9 +115,10 @@ describe('content rules', () => {
     );
   });
 
-  it('points the off-peak seed at the Tuning tab (the seed-vs-live confusion)', () => {
-    expect(flat(FULL)).toContain('offset seed 4');
-    expect(flat(FULL)).toContain('Tuning tab');
+  it('points off-peak at the Zones tab, where the per-zone holiday source lives (0.7.12: no offset seed to explain)', () => {
+    expect(flat(FULL)).toContain('Off-peak holidays');
+    expect(flat(FULL)).toContain('Zones tab');
+    expect(flat(FULL)).not.toContain('offset');
   });
 
   it('lists room sensors with their labels and last-seen presence', () => {

@@ -124,11 +124,9 @@ export function configSummary(raw: MzcsCardConfig): SummaryGroup[] {
       value: eco === null ? 'Off - HA owns standby' : `'${eco}'${f.eco_preset === undefined ? ' (default)' : ''}`,
     },
     {
-      label: 'Off-peak comfort',
+      label: 'Off-peak holidays',
       value: offPeak ? offPeak.entity : 'Off',
-      ...(offPeak
-        ? { detail: `offset seed ${offPeak.offsetSeed}° - the LIVE offset is on the Tuning tab` }
-        : {}),
+      ...(offPeak ? { detail: 'which rows each zone follows is on the Zones tab' } : {}),
     },
     { label: 'Comfort steering', value: onOff(f.steering === true) },
     {

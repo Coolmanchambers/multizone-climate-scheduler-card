@@ -4,6 +4,33 @@ All notable changes to the Multi-Zone Climate Scheduler Card are documented here
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.7.12] - 2026-09-07
+
+### Removed
+- **The off-peak comfort offset.** Since 0.7.10 each zone picks which rows an off-peak
+  holiday runs, and those rows run as written; the offset that shifted every setpoint toward
+  comfort on top of that was left over from before the setting existed and only ever applied
+  to zones on "Weekday rows". It is gone everywhere: the engine applies the resolved block's
+  own values on every install, the "Off-peak comfort offset" row leaves the Tuning tab, the
+  "Comfort offset" field leaves the card editor, and `features.off_peak_offset` is ignored
+  (delete it from your config when convenient; the editor drops it on the next edit of the
+  day entity). The provisioned `input_number.<prefix>_off_peak_offset` helper is no longer
+  managed content: the next Apply plans its deletion, snapshot-logged like every delete.
+- The engine's hand-OFF hold term from 0.7.10 (item 65) went with the offset: the marker is
+  pure block content again on every install, so a thermostat switched off by hand holds until
+  the block itself changes, with nothing else able to perturb the marker.
+
+### Changed
+- **Declared signature moves:** every install with `features.off_peak_entity` plans ONE
+  engine Update and ONE Delete on its next dry-run. Installs without off-peak are
+  byte-identical. After the Update each enabled zone re-writes its current block once (its
+  stored marker still carries the old `|op` part) with the block's written values. On a normal
+  day that is what the thermostat already holds; on an off-peak day a "Weekday rows" zone that
+  was sitting an offset away moves back to its written setpoint - the retirement taking
+  effect. A manual change made during the current block is released by that one re-apply.
+- The pause chip's confirmation, the chip tooltips, the Zones-tab and editor help text, and
+  the config summary no longer mention an offset.
+
 ## [0.7.11] - 2026-09-07
 
 ### Fixed

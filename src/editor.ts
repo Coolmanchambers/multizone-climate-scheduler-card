@@ -647,51 +647,23 @@ export class MzcsCardEditor extends LitElement {
               el.value = v;
               // this._config, not the render-scope config (item-45 pattern):
               // a stale spread here would silently drop the edit before it.
-              const features = { ...this._config?.features };
+              const features = { ...this._config?.features } as Record<string, unknown>;
               if (v) features.off_peak_entity = v;
-              else {
-                delete features.off_peak_entity;
-                delete features.off_peak_offset;
-              }
+              else delete features.off_peak_entity;
+              // The retired offset seed (0.7.12) is dropped from a config that
+              // still carries it, on the first edit of this field.
+              delete features.off_peak_offset;
               this._emit({ features });
             }}
           />
         </label>
         <p class="muted">
-          A switch or binary sensor that is ON when today is off-peak (weekends, utility
-          holidays). Leave empty to keep the feature off. While it is on, the schedule
-          applies each block moved toward comfort by the offset; the docs show a two-step
-          recipe (a local calendar plus one template sensor).
+          A switch or binary sensor that is ON when today is an off-peak holiday (weekends,
+          utility holidays). Leave empty to keep the feature off. While it is on, each zone
+          runs the rows its "On off-peak holidays, follow" setting names (settings panel,
+          Zones tab), exactly as written; the docs show a two-step recipe (a local calendar
+          plus one template sensor).
         </p>
-        ${c.features?.off_peak_entity
-          ? html`
-              <label class="fieldrow">
-                Comfort offset (°, initial value)
-                <input
-                  type="number"
-                  min="0"
-                  max="10"
-                  .value=${String(c.features?.off_peak_offset ?? 2)}
-                  @change=${(e: Event) => {
-                    // An emptied field means "back to default", never 0:
-                    // Number('') is 0 and would silently seed a zero offset
-                    // (QA finding 7).
-                    const raw = (e.target as HTMLInputElement).value.trim();
-                    const v = raw === '' ? NaN : Math.round(Math.min(10, Math.max(0, Number(raw))));
-                    const features = { ...this._config?.features };
-                    if (Number.isFinite(v) && v !== 2) features.off_peak_offset = v;
-                    else delete features.off_peak_offset;
-                    this._emit({ features });
-                  }}
-                />
-              </label>
-              <p class="muted">
-                Seeds the provisioned offset helper on Apply. After provisioning, tune the
-                live value on the settings panel's Tuning tab - this field does not change
-                an existing install.
-              </p>
-            `
-          : nothing}
 
         <label class="fieldrow">
           <span>Room-trend window (min)</span>
@@ -797,7 +769,7 @@ export class MzcsCardEditor extends LitElement {
         </label>
         <p class="muted">
           Decides the ranges, seeds and units of the degree-valued helpers (deviation
-          thresholds, cooling degree-day base, steering band and target, off-peak offset), the
+          thresholds, cooling degree-day base, steering band and target), the
           outdoor and room-temperature sensors' unit and the learning fallback. Default °F.
           Changing it on a provisioned install plans Updates on those helpers, and Home
           Assistant clamps their current values into the new range - re-check them on the

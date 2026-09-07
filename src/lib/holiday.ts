@@ -19,8 +19,8 @@ import type { Week } from './schedule-view';
 /**
  * Options of the per-zone `holiday_source` select, in order. The FIRST option
  * is what Home Assistant selects at creation, so it must be the one that
- * changes nothing: "Weekday rows" = today's behaviour (a holiday runs the rows
- * of the weekday it falls on, plus the off-peak offset).
+ * changes nothing: "Weekday rows" = a holiday runs the rows of the weekday it
+ * falls on, as written (0.7.12 retired the offset that used to ride on top).
  */
 export const HOLIDAY_SOURCES = [
   'Weekday rows',

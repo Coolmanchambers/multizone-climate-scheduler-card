@@ -218,12 +218,14 @@ export interface MzcsCardConfig {
      * lives in the user's own entity.
      */
     off_peak_entity?: string;
-    /**
-     * SEED for the provisioned off-peak offset helper (degrees of extra
-     * comfort), default 2. The engine reads the HELPER at runtime, so tuning
-     * it later never re-provisions; this value only matters at creation.
+    /*
+     * `off_peak_offset` (0.7.5 - 0.7.11) seeded a comfort-offset helper the
+     * engine applied on off-peak days. Retired in 0.7.12: the per-zone holiday
+     * source decides which rows an off-peak day runs, and they run as
+     * written. A config that still carries the key is accepted and the key
+     * is ignored (docs/config-compatibility.md); the editor drops it on the
+     * next edit of the day entity.
      */
-    off_peak_offset?: number;
     /**
      * Comfort steering (item 8): drive a zone's thermostat so a selected ROOM
      * reaches the override target while the room-override timer runs. Omitted
@@ -251,22 +253,15 @@ export function resolveEcoPreset(features?: { eco_preset?: string | false }): st
 }
 
 /**
- * Resolve the off-peak comfort settings (item 7): the entity that says "today
- * is off-peak" plus the creation-time seed for the offset helper, or null when
- * the feature is off. Absent/blank entity = off, exactly the previous
- * behavior (compat R3).
+ * Resolve the off-peak setting (item 7): the entity that says "today is
+ * off-peak", or null when the feature is off. Absent/blank entity = off,
+ * exactly the previous behavior (compat R3). The offset seed this used to
+ * return went with the offset itself (0.7.12).
  */
-export function resolveOffPeak(features?: {
-  off_peak_entity?: string;
-  off_peak_offset?: number;
-}): { entity: string; offsetSeed: number } | null {
+export function resolveOffPeak(features?: { off_peak_entity?: string }): { entity: string } | null {
   const e = features?.off_peak_entity;
   if (typeof e !== 'string' || !e.trim()) return null;
-  const o = features?.off_peak_offset;
-  // Clamped into the helper's own 0-10 range AND rounded to its step of 1, so
-  // the creation-time seed can never fail input_number.set_value.
-  const offsetSeed = typeof o === 'number' && Number.isFinite(o) ? Math.round(Math.min(10, Math.max(0, o))) : 2;
-  return { entity: e.trim(), offsetSeed };
+  return { entity: e.trim() };
 }
 
 /**

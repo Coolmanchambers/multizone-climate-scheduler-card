@@ -130,21 +130,23 @@ never collide in HA's name→object_id slugification (S12c incident rule).
   [reserved: recommender]
 - `input_number.climate_dev_green_max` (2), `input_number.climate_dev_amber_max` (4)
   (**units, item 51:** every degree-valued helper - these two, `cdd_base`, the steering band
-  `off_peak_offset` and each zone's `steer_target` - takes its range, seed and unit from the
+  and each zone's `steer_target` - takes its range, seed and unit from the
   install's units: `units:` in the config, default F (never Home Assistant's unit system on
   its own - a metric HA driving °F thermostats exists, and an Update that re-ranges a live
   helper clamps its value); Celsius: green 1/1-6, amber 2/1-8, cdd base 24/15-27, steer min
-  20/10-27, max 29/21-35, offset 3/1-6, target 10-35, off-peak 1/0-5; the outdoor and
+  20/10-27, max 29/21-35, offset 3/1-6, target 10-35; the outdoor and
   room-temp sensors are written in that unit and the learning/expected-runtime fallback is 24
   instead of 75)
 - `input_number.climate_runtime_alert_margin` (35), `input_number.climate_runtime_alert_days`
   (3) [reserved: consecutive-days alert is post-v1], `input_number.climate_runtime_learn_days`
   (30), `input_number.climate_cdd_base` (75)
 - `input_text.climate_theme` (card theme token)
-- `input_number.climate_off_peak_offset` (2; 0-10, degrees of extra comfort on off-peak days)
-  + `input_text.climate_off_peak_paused_on` (ISO date meaning "off-peak paused for this day";
-  empty otherwise) - both created ONLY when `features.off_peak_entity` is configured (added
-  0.7.5, item 7; additive)
+- `input_text.climate_off_peak_paused_on` (ISO instant meaning "off-peak paused for this
+  day"; empty otherwise) - created ONLY when `features.off_peak_entity` is configured (added
+  0.7.5, item 7; additive). **Retired in 0.7.12:** `input_number.climate_off_peak_offset`
+  (0.7.5 - 0.7.11, the comfort offset) is no longer desired; the class stays in the naming
+  table so the registry reader still recognises it and the next Apply plans its Delete
+  (managed + pristine, snapshot-logged, §8).
 - **Per zone, off-peak installs only (item 63, release after 0.7.9):**
   `input_select.climate_<zone>_holiday_source` (class `holiday_source`; options `Weekday rows`
   / `Weekend rows` / `Monday`..`Sunday` / `Custom`; Home Assistant selects the first at
@@ -166,10 +168,10 @@ never collide in HA's name→object_id slugification (S12c incident rule).
   15-min safety tick; season name→key map). The standby gate is configurable via
   `features.eco_preset` (default `'eco'` = original behavior and byte-identical to the 0.7.0
   generator; a string names a different preset; `false` removes the gate). With
-  `features.off_peak_entity` configured (0.7.5, item 7) the engine also computes applied
-  setpoints on a shared adjustment step - cool minus / heat plus the live offset helper while
-  the entity is `on` and today is not paused - and the applied-block marker gains an
-  `|op<adj>` suffix so a mid-day flip or an offset tune re-applies within one safety tick.
+  `features.off_peak_entity` configured (0.7.5, item 7) the engine resolves which schedule a
+  zone follows today (§7d) and applies that block AS WRITTEN. (0.7.5 - 0.7.11 it also shifted
+  the applied setpoints toward comfort by an offset helper on a shared adjustment step, with
+  an `|op<adj>` marker suffix; both retired in 0.7.12, maintainer decision 2026-09-07.)
   **Marker (0.7.7):** `<season>|<block>|<mode>|<cool>|<heat>` - the block's CONTENT, not its
   name alone, so a season switch or a same-named block with different setpoints applies at the
   next trigger while a manual thermostat change still holds until the next block. The gate
@@ -182,9 +184,9 @@ never collide in HA's name→object_id slugification (S12c incident rule).
   and the temperature goes in its own call - a combined call made a SmartThings/Samsung
   mini-split restore its remembered setpoint. **Skip-gate term list, in order:** enabled, block
   present, thermostat available, marker differs, standby preset, [steering: override timer on a
-  cooling block], [off-peak: a thermostat switched OFF holds while only the marker's `|op` part
-  changed - item 65], [`zones[].guard_entity` configured anywhere: the zone's guard is on -
-  item 44]. Every emitted variant is pinned as an exact string.
+  cooling block], [`zones[].guard_entity` configured anywhere: the zone's guard is on -
+  item 44]. (The off-peak hold term of 0.7.10, item 65, left with the marker's `|op` part in
+  0.7.12.) Every emitted variant is pinned as an exact string.
 - "Climate: <Zone> fan timer finished" (per zone; stands down while the configured fan-guard
   helper is on; since the release after 0.7.9 sends `fan_mode: off` only when the thermostat
   lists it, `auto` when it lists that instead, nothing otherwise - item 51)
@@ -234,8 +236,8 @@ features: { fan_timer: [15, 30, 60], anomaly_alerts: true, fan_guard: input_bool
 # features.eco_preset: 'away'   # optional: standby preset the engine respects ('eco' default;
 #                               # false disables the stand-down gate)
 # features.off_peak_entity: binary_sensor.off_peak_today   # optional (0.7.5, §5): ON = today
-#                               # is off-peak; the engine applies blocks shifted toward comfort
-# features.off_peak_offset: 2   # optional: creation seed for the offset helper (0-10)
+#                               # is off-peak; each zone runs its holiday-source rows (§7d)
+#                               # (features.off_peak_offset: ignored since 0.7.12)
 # features.steering: true       # optional (0.7.5, §7b): comfort steering objects + automation
 # display: { last_seen: always, ageing_minutes: 45, stale_hours: 3 }   # optional, presentation
 #                               # only - never reaches the engine or any provisioned object
@@ -306,9 +308,10 @@ stale/unreadable rooms refuse to start, visibly.
 Per zone, never global; per zone only, not per season (maintainer decision 2026-09-07). On an
 off-peak day (the `features.off_peak_entity` entity is `on` and today is not paused) a zone
 whose `holiday_source` select is not `Weekday rows` follows its
-`schedule.<prefix>_<zone>_<season>_holiday` **as written - no off-peak offset** - provided that
-schedule has a current block (an empty Custom schedule falls back to the season schedule). A
-zone left on `Weekday rows` behaves exactly as before: its season rows plus the offset.
+`schedule.<prefix>_<zone>_<season>_holiday` **as written** - provided that schedule has a
+current block (an empty Custom schedule falls back to the season schedule). A zone left on
+`Weekday rows` runs its season rows, as written. (Until 0.7.11 a `Weekday rows` zone also got
+the comfort offset; 0.7.12 retired the offset for every choice.)
 
 The engine can only read a schedule entity's current block, so the choice is realised as a
 real schedule entity. The **card** derives it for every choice but Custom (Weekday rows = a
@@ -318,16 +321,29 @@ changes, and as a drift check when the Zones tab opens (strict read, write only 
 difference, Custom never touched). The **engine** (and the steering automation, so a daypart
 on a holiday targets the holiday block) resolves the schedule per zone in one shared step:
 `op_day` (day entity on and not paused), `hol_id`, `hol` (op_day and select not default and
-the holiday schedule has a block), `sched` (holiday id when `hol`, else the season id); `adj`
-is 0 while `hol`. The holiday schedules join the engine's schedule-state trigger. The marker
-format is unchanged (`|op<adj>`: a holiday block differs by content or by `op0`).
+the holiday schedule has a block), `sched` (holiday id when `hol`, else the season id). The
+holiday schedules join the engine's schedule-state trigger. The marker is the default
+`<season>|<block>|<mode>|<cool>|<heat>` on every install: a holiday block differs by content.
 
-**Declared signature moves (R3):** every install with `features.off_peak_entity` plans ONE
-engine Update; an install with off-peak AND steering plans ONE steering Update as well.
+**Declared signature moves (R3, 0.7.10):** every install with `features.off_peak_entity` plans
+ONE engine Update; an install with off-peak AND steering plans ONE steering Update as well.
 Installs without off-peak are byte-identical (pinned).
 
-Pausing off-peak for the day means "treat today as a normal day": the holiday rows and the
-offset both stop until midnight; the chip confirms before pausing. The season-change reminder
+**Declared moves (0.7.12, offset retired):** every install with `features.off_peak_entity`
+plans ONE engine Update (adjustment step, `|op` marker part and the item-65 hold term removed;
+description rewritten) and ONE Delete (`input_number.<prefix>_off_peak_offset`). The steering
+automation does not move (the shared resolution step is unchanged). Installs without off-peak
+are byte-identical, the legacy off-peak sentence in their engine description included: it is
+part of the pinned default and moves only with the next intentional default change. After the
+Update each enabled zone's stored marker (`...|op<adj>`) differs from the new one once, so the
+engine re-writes the current block per zone at its next trigger: the block's written values.
+On a normal day, or for a zone following holiday rows, that is what the thermostat already
+holds; a zone on `Weekday rows` whose last apply carried a non-zero offset moves back by that
+offset once (the retirement taking effect). A hand change made during the current block is
+released by that one re-apply, like any block transition.
+
+Pausing off-peak for the day means "treat today as a normal day": every zone goes back to its
+normal rows until midnight; the chip confirms before pausing. The season-change reminder
 on the Zones tab is per browser (localStorage), by decision. Switching a zone away from
 `Custom` rewrites its holiday rows from the season rows (the card confirms first). Removing
 `features.off_peak_entity` un-desires the holiday schedules like every other off-peak object:

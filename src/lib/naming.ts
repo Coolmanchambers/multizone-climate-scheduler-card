@@ -92,6 +92,8 @@ const GLOBAL_CLASS_DEFS: Record<GlobalClass, { domain: string; suffix: string }>
   steer_min_setpoint: { domain: 'input_number', suffix: 'steer_min_setpoint' },
   steer_max_setpoint: { domain: 'input_number', suffix: 'steer_max_setpoint' },
   steer_max_offset: { domain: 'input_number', suffix: 'steer_max_offset' },
+  // Retired in 0.7.12 (no longer desired); kept so the registry reader still
+  // recognises the helper on older installs and Apply plans its Delete.
   off_peak_offset: { domain: 'input_number', suffix: 'off_peak_offset' },
   off_peak_paused_on: { domain: 'input_text', suffix: 'off_peak_paused_on' },
   // Item 66: running-detection tunables (power zones only). W, degrees, °/h.

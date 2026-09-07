@@ -2,7 +2,7 @@
   "climate_mzcs_engine": {
     "id": "climate_mzcs_engine",
     "alias": "Climate: schedule engine",
-    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Applies the active season's schedule block to each ENABLED zone at block transitions. Per-zone applied-block markers mean manual changes and external raises HOLD until the next block; the 15-minute tick only recovers missed transitions. Zones stand down while their Eco preset is active. heat_cool blocks apply dual setpoints. On off-peak days (per the configured entity) applied setpoints shift toward comfort by the off-peak offset helper. A zone whose holiday-source select is not \"Weekday rows\" follows its holiday schedule as written instead, with no offset. Comfort steering owns a zone while its room-override timer is active; this engine skips it until the steering automation reverts. [mzcs-sig:312178ea]",
+    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Applies the active season's schedule block to each ENABLED zone at block transitions. Per-zone applied-block markers mean manual changes and external raises HOLD until the next block; the 15-minute tick only recovers missed transitions. Zones stand down while their Eco preset is active. heat_cool blocks apply dual setpoints. On off-peak days (per the configured entity) each zone follows the rows its holiday-source select names, as written: \"Weekday rows\" keeps its normal rows, any other choice runs its holiday schedule. Nothing is offset. Comfort steering owns a zone while its room-override timer is active; this engine skips it until the steering automation reverts. [mzcs-sig:796636b6]",
     "mode": "queued",
     "max": 5,
     "triggers": [
@@ -117,21 +117,15 @@
               }
             },
             {
-              "alias": "Compute the applied setpoints (off-peak comfort)",
+              "alias": "Compute the applied-block marker",
               "variables": {
-                "adj": "{{ (states('input_number.climate_off_peak_offset') | float(0)) if op_day and not hol else 0 }}",
-                "hc_adj": "{{ [ adj, [ ((blk_cool | float(0)) - (blk_heat | float(0)) - 2) / 2, 0 ] | max ] | min if blk_cool is not none and blk_heat is not none else adj }}",
-                "app_cool": "{{ (blk_cool | float(0)) - adj if blk_cool is not none else none }}",
-                "app_heat": "{{ (blk_heat | float(0)) + adj if blk_heat is not none else none }}",
-                "app_hi": "{{ (blk_cool | float(0)) - hc_adj if blk_cool is not none else none }}",
-                "app_lo": "{{ (blk_heat | float(0)) + hc_adj if blk_heat is not none else none }}",
-                "mark": "{{ season ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat ~ '|op' ~ adj }}"
+                "mark": "{{ season ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat }}"
               }
             },
             {
               "alias": "Skip when zone disabled, already applied, Eco active, or no block data",
               "condition": "template",
-              "value_template": "{{ is_state(repeat.item.enabled, 'on') and blk is not none and states(repeat.item.climate) not in ['unavailable', 'unknown'] and mark != states(repeat.item.marker) and state_attr(repeat.item.climate, 'preset_mode') != 'eco' and not (is_state(repeat.item.override_timer, 'active') and blk_mode == 'cool' and is_state(repeat.item.climate, 'cool')) and not (is_state(repeat.item.climate, 'off') and blk_mode != 'off' and states(repeat.item.marker).rsplit('|op', 1)[0] == mark.rsplit('|op', 1)[0]) }}"
+              "value_template": "{{ is_state(repeat.item.enabled, 'on') and blk is not none and states(repeat.item.climate) not in ['unavailable', 'unknown'] and mark != states(repeat.item.marker) and state_attr(repeat.item.climate, 'preset_mode') != 'eco' and not (is_state(repeat.item.override_timer, 'active') and blk_mode == 'cool' and is_state(repeat.item.climate, 'cool')) }}"
             },
             {
               "alias": "Apply the block (dual range, off, or single target)",
@@ -152,8 +146,8 @@
                         "entity_id": "{{ repeat.item.climate }}"
                       },
                       "data": {
-                        "target_temp_high": "{{ app_hi }}",
-                        "target_temp_low": "{{ app_lo }}",
+                        "target_temp_high": "{{ blk_cool }}",
+                        "target_temp_low": "{{ blk_heat }}",
                         "hvac_mode": "heat_cool"
                       }
                     }
@@ -221,7 +215,7 @@
                         "entity_id": "{{ repeat.item.climate }}"
                       },
                       "data": {
-                        "temperature": "{{ app_heat if blk_mode == 'heat' else (app_cool if blk_cool is not none else app_heat) }}"
+                        "temperature": "{{ blk_heat if blk_mode == 'heat' else (blk_cool if blk_cool is not none else blk_heat) }}"
                       }
                     }
                   ]

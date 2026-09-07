@@ -11,10 +11,11 @@ import { engineAutomation, type ZoneRef } from '../src/lib/automation-payloads';
  *        writes the temperature ALONE. Live 2026-09-07: a combined
  *        temperature+hvac_mode call made a SmartThings/Samsung mini-split
  *        restore its remembered setpoint over the one it had just accepted.
- *   65 - off-peak installs: a hand-set OFF holds when only the `|op` part of
- *        the marker changed (a pause/resume or an offset tune), so a filter
- *        clean is not undone by a chip tap; a real block transition still
- *        re-asserts.
+ *   65 - off-peak installs: a hand-set OFF held when only the `|op` part of
+ *        the marker changed (a pause/resume or an offset tune). 0.7.12
+ *        retired the offset and with it the |op part and the hold term: the
+ *        marker is pure block content everywhere, so the gate's own marker
+ *        term holds a hand OFF until the block itself changes.
  *   44 - an optional per-zone guard entity holds the zone while it is on.
  */
 
@@ -96,24 +97,32 @@ describe('item 62: single-target writes are mode-then-temperature', () => {
   });
 });
 
-describe('item 65: a hand OFF survives an adjustment-only marker change (off-peak installs)', () => {
-  // rsplit(..., 1): a block NAME containing '|op' cannot fool the base compare (QA A, m2).
-  const HOLD = "not (is_state(repeat.item.climate, 'off') and blk_mode != 'off' and states(repeat.item.marker).rsplit('|op', 1)[0] == mark.rsplit('|op', 1)[0])";
-
-  it('off-peak installs carry the hold term; installs without off-peak do not (their marker has no |op part)', () => {
-    expect(gateOf(allPayloads(canonicalInput(OFF_PEAK))['climate_mzcs_engine'] as Node)).toContain(HOLD);
-    expect(gateOf(allPayloads(canonicalInput())['climate_mzcs_engine'] as Node)).not.toContain('|op');
-    expect(gateOf(allPayloads(canonicalInput())['climate_mzcs_engine'] as Node)).not.toContain("'off'");
+describe('item 65, retired with the offset (0.7.12): no install carries a hold term or an |op marker', () => {
+  it('no variant emits the hold term, an |op marker part, or an adjustment variable', () => {
+    for (const v of [{ name: 'default', overrides: {} }, ...VARIANTS]) {
+      const payloads = allPayloads(canonicalInput(v.overrides as Parameters<typeof canonicalInput>[0]));
+      // the alternate-prefix variant keys its engine differently
+      const eng = payloads[Object.keys(payloads).find((k) => k.endsWith('_mzcs_engine'))!] as Node;
+      const gate = gateOf(eng);
+      expect(gate, v.name).not.toContain('rsplit');
+      expect(gate, v.name).not.toContain("is_state(repeat.item.climate, 'off')");
+      expect(JSON.stringify(eng), v.name).not.toContain("'|op'");
+    }
   });
 
-  it('the term compares the marker BASE (season|block|mode|cool|heat) and never fires for an off block', () => {
-    // A block whose mode IS off must still be applied to an off thermostat
-    // (it already is off; the marker write records it). The term excludes it.
-    expect(HOLD).toContain("blk_mode != 'off'");
-    expect(HOLD).toContain(".rsplit('|op', 1)[0] == mark.rsplit('|op', 1)[0]");
+  it('the gate still holds a hand OFF: its marker term is the only thing that re-applies, and the marker is block content', () => {
+    // A manual OFF touches none of season/block/mode/cool/heat, so `mark`
+    // equals the stored marker until the block changes - the documented
+    // "manual changes hold until the next block" rule, now with nothing that
+    // can perturb the marker without a block change.
+    const eng = allPayloads(canonicalInput(OFF_PEAK))['climate_mzcs_engine'] as Node;
+    expect(gateOf(eng)).toContain('mark != states(repeat.item.marker)');
+    const seq = ((eng.actions as Node[]).find((a) => a.repeat) as Node).repeat as { sequence: Node[] };
+    const step = seq.sequence.find((s) => String(s.alias) === 'Compute the applied-block marker') as Node;
+    expect((step.variables as Node).mark).toBe("{{ season ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat }}");
   });
 
-  it('the term sits after the steering term and before the guard term (ordered list)', () => {
+  it('the steering term still precedes the guard term (ordered list) with off-peak configured too', () => {
     const both = allPayloads(
       canonicalInput({
         zones: [
@@ -126,11 +135,9 @@ describe('item 65: a hand OFF survives an adjustment-only marker change (off-pea
     )['climate_mzcs_engine'] as Node;
     const t = gateOf(both);
     const steerAt = t.indexOf('override_timer');
-    const holdAt = t.indexOf(".rsplit('|op', 1)");
     const guardAt = t.indexOf('repeat.item.guard');
     expect(steerAt).toBeGreaterThan(0);
-    expect(holdAt).toBeGreaterThan(steerAt);
-    expect(guardAt).toBeGreaterThan(holdAt);
+    expect(guardAt).toBeGreaterThan(steerAt);
   });
 });
 

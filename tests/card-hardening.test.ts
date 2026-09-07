@@ -155,9 +155,11 @@ describe('C4/C7: steering unit gate, block-name bound, setConfig resets', () => 
     }
   });
 
-  it('the next-block off-peak preview caps a heat_cool adjustment at the deadband like hc_adj', () => {
+  it('the next-block line shows the block value itself - no off-peak preview arithmetic (0.7.12)', () => {
     const sched = bodyOf('private _renderSchedule');
-    expect(sched).toContain('Math.max(0, Math.min(offPeak.offset, (next.cool_temp - next.heat_temp - 2) / 2))');
+    expect(sched).toContain('${nextTemp != null ? ` → ${nextTemp}°` : \'\'}');
+    expect(sched).not.toContain('previewOffset');
+    expect(sched).not.toContain('offPeak.offset');
   });
 });
 

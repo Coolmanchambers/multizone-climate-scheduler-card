@@ -3531,20 +3531,6 @@
     }
   },
   {
-    "id": "input_number.climate_off_peak_offset",
-    "kind": "helper",
-    "spec": {
-      "name": "Climate off peak offset",
-      "min": 0,
-      "max": 10,
-      "step": 1,
-      "unit": "°F"
-    },
-    "meta": {
-      "seed": 2
-    }
-  },
-  {
     "id": "input_text.climate_off_peak_paused_on",
     "kind": "helper",
     "spec": {
@@ -3594,7 +3580,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Climate: schedule engine",
-      "sig": "312178ea"
+      "sig": "796636b6"
     }
   },
   {
