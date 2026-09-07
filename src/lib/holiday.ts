@@ -69,6 +69,19 @@ const DAY_BY_LABEL: Record<string, DayKey> = {
 };
 
 /**
+ * Which day's rows a holiday source puts in force (the card's "today" badge).
+ * "Weekend rows" derives from Saturday - the same representative
+ * `deriveHolidayWeek` copies - a named day is itself, and Custom has rows of
+ * its own that no season set displays, so it resolves to null (badge nothing).
+ * Anything unrecognised falls back to the real day.
+ */
+export function holidayDayKey(source: string | undefined, fallback: DayKey): DayKey | null {
+  if (source === HOLIDAY_CUSTOM) return null;
+  if (source === 'Weekend rows') return 'saturday';
+  return DAY_BY_LABEL[String(source ?? '')] ?? fallback;
+}
+
+/**
  * The holiday week for a derived source, from the MAIN schedule's week:
  *   - Weekday rows: a day-for-day mirror (identical to the main schedule, so
  *     reading it on a holiday changes nothing - and the engine does not read

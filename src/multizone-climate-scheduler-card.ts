@@ -209,7 +209,7 @@ import {
   resolveSeasonKey,
   parseEntityId,
 } from './lib/naming';
-import { HOLIDAY_SOURCES, HOLIDAY_CUSTOM, HOLIDAY_DEFAULT, holidayRowsInUse } from './lib/holiday';
+import { HOLIDAY_SOURCES, HOLIDAY_CUSTOM, HOLIDAY_DEFAULT, holidayRowsInUse, holidayDayKey } from './lib/holiday';
 import { DEFAULT_TREND_MINUTES, resolveTrendMinutes, runningOverrides } from './lib/provisioning';
 import { syncHolidaySchedules, describeHolidaySync } from './holiday-sync';
 import { deviationColor, formatDelta, formatRoomTemp, sanitizeThresholds } from './lib/deviation';
@@ -3160,8 +3160,9 @@ export class MzcsCard extends LitElement {
           if (!this._schedWeek) void this._loadWeek(zone);
         }}
       >
-        <span>
-          ${nextLine} <span class="season">· ${seasonName}</span>
+        <span class="schedrow-main">
+          <span class="schedrow-next">${nextLine} <span class="season">· ${seasonName}</span></span>
+          <span class="schedrow-chips">
           ${offPeak?.on
             ? html`<span
                 class="opchip ${offPeak.paused ? 'paused' : ''}"
@@ -3179,6 +3180,7 @@ export class MzcsCard extends LitElement {
               >`
             : nothing}
           ${unsaved ? html`<span class="unsavedchip">unsaved</span>` : nothing}
+          </span>
         </span>
         <span aria-hidden="true">${this._schedOpen ? '▴' : '▾'}</span>
       </button>
@@ -3206,7 +3208,16 @@ export class MzcsCard extends LitElement {
     const det = this._activeDet(week);
     const entries = Object.entries(det.sets);
     const today = new Date().getDay();
-    const todayKey = (['sunday','monday','tuesday','wednesday','thursday','friday','saturday'] as DayKey[])[today]!;
+    const realTodayKey = (['sunday','monday','tuesday','wednesday','thursday','friday','saturday'] as DayKey[])[today]!;
+    // Item 63 (reported on mobile, 2026-09-07): on an off-peak holiday the zone
+    // its holiday source names, so badging the WEEKDAY set "today" told the
+    // user the opposite of what the engine was doing. Badge the set actually in
+    // force and say it is the holiday. Only while the drawer shows the SEASON
+    // rows: with the holiday rows on screen, what is displayed IS what runs.
+    const holToday = this._schedTarget === 'season' && this._holidayInUse(zone);
+    const holSrcNow = this._holidaySource(zone);
+    const todayKey = holToday ? holidayDayKey(holSrcNow, realTodayKey) : realTodayKey;
+    const todayBadge = holToday ? 'today · holiday' : 'today';
     // Shared color scale across every set so identical temps match everywhere.
     const temps: number[] = [];
     for (const [setKey, days] of entries) {
@@ -3229,10 +3240,10 @@ export class MzcsCard extends LitElement {
         <div class="schedbody">
           ${entries.map(([setKey, days], ei) => {
             const rsegs = stripSegmentsFromRanges((week[days[0]!] ?? []) as TimeRange[]);
-            const isToday = days.includes(todayKey);
+            const isToday = todayKey != null && days.includes(todayKey);
             const label = SET_LABELS[setKey] ?? setKey.charAt(0).toUpperCase() + setKey.slice(1);
             return html`
-              <p class="sethead">${label}${isToday ? html` <span class="today">today</span>` : nothing}</p>
+              <p class="sethead">${label}${isToday ? html` <span class="today">${todayBadge}</span>` : nothing}</p>
               <div class="sstrip ${small ? 'small' : ''}">
                 ${rsegs.map((s) => {
                   const w = ((s.toMin - s.fromMin) / 1440) * 100;
@@ -3285,7 +3296,12 @@ export class MzcsCard extends LitElement {
             </div>`
           : holSourceLabel && holidayRowsInUse(holSourceLabel)
             ? html`<p class="muted" style="font-size:11px;margin:0 0 6px;">
-                On off-peak holidays this zone follows its ${holSourceLabel}, as written (no offset).
+                ${this._holidayInUse(zone)
+                  ? html`Today is an off-peak holiday, so this zone is running its
+                      <b>${holSourceLabel}</b> below, as written (no offset) - not the rows for
+                      ${new Date().toLocaleDateString(undefined, { weekday: 'long' })}.`
+                  : html`On off-peak holidays this zone follows its ${holSourceLabel}, as written
+                      (no offset).`}
               </p>`
             : nothing}
         <div class="chips granchips">
@@ -3310,7 +3326,7 @@ export class MzcsCard extends LitElement {
         ${entries.map(([setKey, days], ei) => {
           const blocks = this._setBlocks(week, setKey, days);
           const segs = stripSegments(blocks);
-          const isToday = days.includes(todayKey);
+          const isToday = todayKey != null && days.includes(todayKey);
           const hc = blocks.some((b) => b.mode === 'heat_cool');
           const label = SET_LABELS[setKey] ?? setKey.charAt(0).toUpperCase() + setKey.slice(1);
           const strip = html`
@@ -3354,7 +3370,7 @@ export class MzcsCard extends LitElement {
           const showAxis = !small || ei === entries.length - 1;
           return html`
             <p class="sethead">
-              ${label}${isToday ? html` <span class="today">today</span>` : nothing}
+              ${label}${isToday ? html` <span class="today">${todayBadge}</span>` : nothing}
             </p>
             ${hc
               ? html`<div class="hcwrap">
@@ -4118,11 +4134,35 @@ export class MzcsCard extends LitElement {
       width: 100%;
       box-sizing: border-box;
     }
+    .schedrow-main {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 3px;
+      min-width: 0;
+      text-align: left;
+    }
+    .schedrow-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .schedrow-chips:empty {
+      display: none;
+    }
+    /* The chips sit on their own line, so no inline gap and no break inside a
+       chip: "Off-peak · Weekend rows" wrapped mid-chip on a phone. */
+    .schedrow-chips .opchip,
+    .schedrow-chips .unsavedchip {
+      margin-left: 0;
+      white-space: nowrap;
+    }
     .schedrow {
       width: 100%;
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 8px;
       background: var(--mzcs-surface);
       border: none;
       border-radius: 12px;

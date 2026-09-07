@@ -126,6 +126,23 @@ describe('C4/C7: steering unit gate, block-name bound, setConfig resets', () => 
     expect(editor).toContain("this._emit({ units: v === 'C' || v === 'F' ? v : undefined } as Partial<MzcsCardConfig>);");
   });
 
+  it('0.7.11 (reported on mobile): the off-peak chip sits on its own line, and the drawer badges the day actually in force', () => {
+    const sched = bodyOf('private _renderSchedule');
+    // The chips are their own row under the next-block line - the long
+    // "Off-peak · Weekend rows" chip wrapped mid-chip on a phone.
+    expect(sched).toContain('<span class="schedrow-main">');
+    expect(sched).toContain('<span class="schedrow-next">');
+    expect(sched).toContain('<span class="schedrow-chips">');
+    expect(CARD_SRC).toContain('.schedrow-chips .opchip,');
+    expect(CARD_SRC).toContain('white-space: nowrap;');
+    // The drawer's "today" badge follows the holiday source while its rows run.
+    const body = bodyOf('private _renderScheduleBody');
+    expect(body).toContain("const holToday = this._schedTarget === 'season' && this._holidayInUse(zone);");
+    expect(body).toContain('holToday ? holidayDayKey(holSrcNow, realTodayKey) : realTodayKey');
+    expect(body).toContain("const todayBadge = holToday ? 'today · holiday' : 'today';");
+    expect(body).not.toMatch(/const isToday = days\.includes\(todayKey\)/);
+  });
+
   it('block names are bounded to 40 characters (they live inside the composed marker)', () => {
     expect(CARD_SRC).toContain('maxlength="40"');
     expect(CARD_SRC).toContain('.value.slice(0, 40)');

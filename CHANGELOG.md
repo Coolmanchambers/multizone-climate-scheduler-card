@@ -4,6 +4,18 @@ All notable changes to the Multi-Zone Climate Scheduler Card are documented here
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.7.11] - 2026-09-07
+
+### Fixed
+- **The off-peak chip has its own line.** "Off-peak · Weekend rows" is longer than the old
+  "Off-peak", and on a phone it wrapped in the middle of the chip. The chips now sit on their
+  own row under the next-block line and never break inside.
+- **The schedule drawer no longer says "Weekdays today" on a holiday.** With holiday rows in
+  force it badges the set that is actually running - "Weekend today · holiday" - and says so
+  above the strips ("Today is an off-peak holiday, so this zone is running its Weekend rows
+  below, as written (no offset) - not the rows for Monday"). A Custom holiday source badges no
+  season set, because its rows are its own.
+
 ## [0.7.10] - 2026-09-07
 
 ### Added
