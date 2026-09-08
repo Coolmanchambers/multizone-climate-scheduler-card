@@ -208,7 +208,15 @@ import {
   resolveSeasonKey,
   parseEntityId,
 } from './lib/naming';
-import { HOLIDAY_SOURCES, HOLIDAY_CUSTOM, HOLIDAY_DEFAULT, holidayRowsInUse, holidayDayKey } from './lib/holiday';
+import {
+  HOLIDAY_SOURCES,
+  HOLIDAY_CUSTOM,
+  HOLIDAY_DEFAULT,
+  holidayRowsInUse,
+  holidayDayKey,
+  scheduleInForce,
+  type ScheduleInForce,
+} from './lib/holiday';
 import { DEFAULT_TREND_MINUTES, resolveTrendMinutes, runningOverrides } from './lib/provisioning';
 import { syncHolidaySchedules, describeHolidaySync } from './holiday-sync';
 import { deviationColor, formatDelta, formatRoomTemp, sanitizeThresholds } from './lib/deviation';
@@ -2422,17 +2430,28 @@ export class MzcsCard extends LitElement {
   }
 
   /**
-   * Item 63: whether the engine is following this zone's holiday rows RIGHT
-   * NOW - the same rule as the generated `hol` variable: off-peak day, not
-   * paused, source not the default, and the holiday schedule has a current
-   * block (an empty Custom schedule falls back to the normal rows).
+   * Item 63 + 0.7.16: which rows the ENGINE has in force for this zone right
+   * now and what it would write for them, from the ONE shared rule in
+   * lib/holiday.ts. Reads the schedule entities' own attributes (evaluated
+   * server-side by Home Assistant), so it works on a collapsed card with
+   * nothing fetched and cannot disagree with the engine.
    */
+  private _inForce(zone: ZoneConfig): ScheduleInForce {
+    const none: ScheduleInForce = { holidayRows: false, block: null, setpoint: null };
+    const season = this._activeSeasonKey();
+    if (!this.hass || !season || !zone.name) return none;
+    const slug = slugify(zone.name);
+    return scheduleInForce({
+      offPeakActive: !!this._offPeakState()?.active,
+      source: this._holidaySource(zone),
+      holiday: this.hass.states[zoneHolidayScheduleId(this._prefix, slug, season)]?.attributes,
+      season: this.hass.states[zoneScheduleId(this._prefix, slug, season)]?.attributes,
+    });
+  }
+
+  /** Whether the engine is following this zone's HOLIDAY rows right now. */
   private _holidayInUse(zone: ZoneConfig): boolean {
-    const op = this._offPeakState();
-    if (!op?.active) return false;
-    if (!holidayRowsInUse(this._holidaySource(zone))) return false;
-    const week = this._holidayWeek;
-    return !!week && currentBlockAt(week, new Date()) !== null;
+    return this._inForce(zone).holidayRows;
   }
 
   private async _loadWeek(zone: ZoneConfig): Promise<void> {
@@ -2768,24 +2787,12 @@ export class MzcsCard extends LitElement {
   }
 
   /**
-   * The setpoint of the block the engine has in force for this zone, read
-   * from the schedule entity the engine itself reads: the holiday twin while
-   * holiday rows are in use (off-peak active, source not the default, twin
-   * has a current block - the generated `hol` rule), else the season
-   * schedule. Null when no block is current or nothing is provisioned.
+   * The single setpoint the engine would write for the block it has in force,
+   * or null when there is no single number (no block, an `off` block, or a
+   * `heat_cool` block, which the engine applies as a pair).
    */
   private _scheduledSetpoint(zone: ZoneConfig): number | null {
-    const season = this._activeSeasonKey();
-    if (!this.hass || !season || !zone.name) return null;
-    const slug = slugify(zone.name);
-    const twin = this.hass.states[zoneHolidayScheduleId(this._prefix, slug, season)];
-    const src = this._holidaySource(zone);
-    const useTwin =
-      !!this._offPeakState()?.active && holidayRowsInUse(src) && twin != null && twin.attributes.block != null;
-    const st = useTwin ? twin : this.hass.states[zoneScheduleId(this._prefix, slug, season)];
-    const a = st?.attributes ?? {};
-    const v = Number(a.cool_temp ?? a.heat_temp);
-    return a.block != null && Number.isFinite(v) ? v : null;
+    return this._inForce(zone).setpoint;
   }
 
   private _openSteerSheet(zone: ZoneConfig, roomEntity: string, label: string, defTemp: number | null): void {
@@ -3193,7 +3200,9 @@ export class MzcsCard extends LitElement {
                   ? 'Off-peak is paused for today - tap to resume'
                   : holInUse
                     ? `Off-peak day: following ${MzcsCard._describeSource(holSource ?? '')} - tap to run today as a normal day`
-                    : `Off-peak day: this zone is on ${holSource ?? HOLIDAY_DEFAULT}, so it runs its normal ${new Date().toLocaleDateString(undefined, { weekday: 'long' })} rows - tap to treat today as a normal day for every zone`}
+                    : holidayRowsInUse(holSource)
+                      ? `Off-peak day: this zone is set to ${holSource}, but those holiday rows have no block right now, so it runs its normal ${new Date().toLocaleDateString(undefined, { weekday: 'long' })} rows - tap to treat today as a normal day for every zone`
+                      : `Off-peak day: this zone is on ${holSource ?? HOLIDAY_DEFAULT}, so it runs its normal ${new Date().toLocaleDateString(undefined, { weekday: 'long' })} rows - tap to treat today as a normal day for every zone`}
                 @click=${(e: Event) => {
                   e.stopPropagation();
                   void this._toggleOffPeakPause(offPeak.paused);
@@ -3201,7 +3210,7 @@ export class MzcsCard extends LitElement {
                 >${offPeak.paused
                   ? 'Off-peak paused'
                   : offPeak.active && holSource
-                    ? `Off-peak · ${holSource}`
+                    ? `Off-peak · ${holInUse || !holidayRowsInUse(holSource) ? holSource : HOLIDAY_DEFAULT}`
                     : 'Off-peak'}</span
               >`
             : nothing}
@@ -3324,6 +3333,11 @@ export class MzcsCard extends LitElement {
                   </button>
                 `,
               )}
+              ${holSourceLabel
+                ? html`<p class="muted" style="font-size:11px;margin:6px 0 0;">
+                    ${this._holidayExplain(zone, holSourceLabel)}
+                  </p>`
+                : nothing}
             </div>`
           : holSourceLabel
             ? html`<p class="muted" style="font-size:11px;margin:0 0 6px;">
@@ -3666,9 +3680,15 @@ export class MzcsCard extends LitElement {
     // MEANT to be at, the scheduled block, and the steered room against its
     // own override target. With no override running the live setpoint is
     // that number already (the schedule, or the user's own hand change).
-    const scheduled = steer?.active ? this._scheduledSetpoint(zone) : null;
+    // While an override runs the live setpoint is the PILOT's commanded
+    // number, so it is never a valid reference. If the scheduled block gives
+    // no single number (none current, an `off` block, or a heat_cool pair)
+    // there is nothing honest to measure against: the rows render WITHOUT a
+    // delta badge rather than against a number the label would misdescribe
+    // (0.7.16 - 0.7.15 fell back to the live setpoint and then labelled it
+    // "the zone's scheduled setpoint").
     const targetRaw = steer?.active ? Number(hass.states[steer.targetId]?.state) : NaN;
-    const zoneRef = steer?.active ? (scheduled ?? setpoint) : setpoint;
+    const zoneRef = steer?.active ? this._scheduledSetpoint(zone) : setpoint;
     return html`
       <div class="rooms">
         ${sensors.map((rs) => {

@@ -4,6 +4,34 @@ All notable changes to the Multi-Zone Climate Scheduler Card are documented here
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.7.16] - 2026-09-07
+
+### Fixed
+- **The off-peak chip no longer names rows the zone is not running.** A zone whose holiday
+  source is set but whose holiday schedule has no block right now (an empty **Custom**
+  schedule, or a gap in the copied rows) falls back to its normal rows, exactly as documented
+  - but since 0.7.13 the chip still read "Off-peak · Custom". It now names the rows actually
+  in force, and the tooltip and the drawer say why the chosen ones are not running.
+- **Room deviation chips no longer measure against the steering pilot's number.** 0.7.15
+  fixed this for the ordinary case but fell back to the thermostat's live setpoint whenever
+  the scheduled block gave no single number, then labelled that fallback "the zone's scheduled
+  setpoint". A `heat_cool` block is the common case: the engine writes a PAIR there, so
+  neither half is "the setpoint". With no honest reference the rows now render without a
+  delta badge instead of against a misdescribed one.
+- **The card and the engine now agree about which rows are in force.** Three separate
+  card-side re-derivations of that rule had drifted apart; two of them could disagree with the
+  automation. There is now one shared rule (`scheduleInForce`), it mirrors the generated
+  automation, and it reads the schedule entities' own attributes - so it is right on a
+  collapsed card with nothing loaded, and it cannot show a stale answer during a fetch.
+- The schedule drawer's explanation line now also appears for a zone on **Custom**, where it
+  was previously hidden behind the row-editing switch.
+
+### Changed
+- The retired off-peak offset left a stale comment in the provisioning code claiming the
+  engine still reads an offset helper; several doc lines were corrected with it. The Delete
+  that upgrade plans is a managed-object delete: the signature check that protects
+  hand-edited automations does not apply to helpers, and the docs said otherwise.
+
 ## [0.7.15] - 2026-09-07
 
 ### Fixed
@@ -53,7 +81,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ### Changed
 - **Declared signature moves:** every install with `features.off_peak_entity` plans ONE
-  engine Update and ONE Delete on its next dry-run. Installs without off-peak are
+  engine Update on its next dry-run, plus ONE Delete if it was provisioned before this
+  version and still carries the offset helper. Installs without off-peak are
   byte-identical. After the Update each enabled zone re-writes its current block once (its
   stored marker still carries the old `|op` part) with the block's written values. On a normal
   day that is what the thermostat already holds; on an off-peak day a "Weekday rows" zone that

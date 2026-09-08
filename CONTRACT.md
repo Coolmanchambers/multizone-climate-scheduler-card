@@ -146,7 +146,7 @@ never collide in HA's name→object_id slugification (S12c incident rule).
   0.7.5, item 7; additive). **Retired in 0.7.12:** `input_number.climate_off_peak_offset`
   (0.7.5 - 0.7.11, the comfort offset) is no longer desired; the class stays in the naming
   table so the registry reader still recognises it and the next Apply plans its Delete
-  (managed + pristine, snapshot-logged, §8).
+  (managed, snapshot-logged, §8; the signature/pristine gate applies to automations only).
 - **Per zone, off-peak installs only (item 63, release after 0.7.9):**
   `input_select.climate_<zone>_holiday_source` (class `holiday_source`; options `Weekday rows`
   / `Weekend rows` / `Monday`..`Sunday` / `Custom`; Home Assistant selects the first at
@@ -331,7 +331,8 @@ Installs without off-peak are byte-identical (pinned).
 
 **Declared moves (0.7.12, offset retired):** every install with `features.off_peak_entity`
 plans ONE engine Update (adjustment step, `|op` marker part and the item-65 hold term removed;
-description rewritten) and ONE Delete (`input_number.<prefix>_off_peak_offset`). The steering
+description rewritten), plus ONE Delete (`input_number.<prefix>_off_peak_offset`) on an install
+that was provisioned before 0.7.12 and therefore still carries that helper. The steering
 automation does not move (the shared resolution step is unchanged). Installs without off-peak
 are byte-identical, the legacy off-peak sentence in their engine description included: it is
 part of the pinned default and moves only with the next intentional default change. After the

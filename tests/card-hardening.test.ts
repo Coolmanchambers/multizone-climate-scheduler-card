@@ -127,14 +127,33 @@ describe('C4/C7: steering unit gate, block-name bound, setConfig resets', () => 
     expect(open).toContain("const steering = this._steeringFor(zone)?.active === true;");
     expect(open).toContain('const seed = steering ? (this._scheduledSetpoint(zone) ?? defTemp) : defTemp;');
     expect(open).toContain('seed != null ? Math.round(seed) : b.dflt');
+    // 0.7.16: the card no longer re-derives the engine's rule here - both
+    // "which rows are in force" and "what would it write" come from the ONE
+    // shared resolver, which has behavioural tests of its own
+    // (tests/schedule-in-force.test.ts). Wiring only, pinned.
     const sched = bodyOf('private _scheduledSetpoint');
-    expect(sched).toContain('holidayRowsInUse(src) && twin != null && twin.attributes.block != null');
-    expect(sched).toContain('Number(a.cool_temp ?? a.heat_temp)');
+    expect(sched).toContain('return this._inForce(zone).setpoint;');
+    const inUse = bodyOf('private _holidayInUse');
+    expect(inUse).toContain('return this._inForce(zone).holidayRows;');
+    const inForce = bodyOf('private _inForce');
+    expect(inForce).toContain('return scheduleInForce({');
+    // ...from the schedule ENTITIES' live attributes, never a fetched week:
+    // the collapsed card has no week loaded, and the fetch race showed one
+    // frame of the wrong answer.
+    expect(inForce).toContain('zoneHolidayScheduleId(this._prefix, slug, season)]?.attributes');
+    expect(inForce).toContain('zoneScheduleId(this._prefix, slug, season)]?.attributes');
+    expect(inUse).not.toContain('currentBlockAt');
     // 0.7.15 (maintainer): the deviation chips measure against the scheduled
     // setpoint while the zone is being steered (the steered room against its
     // own target), never against the pilot's commanded number.
+    // 0.7.16: NO fallback to the live setpoint while steering - that is the
+    // pilot's commanded number, and 0.7.15 fell back to it and then labelled
+    // it "the zone's scheduled setpoint". With no honest reference the row
+    // renders without a delta badge.
     const rooms = bodyOf('private _renderRooms');
-    expect(rooms).toContain('const zoneRef = steer?.active ? (scheduled ?? setpoint) : setpoint;');
+    expect(rooms).toContain('const zoneRef = steer?.active ? this._scheduledSetpoint(zone) : setpoint;');
+    expect(rooms).not.toContain('scheduled ?? setpoint');
+    expect(rooms).toContain('r.temp == null || devRef == null || r.stale');
     expect(rooms).toContain('const devRef = isSteering && Number.isFinite(targetRaw) ? targetRaw : zoneRef;');
     expect(rooms).toContain('deviationColor(Math.round(r.temp - devRef), greenMax, amberMax)');
     expect(rooms).toContain('formatDelta(Math.round(r.temp - devRef))');
@@ -161,10 +180,12 @@ describe('C4/C7: steering unit gate, block-name bound, setConfig resets', () => 
     expect(body).toContain("const holToday = this._schedTarget === 'season' && !!this._offPeakState()?.active;");
     expect(body).toContain('holToday && this._holidayInUse(zone) ? holidayDayKey(holSrcNow, realTodayKey) : realTodayKey');
     expect(body).toContain("const todayBadge = holToday ? 'today · holiday' : 'today';");
-    // ...and the chip names the selected source for every zone, Weekday rows included.
+    // ...and the chip names a source for every zone, Weekday rows included
+    // (0.7.13) - but 0.7.16 makes it name the rows ACTUALLY IN FORCE, so a
+    // zone whose non-default twin has no current block is not labelled with a
+    // source the engine is not reading.
     expect(sched).toContain('offPeak.active && holSource');
-    expect(sched).toContain('? `Off-peak · ${holSource}`');
-    expect(sched).not.toContain('holInUse ? `Off-peak · ${holSource}`');
+    expect(sched).toContain('`Off-peak · ${holInUse || !holidayRowsInUse(holSource) ? holSource : HOLIDAY_DEFAULT}`');
     expect(body).not.toMatch(/const isToday = days\.includes\(todayKey\)/);
   });
 

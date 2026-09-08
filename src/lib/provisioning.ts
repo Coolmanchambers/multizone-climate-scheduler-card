@@ -580,12 +580,6 @@ export function buildDesired(input: ProvisionInput): DesiredObject[] {
       });
     }
   }
-  // Off-peak comfort (item 7): both helpers exist ONLY when the feature is
-  // configured, so unconfigured installs keep their exact inventory. The
-  // engine reads the offset HELPER (tunable without re-provisioning); the
-  // config value is only its creation seed. The pause helper holds an ISO
-  // date ("off-peak paused for this day"); it seeds nothing - unknown/empty
-  // never equals today, which means not paused.
   // Item 66: the running-detection tunables exist exactly when a zone has a
   // power sensor (the only template that reads them), so every other install
   // keeps its inventory byte-identical.
@@ -599,12 +593,18 @@ export function buildDesired(input: ProvisionInput): DesiredObject[] {
       });
     }
   }
+  // Off-peak (item 7): the pause helper exists ONLY when the feature is
+  // configured, so unconfigured installs keep their exact inventory. It holds
+  // an ISO INSTANT ("off-peak paused for this day") and seeds nothing -
+  // unknown/empty never equals today, which means not paused.
+  // 0.7.12: the comfort offset helper (`off_peak_offset`) is no longer
+  // desired, and nothing reads an offset any more. On an install that still
+  // has the helper the next Apply plans its Delete (managed and snapshot-
+  // logged; the signature/pristine gate applies to automations only) - the
+  // class stays in naming.ts so the registry reader still recognises it as
+  // ours rather than orphaning it.
   const offPeak = resolveOffPeak(input.features);
   if (offPeak) {
-    // 0.7.12: the comfort offset helper (`off_peak_offset`) is no longer
-    // desired. On an install that has it, the next Apply plans its Delete
-    // (managed + pristine, snapshot-logged) - the class stays in naming.ts so
-    // the registry reader still recognises it as ours.
     out.push({
       id: globalEntityId('off_peak_paused_on', p),
       kind: 'helper',

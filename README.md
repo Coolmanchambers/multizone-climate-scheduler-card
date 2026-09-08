@@ -132,6 +132,8 @@ objects, all tagged with the label `mzcs` so you can audit them at any time unde
 | `sensor.<prefix>_<zone>_expected_runtime` | Weather-normalized expectation |
 | `input_number.<prefix>_<zone>_k` | Learned runtime per cooling-degree-day |
 | `input_text.<prefix>_<zone>_applied_block` | Lets manual changes hold until the next block |
+| `sensor.<prefix>_<zone>_room_temp` | Power zones only: mirrors the thermostat's own reading |
+| `sensor.<prefix>_<zone>_room_trend` | Power zones only: how fast that reading is moving |
 
 **Global:** an active-season selector, tuning numbers (deviation thresholds, alert margin,
 learning window, degree-day base), a theme store, a next-block sensor, and an outdoor
@@ -143,6 +145,10 @@ nothing reads them today.
 
 **Automations:** the schedule engine, one fan-timer automation per zone, nightly runtime
 learning, the runtime anomaly alert, and an engine watchdog.
+
+A zone with a `power_entity` also adds three global running-detection tunables
+(`input_number.<prefix>_run_power_w`, `_run_delta_deg`, `_run_trend_rate`) shared by every
+power zone.
 
 **Only with a feature enabled:** off-peak holidays add a pause helper, plus -
 per zone - a "holiday source" selector and, per zone and season, a holiday schedule (see
@@ -377,9 +383,10 @@ usually occupied like a weekend, and a holiday Monday should not run your Monday
 `features.off_peak_entity` (editor: **Off-peak day entity**) at a switch or binary sensor that
 is **ON when today is off-peak**. While it is on, each zone runs the rows its own **On
 off-peak holidays, follow** setting names (see [Which rows a holiday follows](#which-rows-a-holiday-follows)),
-exactly as written. The card shows an **Off-peak** chip under the next-block line. If the flag
-is wrong for a day (a holiday your utility does not observe), tap the chip to **treat today as
-a normal day** - it resumes by itself at midnight.
+exactly as written. Each zone shows an **Off-peak · <its setting>** chip under the next-block
+line, so you can see at a glance which rows that zone is on. If the flag is wrong for a day (a
+holiday your utility does not observe), tap the chip to **treat today as a normal day** - it
+resumes by itself at midnight.
 
 > Until 0.7.11 this feature also shifted every setpoint toward comfort by an "off-peak
 > offset" helper. That offset is gone in 0.7.12: the rows you pick are the whole answer, and
@@ -438,8 +445,9 @@ The setting is per zone and does not change with the season. When the active sea
 changes, the Zones tab shows a reminder naming each zone and its choice so you can check it
 still makes sense; **Got it** dismisses it on that device. Two things are not kept: switching a
 zone away from **Custom** rewrites its holiday rows from the season rows (the card asks
-first), and turning off off-peak comfort in the card editor removes the holiday schedules with
-the rest of the feature's objects on the next Apply (their rows are written to the Apply log).
+first), and clearing the off-peak day entity in the card editor removes the holiday schedules
+with the rest of the feature's objects on the next Apply (their rows are written to the Apply
+log).
 
 On a holiday every zone's chip names its setting - **Off-peak · Weekend rows**, **Off-peak ·
 Weekday rows**, and so on - the next-block line comes from the rows in force, and the schedule

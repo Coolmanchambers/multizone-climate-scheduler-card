@@ -2,9 +2,9 @@
 // Lit/hass imports.
 //
 // On an off-peak day a zone can follow a DIFFERENT set of rows than the
-// weekday it happens to be: the maintainer's utility observes Monday holidays
-// and his weekend rows are the comfortable ones, so "a holiday follows the
-// weekend rows" is the whole feature for him. Per zone, never global, and the
+// weekday it happens to be. Utility holidays commonly land on a weekday the
+// house is occupied like a weekend, so the rows already written for the
+// weekend are usually the right ones. Per zone, never global, and the
 // engine can only read the CURRENT block of a schedule entity - it cannot be
 // told "use Saturday today" - so every choice except the default is realised
 // as a per-zone-per-season HOLIDAY schedule entity that the card keeps in sync
@@ -56,6 +56,80 @@ export function isDerivedSource(source: string): boolean {
 /** Whether the engine will read the holiday schedule for this source. */
 export function holidayRowsInUse(source: string | undefined): boolean {
   return isHolidaySource(source) && source !== HOLIDAY_DEFAULT;
+}
+
+/** The subset of a `schedule.*` entity's attributes the engine reads. */
+export interface ScheduleAttrs {
+  block?: unknown;
+  mode?: unknown;
+  cool_temp?: unknown;
+  heat_temp?: unknown;
+}
+
+export interface ScheduleInForce {
+  /** True when the engine is reading this zone's HOLIDAY twin right now. */
+  holidayRows: boolean;
+  /** The block name in force, or null when no block is current. */
+  block: string | null;
+  /**
+   * The single setpoint the engine would WRITE for that block, or null when
+   * there is no single number to show: no current block, an `off` block (the
+   * engine writes a mode, not a temperature), or a `heat_cool` block (the
+   * engine writes a PAIR - showing either half as "the setpoint" is wrong).
+   */
+  setpoint: number | null;
+}
+
+const numOrNull = (v: unknown): number | null => {
+  // Only a number or a numeric STRING. `Number([])` is 0 and `Number(null)` is
+  // 0, so a loose coercion turns a junk attribute into a real-looking 0 degrees
+  // (caught by this module's own test before it shipped).
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  if (typeof v === 'string' && v.trim() !== '') {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+};
+
+const blockName = (a: ScheduleAttrs | undefined): string | null =>
+  a && typeof a.block === 'string' && a.block !== '' ? a.block : null;
+
+/**
+ * Which rows the ENGINE has in force for a zone right now, and what it would
+ * write for them. This is the card's single source of truth for both, and it
+ * mirrors the generated automation exactly (see `holidayResolutionStep` and
+ * the seam's `singleExpr` in lib/automation-payloads.ts):
+ *
+ *   hol   = off-peak day (entity on, not paused) AND the zone's holiday-source
+ *           select is not the default AND the holiday twin has a CURRENT block
+ *           (an empty or gapped twin falls back to the season rows);
+ *   sched = the twin when `hol`, else the season schedule;
+ *   write = heat_temp on a heat block, else cool_temp, else heat_temp - and
+ *           nothing at all for `off` or `heat_cool`.
+ *
+ * It reads the schedule ENTITIES' own attributes, which Home Assistant
+ * evaluates server-side, so it needs no fetched week and cannot disagree with
+ * the engine about the current block (0.7.16: three separate card-side
+ * re-derivations had drifted apart, and two of them told the user the zone was
+ * running rows it was not).
+ */
+export function scheduleInForce(opts: {
+  offPeakActive: boolean;
+  source: string | undefined;
+  holiday: ScheduleAttrs | undefined;
+  season: ScheduleAttrs | undefined;
+}): ScheduleInForce {
+  const holidayRows =
+    opts.offPeakActive && holidayRowsInUse(opts.source) && blockName(opts.holiday) !== null;
+  const a = (holidayRows ? opts.holiday : opts.season) ?? {};
+  const block = blockName(a);
+  if (block === null) return { holidayRows, block: null, setpoint: null };
+  const mode = typeof a.mode === 'string' ? a.mode : 'cool';
+  if (mode === 'off' || mode === 'heat_cool') return { holidayRows, block, setpoint: null };
+  const cool = numOrNull(a.cool_temp);
+  const heat = numOrNull(a.heat_temp);
+  return { holidayRows, block, setpoint: mode === 'heat' ? heat : (cool ?? heat) };
 }
 
 const DAY_BY_LABEL: Record<string, DayKey> = {
