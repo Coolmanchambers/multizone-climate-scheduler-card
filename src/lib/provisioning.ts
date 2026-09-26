@@ -202,12 +202,15 @@ function numberHelpers(units: TemperatureUnits): Array<{ cls: GlobalClass; min: 
     c
       ? { cls: 'dev_amber_max', min: 1, max: 8, step: 1, initial: 2, unit: '°C' }
       : { cls: 'dev_amber_max', min: 1, max: 15, step: 1, initial: 4, unit: '°F' },
-    { cls: 'runtime_alert_margin', min: 5, max: 100, step: 5, initial: 35, unit: '%' },
+    // Engine v2: the margin is a relative floor under a standardised-residual
+    // rule, not the rule itself, so new installs seed 20 (was 35). Existing
+    // helpers keep their value - seeds are never re-applied.
+    { cls: 'runtime_alert_margin', min: 5, max: 100, step: 5, initial: 20, unit: '%' },
     { cls: 'runtime_alert_days', min: 1, max: 7, step: 1, initial: 3 },
+    // Engine v2: the learn window is the fit's memory (forgetting 1 - 2/(days+1)).
     { cls: 'runtime_learn_days', min: 7, max: 60, step: 1, initial: 30 },
-    c
-      ? { cls: 'cdd_base', min: 15, max: 27, step: 1, initial: 24, unit: '°C' }
-      : { cls: 'cdd_base', min: 60, max: 80, step: 1, initial: 75, unit: '°F' },
+    // (cdd_base retired by engine v2: the fit learns its own baseline. The
+    // class stays in naming.ts so an existing helper plans its Delete.)
   ];
 }
 
@@ -450,11 +453,23 @@ export function buildDesired(input: ProvisionInput): DesiredObject[] {
       spec: { name: `${label} ${z.name} runtime mirror` },
       meta: { model: 'runtime_mirror' },
     });
+    // Engine v2 (2026-09-26): the zone's runtime model - exponentially weighted
+    // least-squares sums, residual scale, CUSUM and last night's verdict as one
+    // JSON blob (input_text, 255 cap). Written nightly by the learning
+    // automation, read by the alert automation, the expected-runtime template
+    // and the card. Replaces the k helper; `expected_runtime` (k x CDD) is
+    // replaced by `runtime_expected` because template bodies are compared on
+    // name only, so a new formula needs a new id.
     out.push({
-      id: zoneEntityId('expected_runtime', p, z.slug),
+      id: zoneEntityId('runtime_model', p, z.slug),
+      kind: 'helper',
+      spec: { name: `${label} ${z.name} runtime model`, max: 255 },
+    });
+    out.push({
+      id: zoneEntityId('runtime_expected', p, z.slug),
       kind: 'template_sensor',
       spec: { name: `${label} ${z.name} expected runtime` },
-      meta: { model: 'k_x_cdd' },
+      meta: { model: 'runtime_expected' },
     });
     out.push({
       id: zoneEntityId('applied_block_marker', p, z.slug),
@@ -469,11 +484,6 @@ export function buildDesired(input: ProvisionInput): DesiredObject[] {
       id: zoneEntityId('zone_enabled', p, z.slug),
       kind: 'helper',
       spec: { name: `${label} ${z.name} enabled` },
-    });
-    out.push({
-      id: zoneEntityId('k_factor', p, z.slug),
-      kind: 'helper',
-      spec: { name: `${label} ${z.name} K`, min: 0, max: 10, step: 0.01 },
     });
     if (input.features.steering) {
       out.push({

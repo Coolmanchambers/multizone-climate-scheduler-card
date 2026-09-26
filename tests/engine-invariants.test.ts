@@ -1,4 +1,17 @@
 import { describe, it, expect } from 'vitest';
+import {
+  CUSUM_H,
+  CUSUM_K,
+  MAD_TO_SIGMA,
+  OFF_DAY_HOURS,
+  RANGE_SD,
+  RIDGE,
+  SCALE_ALPHA,
+  SCALE_FLOOR,
+  WARMUP_DRIFT,
+  WARMUP_SPIKE,
+  Z_SPIKE,
+} from '../src/lib/runtime-model';
 import { canonicalInput, allPayloads, zoneRefs, inventoryFor, VARIANTS } from './fixtures/canonical-config';
 
 /**
@@ -408,22 +421,27 @@ describe('watchdog (invariant 6 support)', () => {
 });
 
 describe('learning and alerting stay silent until they have data', () => {
-  it('learning skips mild days and unavailable runtimes', () => {
+  it('learning skips a night without an outdoor mean, a day already learned, and an unknown runtime', () => {
     const p = allPayloads(canonicalInput())['climate_mzcs_runtime_learning'] as Node;
-    const s = JSON.stringify(p);
-    expect(s).toContain('cdd > 0.5');
-    expect(s).toContain('runtime_h >= 0');
+    const steps = walk(p);
+    expect(steps.find((n) => n.alias === 'Skip the night when the outdoor mean is unavailable')!.value_template).toBe('{{ is_number(t_raw) }}');
+    expect(steps.find((n) => String(n.alias).startsWith('Skip a day already learned'))!.value_template).toBe(NIGHTLY_SKIP);
   });
 
-  it('the alert requires a learned expectation, a margin AND an absolute hour', () => {
-    // Three conditions together are what stop a fresh install notifying nightly
-    // while k is still seeding.
-    const p = allPayloads(canonicalInput())['climate_mzcs_runtime_alert'] as Node;
-    const cond = walk(p).find((n) => String(n.alias).startsWith('Only alert'))!;
-    const t = String(cond.value_template);
-    expect(t).toContain('exp_h > 0');
-    expect(t).toContain('margin / 100');
-    expect(t).toContain('(run_h - exp_h) > 1');
+  it('the nightly verdict gates are EXACT strings inside the one write template (engine v2)', () => {
+    // Pinned exactly (item 38 lesson: substring checks on boolean templates
+    // survive and->or). These decide whether a home gets a notification.
+    const w = nightlyWrite(canonicalInput());
+    expect(setOf(w, 'trusted')).toBe('has_exp and n >= 10 and sc > 0');
+    expect(setOf(w, 'in_range')).toBe('(n < 5) or (not has_exp) or (((t - m1) | abs) <= 2 * ((c11 / w) ** 0.5))');
+    expect(setOf(w, 'spike')).toBe('trusted and in_range and z > 3.5 and y > exp * (1 + margin / 100)');
+    expect(setOf(w, 'drift_up')).toBe('trusted and in_range and n >= 21 and ch_new > 5');
+    expect(setOf(w, 'drift_down')).toBe('trusted and in_range and n >= 21 and (not ch_new > 5) and cl_new > 5');
+    expect(setOf(w, 'ch_new')).toBe('([0, ch + z - 0.5] | max) if (trusted and in_range and n >= 21) else ch');
+    expect(setOf(w, 'cl_new')).toBe('([0, cl - z - 0.5] | max) if (trusted and in_range and n >= 21) else cl');
+    const alert = allPayloads(canonicalInput())['climate_mzcs_runtime_alert'] as Node;
+    const cond = walk(alert).find((n) => String(n.alias).startsWith('Only tonight'))!;
+    expect(cond.value_template).toBe("{{ learned == today and verdict != '' }}");
   });
 
   it('neither one touches a thermostat', () => {
@@ -461,26 +479,26 @@ describe('provisioned helper seeds and ranges (QA H3)', () => {
       alert_margin: seedOf('input_number.climate_runtime_alert_margin'),
       alert_days: seedOf('input_number.climate_runtime_alert_days'),
       learn_days: seedOf('input_number.climate_runtime_learn_days'),
-      cdd_base: seedOf('input_number.climate_cdd_base'),
     }).toEqual({
       confirm_days: 3,
       dwell_days: 14,
       dev_green: 2,
       dev_amber: 4,
-      alert_margin: 35,
+      // Engine v2: 20, a relative floor under the z rule (was 35, the rule itself).
+      alert_margin: 20,
       alert_days: 3,
       learn_days: 30,
-      cdd_base: 75,
     });
   });
 
-  it('the per-zone k factor keeps a range that can express what learning writes', () => {
-    // Learning writes `runtime_h / cdd` rounded to 2dp. A max below a few hours
-    // per degree-day, or a step coarser than 0.01, clamps or quantises every
-    // value the EMA produces and the feature dies silently.
+  it('the per-zone runtime model is an input_text with the 255 cap the blob needs (engine v2)', () => {
+    // The nightly write is a ~190-character JSON blob; HA's default cap of
+    // 100 would truncate it and the next night would read garbage.
     for (const z of ['zone_one', 'zone_two', 'zone_three']) {
-      expect(specOf(`input_number.climate_${z}_k`), z).toMatchObject({ min: 0, max: 10, step: 0.01 });
+      expect(specOf(`input_text.climate_${z}_runtime_model`), z).toMatchObject({ max: 255 });
+      expect(byId.has(`input_number.climate_${z}_k`), `${z} k helper retired`).toBe(false);
     }
+    expect(byId.has('input_number.climate_cdd_base')).toBe(false);
   });
 
   it('never seeds a value into the zone kill switch', () => {
@@ -672,7 +690,7 @@ describe('item 38: exact gate + ordered calls across the WHOLE matrix', () => {
           'input_text.set_value -> {{ repeat.item.marker }}',
         ],
         [`${pfx}_mzcs_watchdog`]: ['persistent_notification.create -> (none)'],
-        [`${pfx}_mzcs_runtime_learning`]: ['input_number.set_value -> {{ repeat.item.k }}'],
+        [`${pfx}_mzcs_runtime_learning`]: ['input_text.set_value -> {{ repeat.item.model }}'],
       };
       if (input.features.anomaly_alerts) {
         expected[`${pfx}_mzcs_runtime_alert`] = ['persistent_notification.create -> (none)'];
@@ -717,6 +735,10 @@ describe('item 38: exact gate + ordered calls across the WHOLE matrix', () => {
  * trigger while a manual thermostat change (touching none of these) still
  * holds until the next block. Pinned across the whole matrix, exactly.
  */
+/** Engine v2: the nightly model write, pinned exactly (mirrors src/lib/runtime-model.ts nightlyStep). */
+const MODEL_WRITE_VALUE_UNUSED =
+  "{{ dict(v=1, w=((w if off else lam * w + 1) | round(4)), st=((st if off else lam * st + t) | round(4)), sy=((sy if off else lam * sy + y_used) | round(4)), stt=((stt if off else lam * stt + t * t) | round(4)), sty=((sty if off else lam * sty + t * y_used) | round(4)), n=(n if off else n + 1), sc=((sc if off else sc_new) | round(4)), ch=((ch if off else (0 if drift_up else ch_new)) | round(4)), cl=((cl if off else (0 if drift_down else cl_new)) | round(4)), d=today, y=(y | round(4)), e=(exp | round(4)), z=((0 if off else z) | round(4)), a=(\"\" if off else alert), s=season) | to_json }}";
+
 describe('0.7.7 review: the applied-block marker is composed of the block CONTENT', () => {
   const rows = [{ name: 'default', overrides: {} as Record<string, unknown> }, ...VARIANTS];
   const BASE = "season ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat";
@@ -754,13 +776,22 @@ describe('0.7.7 review: the applied-block marker is composed of the block CONTEN
       expect(t).toContain("states(repeat.item.climate) not in ['unavailable', 'unknown'] and mark != states(repeat.item.marker)");
     });
 
-    it(`${v.name}: the learning write clamps k to the helper max and continues on error`, () => {
+    it(`${v.name}: the learning write is the WHOLE model in ONE template, continues on error, and stamps an off day without learning it`, () => {
       const learn = (allPayloads(input) as Record<string, Node>)[`${input.prefix}_mzcs_runtime_learning`]!;
-      const write = walk(learn).find((n) => n.alias === 'Write the new k') as Node;
+      const write = walk(learn).find((n) => String(n.alias).startsWith("Score today against last night's fit")) as Node;
       expect(write.continue_on_error).toBe(true);
-      expect((write.data as Node).value).toBe(
-        '{{ [ ((runtime_h / cdd) if old_k == 0 else (alpha * (runtime_h / cdd) + (1 - alpha) * old_k)), 10 ] | min | round(2) }}',
+      expect(actionOf(write)).toBe('input_text.set_value');
+      expect((write.target as Node).entity_id).toBe('{{ repeat.item.model }}');
+      // Exactly the default template with the prefix and unit scale substituted:
+      // no other variation across the matrix.
+      const expected = NIGHTLY_WRITE.replace('input_select.climate_season', `input_select.${input.prefix}_season`).replace(
+        '((t_raw | float) - 75) / 10',
+        input.units === 'C' ? '((t_raw | float) - 24) / 5' : '((t_raw | float) - 75) / 10',
       );
+      expect((write.data as Node).value).toBe(expected);
+      // No numeric intermediate leaves a variables: step (blocker B1, 2026-09-26).
+      const varBlocks = walk(learn).filter((n) => n.variables).map((n) => Object.keys(n.variables as Node));
+      expect(varBlocks).toEqual([['t_raw', 'lam', 'margin', 'today']]);
     });
 
     it(`${v.name}: the apply step's choose branches are in EXACTLY this order`, () => {
@@ -778,4 +809,48 @@ describe('0.7.7 review: the applied-block marker is composed of the block CONTEN
       expect(apply.default).toEqual([]);
     });
   }
+});
+
+/**
+ * Engine v2: the nightly close is ONE template per zone (review 2026-09-26, B1:
+ * Home Assistant re-types rendered variables, and a value in scientific
+ * notation becomes a string that the next multiplication cannot use). Pinned
+ * EXACTLY, and its numeric constants are asserted against the TS constants,
+ * because the solve and score arithmetic had no failing test before (M3).
+ */
+const NIGHTLY_SKIP = "{% set raw = states(repeat.item.model) %}{% set m = (raw | from_json(default={})) if raw[:1] == '{' else {} %}{{ m.get('d', '') != today and (states(repeat.item.runtime) | float(-1)) >= 0 }}";
+const NIGHTLY_WRITE =
+  "{% set raw = states(repeat.item.model) %}{% set m = (raw | from_json(default={})) if raw[:1] == '{' else {} %}{% set season = states('input_select.climate_season') %}{% set reset = m.get('s', '') != '' and m.get('s', '') != season %}{% set y = states(repeat.item.runtime) | float(-1) %}{% set t = ((t_raw | float) - 75) / 10 %}{% set w = 0 if reset else (m.get('w', 0) | float(0)) %}{% set st = 0 if reset else (m.get('st', 0) | float(0)) %}{% set sy = 0 if reset else (m.get('sy', 0) | float(0)) %}{% set stt = 0 if reset else (m.get('stt', 0) | float(0)) %}{% set sty = 0 if reset else (m.get('sty', 0) | float(0)) %}{% set n = 0 if reset else (m.get('n', 0) | int(0)) %}{% set sc = 0 if reset else (m.get('sc', 0) | float(0)) %}{% set ch = 0 if reset else (m.get('ch', 0) | float(0)) %}{% set cl = 0 if reset else (m.get('cl', 0) | float(0)) %}{% set has_exp = w > 0 %}{% set m1 = (st / w) if w > 0 else 0 %}{% set my = (sy / w) if w > 0 else 0 %}{% set c11 = stt - w * m1 * m1 + 0.25 %}{% set kt = (sty - w * m1 * my) / c11 %}{% set a = my - kt * m1 %}{% set exp = (a + kt * t) if has_exp else 0 %}{% set off = y < 0.25 %}{% set trusted = has_exp and n >= 10 and sc > 0 %}{% set resid = (y - exp) if has_exp else 0 %}{% set h = (1 / w + ((t - m1) ** 2) / c11) if has_exp else 0 %}{% set z = (resid / (sc * ((1 + h) ** 0.5))) if trusted else 0 %}{% set ec = ([ [resid, 3 * sc] | min, -3 * sc ] | max) if trusted else resid %}{% set y_used = (exp + ec) if trusted else y %}{% set sc_new = ([0.25, 0.9 * sc + 0.1 * 1.2533 * (ec | abs)] | max) if trusted else (([0.25, 1.2533 * (resid | abs)] | max) if (has_exp and n <= 1) else (([0.25, 0.9 * sc + 0.1 * 1.2533 * (resid | abs)] | max) if has_exp else sc)) %}{% set in_range = (n < 5) or (not has_exp) or (((t - m1) | abs) <= 2 * ((c11 / w) ** 0.5)) %}{% set ch_new = ([0, ch + z - 0.5] | max) if (trusted and in_range and n >= 21) else ch %}{% set cl_new = ([0, cl - z - 0.5] | max) if (trusted and in_range and n >= 21) else cl %}{% set spike = trusted and in_range and z > 3.5 and y > exp * (1 + margin / 100) %}{% set drift_up = trusted and in_range and n >= 21 and ch_new > 5 %}{% set drift_down = trusted and in_range and n >= 21 and (not ch_new > 5) and cl_new > 5 %}{% set alert = 'spike' if spike else ('drift_up' if drift_up else ('drift_down' if drift_down else '')) %}{{ dict(v=1, w=((w if off else lam * w + 1) | round(4)), st=((st if off else lam * st + t) | round(4)), sy=((sy if off else lam * sy + y_used) | round(4)), stt=((stt if off else lam * stt + t * t) | round(4)), sty=((sty if off else lam * sty + t * y_used) | round(4)), n=(n if off else n + 1), sc=((sc if off else sc_new) | round(4)), ch=((ch if off else (0 if drift_up else ch_new)) | round(4)), cl=((cl if off else (0 if drift_down else cl_new)) | round(4)), d=today, y=(y | round(4)), e=(exp | round(4)), z=((0 if off else z) | round(4)), a=(\"\" if off else alert), s=season) | to_json }}";
+const NIGHTLY_ALERT_READ = {"verdict": "{% set raw = states(repeat.item.model) %}{% set m = (raw | from_json(default={})) if raw[:1] == '{' else {} %}{{ m.get('a', '') }}", "learned": "{% set raw = states(repeat.item.model) %}{% set m = (raw | from_json(default={})) if raw[:1] == '{' else {} %}{{ m.get('d', '') }}"};
+
+function nightlyWrite(input: ReturnType<typeof canonicalInput>): string {
+  const learn = (allPayloads(input) as Record<string, Node>)[`${input.prefix}_mzcs_runtime_learning`]!;
+  const write = walk(learn).find((n) => n.action === 'input_text.set_value') as Node;
+  return String((write.data as Node).value);
+}
+/** The right-hand side of `{% set NAME = ... %}` inside a template. */
+function setOf(tpl: string, name: string): string {
+  const m = tpl.match(new RegExp(`\\{% set ${name} = (.*?) %\\}`));
+  return m ? m[1]! : '';
+}
+
+describe('engine v2: the nightly close template is pinned exactly and agrees with the TS constants', () => {
+  it('the default write template is byte-exact, and the alert reads only strings from its variables step', () => {
+    expect(nightlyWrite(canonicalInput())).toBe(NIGHTLY_WRITE);
+    const alert = allPayloads(canonicalInput())['climate_mzcs_runtime_alert'] as Node;
+    expect(walk(alert).find((n) => n.variables && (n.variables as Node).verdict)!.variables).toEqual(NIGHTLY_ALERT_READ);
+  });
+  it('the numeric constants in the Jinja are the TS constants', () => {
+    const w = NIGHTLY_WRITE;
+    expect(setOf(w, 'c11')).toBe(`stt - w * m1 * m1 + ${RIDGE}`);
+    expect(setOf(w, 'off')).toBe(`y < ${OFF_DAY_HOURS}`);
+    expect(setOf(w, 'trusted')).toContain(`n >= ${WARMUP_SPIKE}`);
+    expect(setOf(w, 'drift_up')).toContain(`n >= ${WARMUP_DRIFT}`);
+    expect(setOf(w, 'drift_up')).toContain(`ch_new > ${CUSUM_H}`);
+    expect(setOf(w, 'ch_new')).toContain(`z - ${CUSUM_K}`);
+    expect(setOf(w, 'spike')).toContain(`z > ${Z_SPIKE}`);
+    expect(setOf(w, 'in_range')).toContain(`<= ${RANGE_SD} *`);
+    expect(setOf(w, 'sc_new')).toContain(`[${SCALE_FLOOR}, ${1 - SCALE_ALPHA} * sc + ${SCALE_ALPHA} * ${MAD_TO_SIGMA} *`);
+    expect(w).toContain('from_json(default={})');
+  });
 });

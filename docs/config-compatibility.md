@@ -78,7 +78,11 @@ plus a changelog line stating **"every existing install will plan exactly N Upda
 Declared instances of that rule so far (not config migrations - spec changes, recorded here so the
 canary history stays explainable): 0.7.7 moved the engine and learning signatures (two Updates per
 install); the release after 0.7.7 added `max: 255` to every `input_text` spec (one Update per text
-helper created before 0.7.7, when the executor still left Home Assistant's default cap of 100).
+helper created before 0.7.7, when the executor still left Home Assistant's default cap of 100);
+0.7.17 replaced the runtime anomaly engine (per install with Z zones: Z + Z Creates for the
+runtime model blobs and the new expected-runtime sensors, an Update each for the learning and
+alert automations, and Z + Z + 1 Deletes for the k helpers, the old expected-runtime sensors and
+`cdd_base` - 6 / 2 / 7 on a three-zone install with alerts on).
 
 This is the rule with teeth. A generated automation carries its own content signature, so any drift
 in what a config produces makes every install that never touched anything plan work it did not ask

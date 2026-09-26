@@ -520,7 +520,7 @@ describe('seasons[].key: refuse ONLY the genuinely broken case (item 9, option c
       seasons: [keyless('Summer'), keyless('Winter')] as never,
     } as ProvisionInput;
     expect(() => buildDesired(cfg)).not.toThrow();
-    expect(buildDesired(cfg)).toHaveLength(18); // globals + 4 automations, as at v0.7.1
+    expect(buildDesired(cfg)).toHaveLength(17); // globals + 4 automations (cdd_base retired by engine v2; 18 at v0.7.1)
   });
 
   it('does NOT refuse key:null beside an absent key - their ids are DISTINCT and both converged at v0.7.1', () => {
@@ -790,7 +790,6 @@ describe('registry row: units (absent -> F, item 51, added after 0.7.9)', () => 
     const moved = c.filter((o, i) => JSON.stringify(o.spec) !== JSON.stringify(f[i]!.spec)).map((o) => o.id);
     expect(moved.sort()).toEqual([
       'automation:climate_mzcs_runtime_learning',
-      'input_number.climate_cdd_base',
       'input_number.climate_dev_amber_max',
       'input_number.climate_dev_green_max',
     ]);

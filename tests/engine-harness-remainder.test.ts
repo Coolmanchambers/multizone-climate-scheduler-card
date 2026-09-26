@@ -9,6 +9,12 @@ import { fetchExisting } from '../src/registry-read';
 import { executePlan, execContextFor } from '../src/provision-exec';
 import type { HassLike } from '../src/ha-types';
 
+/** Engine v2 nightly write and model read, pinned exactly (mirrors src/lib/runtime-model.ts). */
+const LEARNING_WRITE_VALUE =
+  "{% set raw = states(repeat.item.model) %}{% set m = (raw | from_json(default={})) if raw[:1] == '{' else {} %}{% set season = states('input_select.climate_season') %}{% set reset = m.get('s', '') != '' and m.get('s', '') != season %}{% set y = states(repeat.item.runtime) | float(-1) %}{% set t = ((t_raw | float) - 75) / 10 %}{% set w = 0 if reset else (m.get('w', 0) | float(0)) %}{% set st = 0 if reset else (m.get('st', 0) | float(0)) %}{% set sy = 0 if reset else (m.get('sy', 0) | float(0)) %}{% set stt = 0 if reset else (m.get('stt', 0) | float(0)) %}{% set sty = 0 if reset else (m.get('sty', 0) | float(0)) %}{% set n = 0 if reset else (m.get('n', 0) | int(0)) %}{% set sc = 0 if reset else (m.get('sc', 0) | float(0)) %}{% set ch = 0 if reset else (m.get('ch', 0) | float(0)) %}{% set cl = 0 if reset else (m.get('cl', 0) | float(0)) %}{% set has_exp = w > 0 %}{% set m1 = (st / w) if w > 0 else 0 %}{% set my = (sy / w) if w > 0 else 0 %}{% set c11 = stt - w * m1 * m1 + 0.25 %}{% set kt = (sty - w * m1 * my) / c11 %}{% set a = my - kt * m1 %}{% set exp = (a + kt * t) if has_exp else 0 %}{% set off = y < 0.25 %}{% set trusted = has_exp and n >= 10 and sc > 0 %}{% set resid = (y - exp) if has_exp else 0 %}{% set h = (1 / w + ((t - m1) ** 2) / c11) if has_exp else 0 %}{% set z = (resid / (sc * ((1 + h) ** 0.5))) if trusted else 0 %}{% set ec = ([ [resid, 3 * sc] | min, -3 * sc ] | max) if trusted else resid %}{% set y_used = (exp + ec) if trusted else y %}{% set sc_new = ([0.25, 0.9 * sc + 0.1 * 1.2533 * (ec | abs)] | max) if trusted else (([0.25, 1.2533 * (resid | abs)] | max) if (has_exp and n <= 1) else (([0.25, 0.9 * sc + 0.1 * 1.2533 * (resid | abs)] | max) if has_exp else sc)) %}{% set in_range = (n < 5) or (not has_exp) or (((t - m1) | abs) <= 2 * ((c11 / w) ** 0.5)) %}{% set ch_new = ([0, ch + z - 0.5] | max) if (trusted and in_range and n >= 21) else ch %}{% set cl_new = ([0, cl - z - 0.5] | max) if (trusted and in_range and n >= 21) else cl %}{% set spike = trusted and in_range and z > 3.5 and y > exp * (1 + margin / 100) %}{% set drift_up = trusted and in_range and n >= 21 and ch_new > 5 %}{% set drift_down = trusted and in_range and n >= 21 and (not ch_new > 5) and cl_new > 5 %}{% set alert = 'spike' if spike else ('drift_up' if drift_up else ('drift_down' if drift_down else '')) %}{{ dict(v=1, w=((w if off else lam * w + 1) | round(4)), st=((st if off else lam * st + t) | round(4)), sy=((sy if off else lam * sy + y_used) | round(4)), stt=((stt if off else lam * stt + t * t) | round(4)), sty=((sty if off else lam * sty + t * y_used) | round(4)), n=(n if off else n + 1), sc=((sc if off else sc_new) | round(4)), ch=((ch if off else (0 if drift_up else ch_new)) | round(4)), cl=((cl if off else (0 if drift_down else cl_new)) | round(4)), d=today, y=(y | round(4)), e=(exp | round(4)), z=((0 if off else z) | round(4)), a=(\"\" if off else alert), s=season) | to_json }}";
+// (the model read lives inside the write template since the single-template close)
+const LEARNING_MODEL_READ_UNUSED = "{% set raw = states(repeat.item.model) %}{{ (raw | from_json) if raw[:1] == '{' else {} }}";
+
 /**
  * Backlog item 38, the REMAINDER of the round-3 repair list. The structural
  * half (exact gates + ordered call lists across the matrix) shipped in 0.7.3;
@@ -101,26 +107,27 @@ describe('item 38: every repeat.for_each carries EXACTLY the rows the naming con
       );
     });
 
-    it(`${r.name}: learning writes each zone's OWN k from its OWN runtime`, () => {
+    it(`${r.name}: learning scores each zone's OWN runtime and writes its OWN model`, () => {
       const rows = forEachOf(`${p}_mzcs_runtime_learning`);
       expect(rows).toHaveLength(1);
       expect(rows[0]).toEqual(
         refs.map((z) => ({
+          name: z.name,
+          model: zoneEntityId('runtime_model', p, z.slug),
           runtime: zoneEntityId('runtime_today', p, z.slug),
-          k: zoneEntityId('k_factor', p, z.slug),
         })),
       );
     });
 
     if (input.features.anomaly_alerts) {
-      it(`${r.name}: the alert compares each zone's runtime against its OWN expectation`, () => {
+      it(`${r.name}: the alert reads each zone's OWN model for its verdict`, () => {
         const rows = forEachOf(`${p}_mzcs_runtime_alert`);
         expect(rows).toHaveLength(1);
         expect(rows[0]).toEqual(
           refs.map((z) => ({
             name: z.name,
-            runtime: zoneEntityId('runtime_today', p, z.slug),
-            expected: zoneEntityId('expected_runtime', p, z.slug),
+            slug: z.slug,
+            model: zoneEntityId('runtime_model', p, z.slug),
           })),
         );
       });
@@ -312,31 +319,35 @@ describe('item 38: every service call sends EXACTLY its expected data, in order'
             action: 'persistent_notification.create',
             target: undefined,
             data: {
-              title: 'HVAC running high',
+              notification_id: `${p}_runtime_{{ repeat.item.slug }}`,
+              title: "{{ 'HVAC running high' if verdict == 'spike' else ('HVAC runtime drifting up' if verdict == 'drift_up' else 'HVAC runtime dropped') }}",
               message:
-                '{{ repeat.item.name }} has run {{ run_h | round(1) }}h today vs ~{{ exp_h | round(1) }}h expected for this weather. Worth a look (filters, doors, refrigerant).',
+                "{% set raw = states(repeat.item.model) %}{% set m = (raw | from_json(default={})) if raw[:1] == '{' else {} %}{% set ran_h = m.get('y', 0) | float(0) %}{% set exp_h = m.get('e', 0) | float(0) %}{% set miss_h = m.get('sc', 0) | float(0) %}{% if verdict == 'spike' %}{{ repeat.item.name }} ran {{ ran_h | round(1) }}h today vs ~{{ exp_h | round(1) }}h expected from its own history and today's weather (a typical miss is {{ miss_h | round(1) }}h). Worth a look (filters, doors, refrigerant).{% elif verdict == 'drift_up' %}{{ repeat.item.name }} has been running above what its history and the weather predict for several days in a row (today {{ ran_h | round(1) }}h vs ~{{ exp_h | round(1) }}h). Check the filter and refrigerant, and whether anything changed.{% else %}{{ repeat.item.name }} has been running well below what its history predicts for several days (today {{ ran_h | round(1) }}h vs ~{{ exp_h | round(1) }}h). If the unit is fine, its running sensor or power feed may have stopped counting.{% endif %}",
             },
           },
         ]);
       }
     });
 
-    it(`${r.name}: learning writes the clamped EMA and nothing else`, () => {
+    it(`${r.name}: learning writes the whole model blob and nothing else`, () => {
       expect(callsOf(`${p}_mzcs_runtime_learning`)).toEqual([
         {
-          action: 'input_number.set_value',
-          target: { entity_id: '{{ repeat.item.k }}' },
-          data: {
-            value:
-              '{{ [ ((runtime_h / cdd) if old_k == 0 else (alpha * (runtime_h / cdd) + (1 - alpha) * old_k)), 10 ] | min | round(2) }}',
-          },
+          action: 'input_text.set_value',
+          target: { entity_id: '{{ repeat.item.model }}' },
+          data: { value: LEARNING_WRITE_VALUE.replace("input_select.climate_season", `input_select.${p}_season`).replace('((t_raw | float) - 75) / 10', input.units === 'C' ? '((t_raw | float) - 24) / 5' : '((t_raw | float) - 75) / 10') },
         },
       ]);
-      const vars = walk(payloads[`${p}_mzcs_runtime_learning`]!).find((n) => (n.variables as Node | undefined)?.cdd)!;
+      const learn = payloads[`${p}_mzcs_runtime_learning`]!;
+      const vars = walk(learn).find((n) => (n.variables as Node | undefined)?.t_raw)!;
       expect(vars.variables).toEqual({
-        cdd: `{{ [ (states('sensor.${p}_outdoor_daily_mean') | float(0)) - (states('${globalEntityId('cdd_base', p)}') | float(${input.units === 'C' ? 24 : 75})), 0 ] | max }}`,
-        alpha: `{{ 2 / ((states('${globalEntityId('runtime_learn_days', p)}') | float(30)) + 1) }}`,
+        t_raw: `{{ states('sensor.${p}_outdoor_daily_mean') }}`,
+        lam: `{{ 1 - 2 / ((states('${globalEntityId('runtime_learn_days', p)}') | float(30)) + 1) }}`,
+        margin: `{{ states('${globalEntityId('runtime_alert_margin', p)}') | float(20) }}`,
+        today: "{{ now().strftime('%Y-%m-%d') }}",
       });
+      // The feature scaling and the model read live inside the write template (one
+      // template per zone; see the generator's header comment).
+      expect(String((walk(learn).find((n) => n.action === 'input_text.set_value')!.data as Node).value)).toContain(input.units === 'C' ? '((t_raw | float) - 24) / 5' : '((t_raw | float) - 75) / 10');
     });
 
     if (input.features.fan_timer) {
@@ -398,13 +409,13 @@ describe('item 38: executor Jinja goldens (sensor bodies are creation-only and u
       'binary_sensor.climate_zone_three_running',
       'binary_sensor.climate_zone_two_running',
       'sensor.climate_next_block',
-      'sensor.climate_zone_one_expected_runtime',
+      'sensor.climate_zone_one_runtime_expected',
       'sensor.climate_zone_one_runtime_mirror',
       'sensor.climate_zone_one_runtime_today',
-      'sensor.climate_zone_three_expected_runtime',
+      'sensor.climate_zone_three_runtime_expected',
       'sensor.climate_zone_three_runtime_mirror',
       'sensor.climate_zone_three_runtime_today',
-      'sensor.climate_zone_two_expected_runtime',
+      'sensor.climate_zone_two_runtime_expected',
       'sensor.climate_zone_two_runtime_mirror',
       'sensor.climate_zone_two_runtime_today',
     ]);
@@ -438,7 +449,7 @@ describe('item 38: executor Jinja goldens (sensor bodies are creation-only and u
     });
   });
 
-  it('the mirror mirrors runtime_today with state_class measurement; expected runtime is k x CDD', async () => {
+  it('the mirror mirrors runtime_today with state_class measurement; expected runtime solves the zone model (engine v2)', async () => {
     const flows = await captureFlows(canonicalInput());
     expect(flows['sensor.climate_zone_one_runtime_mirror']).toEqual({
       handler: 'template',
@@ -450,13 +461,14 @@ describe('item 38: executor Jinja goldens (sensor bodies are creation-only and u
         state_class: 'measurement',
       },
     });
-    expect(flows['sensor.climate_zone_one_expected_runtime']).toEqual({
+    expect(flows['sensor.climate_zone_one_expected_runtime']).toBeUndefined();
+    expect(flows['sensor.climate_zone_one_runtime_expected']).toEqual({
       handler: 'template',
       menu: 'sensor',
       fields: {
         name: 'Climate Zone One expected runtime',
         state:
-          "{{ (states('input_number.climate_zone_one_k') | float(0)) * ([ (states('sensor.climate_outdoor_daily_mean') | float(0)) - (states('input_number.climate_cdd_base') | float(75)), 0 ] | max) | round(2) }}",
+          "{% set raw = states('input_text.climate_zone_one_runtime_model') %}{% set m = (raw | from_json(default={})) if raw[:1] == '{' else {} %}{% set w = m.get('w', 0) | float(0) %}{% set tr = states('sensor.climate_outdoor_daily_mean') %}{% if w > 0 and is_number(tr) %}{% set t = ((tr | float) - 75) / 10 %}{% set m1 = (m.get('st', 0) | float(0)) / w %}{% set my = (m.get('sy', 0) | float(0)) / w %}{% set c11 = (m.get('stt', 0) | float(0)) - w * m1 * m1 + 0.25 %}{% set kt = ((m.get('sty', 0) | float(0)) - w * m1 * my) / c11 %}{{ ([my - kt * m1 + kt * t, 0] | max) | round(2) }}{% else %}{{ none }}{% endif %}",
         unit_of_measurement: 'h',
         state_class: 'measurement',
       },

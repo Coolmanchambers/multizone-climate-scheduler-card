@@ -129,22 +129,22 @@ objects, all tagged with the label `mzcs` so you can audit them at any time unde
 | `binary_sensor.<prefix>_<zone>_running` | True while the zone is actively heating/cooling |
 | `sensor.<prefix>_<zone>_runtime_today` | Hours run today |
 | `sensor.<prefix>_<zone>_runtime_mirror` | Mirrors runtime for long-term statistics |
-| `sensor.<prefix>_<zone>_expected_runtime` | Weather-normalized expectation |
-| `input_number.<prefix>_<zone>_k` | Learned runtime per cooling-degree-day |
+| `sensor.<prefix>_<zone>_runtime_expected` | Today's expected hours, from the zone's own history and the weather |
+| `input_text.<prefix>_<zone>_runtime_model` | The zone's learned runtime model (a small JSON blob, written nightly) |
 | `input_text.<prefix>_<zone>_applied_block` | Lets manual changes hold until the next block |
 | `sensor.<prefix>_<zone>_room_temp` | Power zones only: mirrors the thermostat's own reading |
 | `sensor.<prefix>_<zone>_room_trend` | Power zones only: how fast that reading is moving |
 
 **Global:** an active-season selector, tuning numbers (deviation thresholds, alert margin,
-learning window, degree-day base), a theme store, a next-block sensor, and an outdoor
-temperature sensor plus its 24-hour mean.
+learning window), a theme store, a next-block sensor, and an outdoor temperature sensor plus
+its 24-hour mean.
 
 Four more helpers are created and reserved for features that are not shipped yet — a season
 mode selector, season confirm/dwell day counts, and a runtime alert day count. They are inert;
 nothing reads them today.
 
-**Automations:** the schedule engine, one fan-timer automation per zone, nightly runtime
-learning, the runtime anomaly alert, and an engine watchdog.
+**Automations:** the schedule engine, one fan-timer automation per zone, the nightly runtime
+close (learning and scoring), the runtime anomaly alert, and an engine watchdog.
 
 A zone with a `power_entity` also adds three global running-detection tunables
 (`input_number.<prefix>_run_power_w`, `_run_delta_deg`, `_run_trend_rate`) shared by every
@@ -539,10 +539,35 @@ card keeps a minimum gap between them.
 
 ### Learning takes time, and needs a weather entity
 
-The runtime anomaly alert stays quiet until it has learned each zone's runtime-per-degree-day.
-Expect it to read "learning" for several warm days after setup, and note that it only learns on
-days with meaningful cooling demand. No weather entity means no learning and no alerts — the
-rest of the card is unaffected.
+Each zone learns its own daily runtime model from its own history: a baseline number of hours
+plus how much the outdoor temperature moves it. There is no fixed base temperature, so a home
+that runs its air conditioning into the 60s learns that instead of being told it should not.
+Expect the chip to read "learning" for the first five nights, and the alert to stay silent for
+the first ten. Days the unit never ran are skipped, not learned from.
+
+The nightly close scores each day against what the model predicted. A single day far outside
+the zone's own normal miss (three and a half times it, and above the alert margin) raises **HVAC running
+high**. A run of days each a little over prediction accumulates and, after three weeks of
+learning, raises **HVAC runtime drifting up** — the dirty-filter case a one-day rule cannot see.
+The mirror image, a zone that suddenly runs far *less* than its history predicts, raises
+**HVAC runtime dropped**, which usually means the running sensor or power feed stopped counting.
+Weather far outside anything the model has seen never alerts; the model learns the day and
+waits. No weather entity means no learning and no alerts — the rest of the card is unaffected.
+
+Three limits, stated plainly:
+
+- **A heat pump needs the season switch.** The model is one straight line in outdoor
+  temperature, which cannot fit both sides of a balance point. Switching the active season
+  restarts each zone's learning (the model remembers the season it learned under), so switch
+  seasons when you change from cooling to heating rather than letting one line straddle both.
+- **A sustained fault becomes the new normal.** The model keeps learning after a drift alert,
+  so a filter that stays dirty is absorbed into the baseline within about the learn window;
+  expect two or three "drifting up" notifications, then silence. Treat the first one as the
+  prompt to look.
+- **A very noisy zone will see an occasional single-day alert.** The spike rule is a
+  3.5-sigma test against the zone's own learned scatter; on a zone whose days already swing by
+  hours, expect a false one roughly once every couple of years. Raise the alert margin on the
+  Tuning tab if that is too many.
 
 ### Moving or copying the card to another dashboard
 
@@ -683,12 +708,12 @@ display:                              # optional, presentation only
 | `seasons[].name` | string | — | Display name. Safe to rename at any time; the `key` is what entity ids use. |
 | `seasons[].default_mode` | enum | — | `cool`, `heat`, `heat_cool`, or `off`. |
 | `season_switch` | enum | `manual` | Written by the visual editor; only `manual` does anything today (the auto modes are the planned recommender). |
-| `weather_entity` | string | — | Enables outdoor tracking, learning, and alerts. |
+| `weather_entity` | string | — | Enables outdoor tracking, runtime learning, and alerts. |
 | `features.fan_timer` | list | `[15,30,60]` | Fan timer presets, in minutes. Omitting the key keeps the defaults; set it to `[]` to hide the chips and skip the fan timers and their automations. |
-| `features.anomaly_alerts` | bool | `true` | Creates the evening runtime alert automation. |
+| `features.anomaly_alerts` | bool | `true` | Creates the nightly runtime alert automation (it reads the verdict the nightly close writes). |
 | `features.fan_guard` | string | — | A helper that suppresses fan-off while it is on. |
 | `features.eco_preset` | string \| `false` | `eco` | Standby preset the engine stands down for; `false` disables the gate. |
-| `units` | `F` \| `C` | `F` | Temperature units for the provisioned helpers and templates (deviation thresholds, cooling degree-day base, steering band and target, outdoor and room-temp sensors, learning fallback). The default is °F, as every install before this option was; set `C` on a Celsius install (the settings panel hints when your Home Assistant is metric). Changing it on a provisioned install plans Updates on those helpers, and Home Assistant clamps their current values into the new ranges - re-check the Tuning tab afterwards. |
+| `units` | `F` \| `C` | `F` | Temperature units for the provisioned helpers and templates (deviation thresholds, steering band and target, outdoor and room-temp sensors, the runtime model's temperature scale). The default is °F, as every install before this option was; set `C` on a Celsius install (the settings panel hints when your Home Assistant is metric). Changing it on a provisioned install plans Updates on those helpers, and Home Assistant clamps their current values into the new ranges - re-check the Tuning tab afterwards. |
 | `zones[].guard_entity` | string | — | Optional `input_boolean` or `binary_sensor`. While it is **on** the engine stands down for this zone and leaves the thermostat as it is; it resumes at its next trigger once the guard is off. For external writers that are not a thermostat preset - a demand-response bump, a presence flag. |
 | `features.off_peak_entity` | string | — | A `binary_sensor` or `input_boolean` that is **ON when today is off-peak**. While on, each zone runs the rows its holiday setting names, as written. Omit to keep the feature off. See [Off-peak holidays](#off-peak-holidays). (`features.off_peak_offset`, the 0.7.5-0.7.11 comfort-offset seed, is ignored since 0.7.12 and can be deleted from the config.) |
 | `features.steering` | bool | `false` | Comfort steering (cool-only v1): tap a room to drive the zone until THAT room reaches a target, plus an optional room-by-time-of-day schedule. Adds per-zone helpers and a steering automation on the next Apply. See [Comfort steering](#comfort-steering). |
@@ -747,8 +772,10 @@ automation goes missing or off for five minutes.
 **Setpoints change at times I didn't schedule.** Almost always the vendor app's own schedule is
 still active — see [the warning above](#turn-off-your-thermostats-own-schedule-first).
 
-**Runtime says "learning" forever.** You need a weather entity configured, and enough warm days
-for the nightly learning to run. It skips mild days by design.
+**Runtime says "learning" forever, or "no weather entity".** The chip needs a weather entity
+and five learned nights. Nights are learned only when the outdoor mean is available and the
+unit ran at all that day; there is no warm-day rule any more. If you removed the weather
+entity later, the outdoor sensors stay but read unknown, and the chip says "no weather entity".
 
 **A power zone's Runtime row says "power feed stale".** The power sensor has not reported for
 longer than the trend window while the unit is on - some cloud integrations go quiet for hours.
@@ -799,8 +826,9 @@ Being upfront so nothing surprises you. These are planned, not shipped:
 
 - **Automatic season switching.** The Manual selector works; the Semi-auto and Full-auto options
   are disabled placeholders for a forecast-driven recommender.
-- **Consecutive-day anomaly alerts and actionable mobile notifications.** Today's alert is a
-  single-evening check delivered as a persistent notification.
+- **Actionable mobile notifications for the runtime alerts.** Today's alerts are persistent
+  notifications; a "that was normal" action that widens the zone's band is planned. A sun or
+  cloud-cover term for the runtime model is planned too (the model is temperature-only today).
 - **Automatic area/category assignment** for created objects. Everything gets the `mzcs` label.
 
 ---
@@ -820,7 +848,7 @@ npm run build:dev  # parallel dev element (multizone-climate-scheduler-card-dev)
 `multizone-climate-scheduler-card-dev` element, so you can run a development copy alongside the
 HACS-installed release on the same Home Assistant instance.
 
-The pure logic (schedule resolution, naming, the provisioning differ, degree-day math) lives in
+The pure logic (schedule resolution, naming, the provisioning differ, the runtime model) lives in
 `src/lib/` with no Lit or Home Assistant imports, and is unit-tested. All Home Assistant
 touchpoints are isolated in `src/ha-adapter.ts`.
 

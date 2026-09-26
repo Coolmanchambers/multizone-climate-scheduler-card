@@ -892,55 +892,125 @@ export function steeringAutomation(
   });
 }
 
+/**
+ * Runtime anomaly engine v2 (2026-09-26). Both automations below perform, in
+ * Jinja, EXACTLY the arithmetic of `src/lib/runtime-model.ts` (`nightlyStep`):
+ * that module is the reference, the card's reader, and the test oracle. Any
+ * change here must be mirrored there and vice versa; the release notes record
+ * a live parity check of the two on the same blob.
+ *
+ * Why each zone's arithmetic is ONE template and not a chain of `variables:`
+ * steps (review 2026-09-26, blocker B1): Home Assistant re-parses every
+ * rendered variable as a native type, and a value that renders in scientific
+ * notation (anything under 0.0001 in magnitude - a slope on the second night,
+ * a residual on a constant-runtime zone) fails its numeric check and becomes
+ * a STRING. The next multiplication or comparison then raises, the run
+ * aborts, the blob never advances, and the same night repeats forever.
+ * `{% set %}` values inside a single template never pass through that parser.
+ *
+ * Why the model is a JSON blob in an input_text helper: twelve numbers per
+ * zone as input_number helpers would add 48 helpers to a four-zone install.
+ * The blob is one helper per zone, and the card renders its terms.
+ */
+
+/** Reads the blob as a dict; empty, unknown or hand-mangled text is an empty model. */
+const MODEL_READ = "{% set raw = states(repeat.item.model) %}{% set m = (raw | from_json(default={})) if raw[:1] == '{' else {} %}";
+
 export function learningAutomation(prefix: string, zones: ZoneRef[], units: TemperatureUnits = 'F'): Record<string, unknown> {
-  // Item 51: the cdd_base fallback in the install's unit (helper seed, verbatim).
-  const cddFallback = units === 'C' ? 24 : 75;
+  // The feature is the outdoor mean scaled around a reference: per 10 F around
+  // 75, per 5 C around 24. Only the scaling differs by unit; the fit learns
+  // where this home's runtime really sits.
+  const tScale = units === 'C' ? '((t_raw | float) - 24) / 5' : '((t_raw | float) - 75) / 10';
+  const nightly =
+    MODEL_READ +
+    `{% set season = states('${globalEntityId('season_select', prefix)}') %}` +
+    // A season switch restarts learning: a straight line in temperature
+    // cannot serve both sides of a heat pump's balance point, and the drift
+    // rule would read the change as a fault.
+    "{% set reset = m.get('s', '') != '' and m.get('s', '') != season %}" +
+    '{% set y = states(repeat.item.runtime) | float(-1) %}' +
+    `{% set t = ${tScale} %}` +
+    "{% set w = 0 if reset else (m.get('w', 0) | float(0)) %}" +
+    "{% set st = 0 if reset else (m.get('st', 0) | float(0)) %}" +
+    "{% set sy = 0 if reset else (m.get('sy', 0) | float(0)) %}" +
+    "{% set stt = 0 if reset else (m.get('stt', 0) | float(0)) %}" +
+    "{% set sty = 0 if reset else (m.get('sty', 0) | float(0)) %}" +
+    "{% set n = 0 if reset else (m.get('n', 0) | int(0)) %}" +
+    "{% set sc = 0 if reset else (m.get('sc', 0) | float(0)) %}" +
+    "{% set ch = 0 if reset else (m.get('ch', 0) | float(0)) %}" +
+    "{% set cl = 0 if reset else (m.get('cl', 0) | float(0)) %}" +
+    // Solve last night's fit: weighted least squares around the weighted
+    // means, ridge 0.25 on the slope only.
+    '{% set has_exp = w > 0 %}' +
+    '{% set m1 = (st / w) if w > 0 else 0 %}' +
+    '{% set my = (sy / w) if w > 0 else 0 %}' +
+    '{% set c11 = stt - w * m1 * m1 + 0.25 %}' +
+    '{% set kt = (sty - w * m1 * my) / c11 %}' +
+    '{% set a = my - kt * m1 %}' +
+    '{% set exp = (a + kt * t) if has_exp else 0 %}' +
+    // Score today against the fit.
+    '{% set off = y < 0.25 %}' +
+    '{% set trusted = has_exp and n >= 10 and sc > 0 %}' +
+    '{% set resid = (y - exp) if has_exp else 0 %}' +
+    '{% set h = (1 / w + ((t - m1) ** 2) / c11) if has_exp else 0 %}' +
+    '{% set z = (resid / (sc * ((1 + h) ** 0.5))) if trusted else 0 %}' +
+    '{% set ec = ([ [resid, 3 * sc] | min, -3 * sc ] | max) if trusted else resid %}' +
+    '{% set y_used = (exp + ec) if trusted else y %}' +
+    '{% set sc_new = ([0.25, 0.9 * sc + 0.1 * 1.2533 * (ec | abs)] | max) if trusted else (([0.25, 1.2533 * (resid | abs)] | max) if (has_exp and n <= 1) else (([0.25, 0.9 * sc + 0.1 * 1.2533 * (resid | abs)] | max) if has_exp else sc)) %}' +
+    '{% set in_range = (n < 5) or (not has_exp) or (((t - m1) | abs) <= 2 * ((c11 / w) ** 0.5)) %}' +
+    // Drift accumulates only on in-range days and only once drift alerts are
+    // eligible (an out-of-range day is a model gap, not a fault; warm-up sums
+    // fired on the first eligible night).
+    '{% set ch_new = ([0, ch + z - 0.5] | max) if (trusted and in_range and n >= 21) else ch %}' +
+    '{% set cl_new = ([0, cl - z - 0.5] | max) if (trusted and in_range and n >= 21) else cl %}' +
+    '{% set spike = trusted and in_range and z > 3.5 and y > exp * (1 + margin / 100) %}' +
+    '{% set drift_up = trusted and in_range and n >= 21 and ch_new > 5 %}' +
+    '{% set drift_down = trusted and in_range and n >= 21 and (not ch_new > 5) and cl_new > 5 %}' +
+    "{% set alert = 'spike' if spike else ('drift_up' if drift_up else ('drift_down' if drift_down else '')) %}" +
+    // Write the whole model. An off day (under 0.25 h) is stamped, never learned from.
+    '{{ dict(v=1, w=((w if off else lam * w + 1) | round(4)), st=((st if off else lam * st + t) | round(4)), sy=((sy if off else lam * sy + y_used) | round(4)), stt=((stt if off else lam * stt + t * t) | round(4)), sty=((sty if off else lam * sty + t * y_used) | round(4)), n=(n if off else n + 1), sc=((sc if off else sc_new) | round(4)), ch=((ch if off else (0 if drift_up else ch_new)) | round(4)), cl=((cl if off else (0 if drift_down else cl_new)) | round(4)), d=today, y=(y | round(4)), e=(exp | round(4)), z=((0 if off else z) | round(4)), a=("" if off else alert), s=season) | to_json }}';
   return signed({
     id: automationUniqueId(prefix, 'runtime_learning'),
     alias: automationAlias(prefix, 'runtime_learning'),
-    description: `${MANAGED} Nightly EMA update of each zone's runtime-per-cooling-degree-day factor. Skips mild days; first valid day seeds directly.`,
+    description: `${MANAGED} Nightly close: scores each zone's runtime against what its own history and today's weather predict, then updates the zone's runtime model. Silent while learning.`,
     mode: 'single',
     triggers: [{ trigger: 'time', at: '23:58:00', alias: 'Nightly close' }],
     conditions: [],
     actions: [
       {
-        alias: "Compute today's cooling degree-days",
+        alias: "Read today's outdoor mean and the tuning helpers",
         variables: {
-          cdd: `{{ [ (states('sensor.${prefix}_outdoor_daily_mean') | float(0)) - (states('${globalEntityId('cdd_base', prefix)}') | float(${cddFallback})), 0 ] | max }}`,
-          alpha: `{{ 2 / ((states('${globalEntityId('runtime_learn_days', prefix)}') | float(30)) + 1) }}`,
+          t_raw: `{{ states('sensor.${prefix}_outdoor_daily_mean') }}`,
+          lam: `{{ 1 - 2 / ((states('${globalEntityId('runtime_learn_days', prefix)}') | float(30)) + 1) }}`,
+          margin: `{{ states('${globalEntityId('runtime_alert_margin', prefix)}') | float(20) }}`,
+          today: "{{ now().strftime('%Y-%m-%d') }}",
         },
       },
-      { alias: 'Skip mild days', condition: 'template', value_template: '{{ cdd > 0.5 }}' },
       {
-        alias: 'Update k per zone',
+        alias: 'Skip the night when the outdoor mean is unavailable',
+        condition: 'template',
+        value_template: '{{ is_number(t_raw) }}',
+      },
+      {
+        alias: 'Score and update each zone',
         repeat: {
           for_each: zones.map((z) => ({
+            name: z.name,
+            model: zoneEntityId('runtime_model', prefix, z.slug),
             runtime: zoneEntityId('runtime_today', prefix, z.slug),
-            k: zoneEntityId('k_factor', prefix, z.slug),
           })),
           sequence: [
             {
-              alias: 'Compute the EMA',
-              variables: {
-                runtime_h: '{{ states(repeat.item.runtime) | float(-1) }}',
-                old_k: '{{ states(repeat.item.k) | float(0) }}',
-              },
+              alias: 'Skip a day already learned, or a runtime that is unknown',
+              condition: 'template',
+              value_template: MODEL_READ + "{{ m.get('d', '') != today and (states(repeat.item.runtime) | float(-1)) >= 0 }}",
             },
-            { alias: 'Skip if unavailable', condition: 'template', value_template: '{{ runtime_h >= 0 }}' },
             {
-              // Clamped to the k helper's max (0.7.7 review): a marginal day
-              // (cdd just over the 0.5 gate) with a long runtime seeded a
-              // quotient above 10, input_number.set_value raised, and every
-              // later zone in the loop was skipped that night. continue_on_error
-              // keeps one zone's refusal from starving the rest either way.
-              alias: 'Write the new k',
+              alias: "Score today against last night's fit and write the zone's model (one template; see runtime-model.ts)",
               continue_on_error: true,
-              action: 'input_number.set_value',
-              target: { entity_id: '{{ repeat.item.k }}' },
-              data: {
-                value:
-                  '{{ [ ((runtime_h / cdd) if old_k == 0 else (alpha * (runtime_h / cdd) + (1 - alpha) * old_k)), 10 ] | min | round(2) }}',
-              },
+              action: 'input_text.set_value',
+              target: { entity_id: '{{ repeat.item.model }}' },
+              data: { value: nightly },
             },
           ],
         },
@@ -975,43 +1045,53 @@ export function watchdogAutomation(prefix: string): Record<string, unknown> {
 }
 
 export function runtimeAlertAutomation(prefix: string, zones: ZoneRef[]): Record<string, unknown> {
+  const numbers =
+    MODEL_READ +
+    "{% set ran_h = m.get('y', 0) | float(0) %}{% set exp_h = m.get('e', 0) | float(0) %}{% set miss_h = m.get('sc', 0) | float(0) %}";
   return signed({
     id: automationUniqueId(prefix, 'runtime_alert'),
     alias: automationAlias(prefix, 'runtime_alert'),
-    description: `${MANAGED} Evening check: notifies when a zone's runtime is over the weather-normalized expectation by the alert margin. Uses learned k; silent while learning.`,
+    description: `${MANAGED} Reads each zone's nightly verdict and notifies when a zone ran far outside what its own history and the weather predict, or has drifted for days. Silent while learning.`,
     mode: 'single',
-    triggers: [{ trigger: 'time', at: '20:00:00', alias: 'Evening check' }],
+    triggers: [{ trigger: 'time', at: '23:59:00', alias: 'After the nightly close' }],
     conditions: [],
     actions: [
+      { alias: "Today's date", variables: { today: "{{ now().strftime('%Y-%m-%d') }}" } },
       {
         alias: 'Check each zone',
         repeat: {
           for_each: zones.map((z) => ({
             name: z.name,
-            runtime: zoneEntityId('runtime_today', prefix, z.slug),
-            expected: zoneEntityId('expected_runtime', prefix, z.slug),
+            slug: z.slug,
+            model: zoneEntityId('runtime_model', prefix, z.slug),
           })),
           sequence: [
             {
-              alias: 'Compute exceedance',
+              // Only strings leave this step: a number here could be re-typed
+              // by Home Assistant's native parsing (see learningAutomation).
+              alias: "Read the zone's verdict",
               variables: {
-                run_h: '{{ states(repeat.item.runtime) | float(0) }}',
-                exp_h: '{{ states(repeat.item.expected) | float(0) }}',
-                margin: `{{ states('${globalEntityId('runtime_alert_margin', prefix)}') | float(35) }}`,
+                verdict: MODEL_READ + "{{ m.get('a', '') }}",
+                learned: MODEL_READ + "{{ m.get('d', '') }}",
               },
             },
             {
-              alias: 'Only alert on a real, learned exceedance',
+              alias: 'Only tonight, and only when the close raised something',
               condition: 'template',
-              value_template: '{{ exp_h > 0 and run_h > exp_h * (1 + margin / 100) and (run_h - exp_h) > 1 }}',
+              value_template: "{{ learned == today and verdict != '' }}",
             },
             {
               alias: 'Notify',
               action: 'persistent_notification.create',
               data: {
-                title: 'HVAC running high',
+                // One notification per zone: a new verdict replaces the last
+                // one instead of stacking.
+                notification_id: `${prefix}_runtime_{{ repeat.item.slug }}`,
+                title:
+                  "{{ 'HVAC running high' if verdict == 'spike' else ('HVAC runtime drifting up' if verdict == 'drift_up' else 'HVAC runtime dropped') }}",
                 message:
-                  "{{ repeat.item.name }} has run {{ run_h | round(1) }}h today vs ~{{ exp_h | round(1) }}h expected for this weather. Worth a look (filters, doors, refrigerant).",
+                  numbers +
+                  "{% if verdict == 'spike' %}{{ repeat.item.name }} ran {{ ran_h | round(1) }}h today vs ~{{ exp_h | round(1) }}h expected from its own history and today's weather (a typical miss is {{ miss_h | round(1) }}h). Worth a look (filters, doors, refrigerant).{% elif verdict == 'drift_up' %}{{ repeat.item.name }} has been running above what its history and the weather predict for several days in a row (today {{ ran_h | round(1) }}h vs ~{{ exp_h | round(1) }}h). Check the filter and refrigerant, and whether anything changed.{% else %}{{ repeat.item.name }} has been running well below what its history predicts for several days (today {{ ran_h | round(1) }}h vs ~{{ exp_h | round(1) }}h). If the unit is fine, its running sensor or power feed may have stopped counting.{% endif %}",
               },
             },
           ],

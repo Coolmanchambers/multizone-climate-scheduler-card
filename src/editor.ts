@@ -769,7 +769,7 @@ export class MzcsCardEditor extends LitElement {
         </label>
         <p class="muted">
           Decides the ranges, seeds and units of the degree-valued helpers (deviation
-          thresholds, cooling degree-day base, steering band and target), the
+          thresholds, steering band and target), the
           outdoor and room-temperature sensors' unit and the learning fallback. Default °F.
           Changing it on a provisioned install plans Updates on those helpers, and Home
           Assistant clamps their current values into the new range - re-check them on the

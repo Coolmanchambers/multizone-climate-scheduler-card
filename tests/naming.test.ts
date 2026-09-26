@@ -25,6 +25,8 @@ const ZONE_CLASSES: ZoneClass[] = [
   'running_sensor',
   'runtime_today',
   'expected_runtime',
+  'runtime_expected',
+  'runtime_model',
   'target_room_select',
   'sensor_schedule',
   'applied_block_marker',

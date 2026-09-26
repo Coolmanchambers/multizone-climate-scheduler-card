@@ -47,23 +47,21 @@ describe('item 51: Celsius installs', () => {
     }
     expect(moved.sort()).toEqual([
       'automation:climate_mzcs_runtime_learning',
-      'input_number.climate_cdd_base',
       'input_number.climate_dev_amber_max',
       'input_number.climate_dev_green_max',
     ]);
-    expect(cById.get('input_number.climate_cdd_base')).toMatchObject({ spec: { min: 15, max: 27, step: 1, unit: '°C' }, meta: { seed: 24 } });
     expect(cById.get('input_number.climate_dev_green_max')).toMatchObject({ spec: { min: 1, max: 6, unit: '°C' }, meta: { seed: 1 } });
     expect(cById.get('input_number.climate_dev_amber_max')).toMatchObject({ spec: { min: 1, max: 8, unit: '°C' }, meta: { seed: 2 } });
   });
 
-  it('only the learning signature moves (cdd fallback 24); engine, fans and watchdog keep their hashes', () => {
+  it('only the learning signature moves (feature scaled around 24 C); engine, fans, alert and watchdog keep their hashes', () => {
     const f = signaturesFor(F);
     const c = signaturesFor(C);
     const moved = Object.keys(f).filter((k) => f[k] !== c[k]);
     expect(moved).toEqual(['climate_mzcs_runtime_learning']);
     const learn = allPayloads(C)['climate_mzcs_runtime_learning'] as Node;
-    expect(JSON.stringify(learn)).toContain("| float(24)), 0 ] | max");
-    expect(JSON.stringify(allPayloads(F)['climate_mzcs_runtime_learning'])).toContain('| float(75)), 0 ] | max');
+    expect(JSON.stringify(learn)).toContain('((t_raw | float) - 24) / 5');
+    expect(JSON.stringify(allPayloads(F)['climate_mzcs_runtime_learning'])).toContain('((t_raw | float) - 75) / 10');
   });
 
   it('steering + off-peak in Celsius: band 10-35, clamp fallbacks 20/29/3, offset helper 0-5 °C', () => {
@@ -88,10 +86,10 @@ describe('item 51: Celsius installs', () => {
     expect(f.get('input_number.climate_zone_one_steer_target')).toMatchObject({ spec: { min: 50, max: 95, step: 1 } });
   });
 
-  it('the executor writes the outdoor sensor in °C and the expected-runtime fallback at 24', async () => {
+  it('the executor writes the outdoor sensor in °C and scales the expected-runtime feature around 24', async () => {
     const flows = await captureFlows(canonicalInput({ units: 'C', weather_entity: 'weather.forecast_home' }));
     expect(flows['sensor.climate_outdoor_temp']!.fields.unit_of_measurement).toBe('°C');
-    expect(String(flows['sensor.climate_zone_one_expected_runtime']!.fields.state)).toContain('| float(24)), 0 ] | max');
+    expect(String(flows['sensor.climate_zone_one_runtime_expected']!.fields.state)).toContain('((tr | float) - 24) / 5');
     const f = await captureFlows(canonicalInput({ weather_entity: 'weather.forecast_home' }));
     expect(f['sensor.climate_outdoor_temp']!.fields.unit_of_measurement).toBe('°F');
   });

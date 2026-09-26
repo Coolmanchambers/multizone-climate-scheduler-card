@@ -56,19 +56,19 @@ describe('buildDesired inventory (CONTRACT §5)', () => {
   it('produces the full expected inventory for 3 zones x 2 seasons', () => {
     const d = buildDesired(baseInput());
     const byKind = (k: string) => d.filter((x) => x.kind === k).length;
-    expect(byKind('helper')).toBe(23); // 3 fan timers + 3 markers + 3 enables + 3 k + 2 selects + 8 numbers + theme
-    expect(byKind('template_sensor')).toBe(11); // 3 running + 3 expected + 3 runtime mirrors (item 42) + next_block + outdoor_temp
+    expect(byKind('helper')).toBe(22); // 3 fan timers + 3 markers + 3 enables + 3 runtime models (engine v2) + 2 selects + 7 numbers + theme
+    expect(byKind('template_sensor')).toBe(11); // 3 running + 3 expected (engine v2) + 3 runtime mirrors (item 42) + next_block + outdoor_temp
     expect(byKind('stats_sensor')).toBe(4); // 3 runtime_today + outdoor_daily_mean
     expect(byKind('schedule')).toBe(6);
     expect(byKind('automation')).toBe(7); // engine, watchdog, learning, alert, 3 fan
-    expect(d).toHaveLength(51);
-    expect(new Set(d.map((x) => x.id)).size).toBe(51); // no id collisions
+    expect(d).toHaveLength(50);
+    expect(new Set(d.map((x) => x.id)).size).toBe(50); // no id collisions
   });
 
   it('number helper specs seed defaults without HA `initial` (restart-reset hazard, QA-R B1-5)', () => {
     const d = buildDesired(baseInput());
     const numbers = d.filter((x) => x.id.startsWith('input_number.') && !x.id.includes('_k'));
-    expect(numbers.length).toBe(8);
+    expect(numbers.length).toBe(7); // cdd_base retired by engine v2
     for (const n of numbers) {
       expect('initial' in n.spec).toBe(false);
       // Seed lives in creation-only meta so the differ never compares it -
@@ -148,7 +148,9 @@ describe('buildDesired inventory (CONTRACT §5)', () => {
     const d = buildDesired(baseInput());
     expect(d.some((x) => x.id === 'automation:climate_mzcs_season_recommender')).toBe(false);
     expect(d.some((x) => x.id === 'automation:climate_mzcs_runtime_learning')).toBe(true);
-    expect(d.some((x) => x.id === 'input_number.climate_upstairs_k')).toBe(true);
+    // Engine v2: the per-zone model blob replaces the k helper.
+    expect(d.some((x) => x.id === 'input_text.climate_upstairs_runtime_model')).toBe(true);
+    expect(d.some((x) => x.id === 'input_number.climate_upstairs_k')).toBe(false);
   });
 });
 
@@ -156,11 +158,11 @@ describe('plan + idempotence', () => {
   it('fresh install = all creates; apply → replan = zero actionable', () => {
     const desired = buildDesired(baseInput());
     const p1 = plan(desired, []);
-    // 51 desired minus the conditional outdoor pair (item 37): the canonical
+    // 50 desired minus the conditional outdoor pair (item 37): the canonical
     // fixture has no weather entity, so a fresh weather-less install creates
-    // 49 and SETTLES - it no longer plans the 2 Creates the executor would
+    // 48 and SETTLES - it no longer plans the 2 Creates the executor would
     // only skip.
-    expect(p1.create).toHaveLength(49);
+    expect(p1.create).toHaveLength(48);
     expect(actionable(plan(desired, applyPlan(p1, [])))).toHaveLength(0);
   });
 
@@ -176,7 +178,7 @@ describe('plan + idempotence', () => {
     ];
     const p = plan(desired, existing);
     expect(p.adopt.map((a) => a.id)).toEqual(['binary_sensor.climate_upstairs_running']);
-    expect(p.create).toHaveLength(48);
+    expect(p.create).toHaveLength(47);
     // Adopt labels only (executor parity): the divergent display name shows
     // as exactly one rename Update on the next plan, and converges after it.
     const p2 = plan(desired, applyPlan(p, existing));

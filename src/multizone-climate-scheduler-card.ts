@@ -49,6 +49,7 @@ import {
   type DailyRuntimeDay,
 } from './lib/segments';
 import { computeVerdict } from './lib/verdict';
+import { parseRuntimeModel } from './lib/runtime-model';
 import { summarizeLts, niceCeiling } from './lib/runtime-lts';
 import { rowsToDayRanges, dayRangesToRows, weekFromDayRanges } from './lib/dayparts';
 import type { DaypartRow, DaypartRange } from './lib/dayparts';
@@ -117,7 +118,9 @@ const ZONE_WATCH: ZoneClass[] = [
   'fan_timer',
   'running_sensor',
   'runtime_today',
-  'expected_runtime',
+  // Engine v2: the chip reads the zone's model blob and the expectation it predicts.
+  'runtime_expected',
+  'runtime_model',
   // 42b: the 30-day view checks the mirror exists (its "not created yet"
   // state must clear on the hass update that follows an Apply).
   'runtime_mirror',
@@ -136,14 +139,15 @@ const ZONE_WATCH: ZoneClass[] = [
  * off_peak_paused_on: the chip and the next-block line read it (item 7);
  * on installs without the feature the id simply never exists, which the
  * reference-equality gate handles for free. */
-const GLOBAL_WATCH: GlobalClass[] = ['season_select', 'theme', 'off_peak_paused_on'];
+// Engine v2: the runtime chip checks the outdoor mean exists (its "no weather" state).
+const GLOBAL_WATCH: GlobalClass[] = ['season_select', 'theme', 'off_peak_paused_on', 'outdoor_daily_mean'];
 
 const MANAGE_TUNABLES: Array<{ cls: GlobalClass; label: string }> = [
   { cls: 'dev_green_max', label: 'Room deviation · green up to (°)' },
   { cls: 'dev_amber_max', label: 'Room deviation · amber up to (°)' },
   { cls: 'runtime_alert_margin', label: 'Runtime alert margin (%)' },
   { cls: 'runtime_learn_days', label: 'Runtime learn window (days)' },
-  { cls: 'cdd_base', label: 'Cooling degree-day base (°)' },
+  // (cdd_base retired by engine v2; the helper is deleted on the next Apply.)
   // (The off-peak comfort offset row left in 0.7.12 with the offset itself;
   // the helper is deleted on the next Apply.)
   // Item 66: running-detection tunables - provisioned only when a zone has a
@@ -2002,16 +2006,26 @@ export class MzcsCard extends LitElement {
     const running = rows.find((d) => closeOf(d) > nowMs);
     const todayStart = running?.start ?? today.getTime();
     const expected = Number(
-      hass.states[zoneEntityId('expected_runtime', this._prefix, slug)]?.state,
+      hass.states[zoneEntityId('runtime_expected', this._prefix, slug)]?.state,
     );
     const margin =
-      numberHelperValue(hass, globalEntityId('runtime_alert_margin', this._prefix)) ?? 35;
+      numberHelperValue(hass, globalEntityId('runtime_alert_margin', this._prefix)) ?? 20;
     const hoursElapsed = (Date.now() - todayStart) / 3600_000;
+    // Engine v2: the zone's learned band comes from its model blob.
+    const model = parseRuntimeModel(
+      hass.states[zoneEntityId('runtime_model', this._prefix, slug)]?.state,
+    );
+    // "no weather entity" also covers an outdoor pair whose mean has gone
+    // unknown (weather entity removed later): the sensors are never deleted.
+    const outdoorState = hass.states[globalEntityId('outdoor_daily_mean', this._prefix)]?.state;
+    const hasOutdoor = outdoorState != null && Number.isFinite(Number(outdoorState));
     const verdict = computeVerdict(
-      Number.isFinite(todayHours) ? todayHours : 0,
+      todayHours,
       expected,
       margin,
       hoursElapsed,
+      { samples: model.n, scale: model.sc },
+      hasOutdoor,
     );
     // Item 66: the running sensor explains itself on power zones - which
     // branch holds it on, and a stale-feed chip when the power entity has

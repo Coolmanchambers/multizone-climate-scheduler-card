@@ -116,9 +116,19 @@ never collide in HA's name→object_id slugification (S12c incident rule).
   `state_class: measurement`, added post-v0.7.2: it exists solely so long-term statistics accrue -
   a day's runtime is that day's LTS max. Additive; the permanent 30-day/seasonal view reads it
   once enough history exists)
-- `sensor.climate_<zone>_expected_runtime` (template: k x CDD)
+- `sensor.climate_<zone>_runtime_expected` (template: today's expected hours solved from the
+  zone's runtime model, engine v2 / 0.7.17; the pre-0.7.17 `_expected_runtime` (k x CDD) is
+  retired and deleted on the next Apply - template bodies are compared on name only, so a new
+  formula needs a new id)
 - `input_text.climate_<zone>_applied_block` (engine hold marker)
-- `input_number.climate_<zone>_k` (learned runtime per cooling-degree-day; written nightly)
+- `input_text.climate_<zone>_runtime_model` (engine v2 / 0.7.17: the zone's learned runtime
+  model as one JSON blob, cap 255 - exponentially weighted least-squares sums for `hours =
+  baseline + slope x scaled outdoor mean`, a robust residual scale, two CUSUM accumulators,
+  the last learned date, last night's verdict and the season it learned under (a season switch
+  restarts learning); written nightly by the runtime close, read by
+  the alert automation, the expected-runtime template and the card. Reference arithmetic:
+  `src/lib/runtime-model.ts`. The pre-0.7.17 `input_number.climate_<zone>_k` is retired and
+  deleted on the next Apply)
 - `input_boolean.climate_<zone>_enabled` (kill switch, §7c)
 
 **Per zone x season:** schedule storage per §4.
@@ -129,17 +139,20 @@ never collide in HA's name→object_id slugification (S12c incident rule).
 - `input_number.climate_season_confirm_days` (3), `input_number.climate_season_dwell_days` (14)
   [reserved: recommender]
 - `input_number.climate_dev_green_max` (2), `input_number.climate_dev_amber_max` (4)
-  (**units, item 51:** every degree-valued helper - these two, `cdd_base`, the steering band
+  (**units, item 51:** every degree-valued helper - these two, the steering band
   and each zone's `steer_target` - takes its range, seed and unit from the
   install's units: `units:` in the config, default F (never Home Assistant's unit system on
   its own - a metric HA driving °F thermostats exists, and an Update that re-ranges a live
-  helper clamps its value); Celsius: green 1/1-6, amber 2/1-8, cdd base 24/15-27, steer min
+  helper clamps its value); Celsius: green 1/1-6, amber 2/1-8, steer min
   20/10-27, max 29/21-35, offset 3/1-6, target 10-35; the outdoor and
-  room-temp sensors are written in that unit and the learning/expected-runtime fallback is 24
+  room-temp sensors are written in that unit and the runtime model scales its feature around 24 C (per 5 C) instead of 75 F (per 10 F)
   instead of 75)
-- `input_number.climate_runtime_alert_margin` (35), `input_number.climate_runtime_alert_days`
-  (3) [reserved: consecutive-days alert is post-v1], `input_number.climate_runtime_learn_days`
-  (30), `input_number.climate_cdd_base` (75)
+- `input_number.climate_runtime_alert_margin` (20 since 0.7.17, was 35: now a relative floor
+  under the standardised-residual rule, not the rule itself; existing helpers keep their value),
+  `input_number.climate_runtime_alert_days` (3) [reserved: consecutive-days alert is post-v1],
+  `input_number.climate_runtime_learn_days` (30; since 0.7.17 the model's memory, forgetting
+  factor `1 - 2/(days+1)`). `input_number.climate_cdd_base` (75) is retired in 0.7.17 and
+  deleted on the next Apply.
 - `input_text.climate_theme` (card theme token)
 - `input_text.climate_off_peak_paused_on` (ISO instant meaning "off-peak paused for this
   day"; empty otherwise) - created ONLY when `features.off_peak_entity` is configured (added
@@ -158,7 +171,7 @@ never collide in HA's name→object_id slugification (S12c incident rule).
 - `sensor.climate_next_block` (template; state = earliest next_event across the active season's
   schedules; the card computes its next-block line locally)
 - `sensor.climate_outdoor_temp` (template from the configured weather entity) +
-  `sensor.climate_outdoor_daily_mean` (statistics mean, 24h window) - the CDD learning chain;
+  `sensor.climate_outdoor_daily_mean` (statistics mean, 24h window) - the runtime learning chain;
   creation is skipped with a note when no weather entity is configured, but both are always
   DESIRED so an existing pair is never planned for delete
 
@@ -190,13 +203,19 @@ never collide in HA's name→object_id slugification (S12c incident rule).
 - "Climate: <Zone> fan timer finished" (per zone; stands down while the configured fan-guard
   helper is on; since the release after 0.7.9 sends `fan_mode: off` only when the thermostat
   lists it, `auto` when it lists that instead, nothing otherwise - item 51)
-- "Climate: runtime learning" (nightly 23:58 EMA of k per zone, clamped to the k helper's max
-  since 0.7.7 - the clamp is what keeps an out-of-range write from aborting the loop; the
-  step's `continue_on_error` only covers Home Assistant errors, not a range refusal; skips
-  mild days; first valid
-  day seeds directly)
-- "Climate: runtime anomaly alert" (evening check, actual vs expected x margin, persistent
-  notification; consecutive-days logic + iOS actionable/snooze are post-v1)
+- "Climate: runtime learning" (engine v2 / 0.7.17: the nightly close at 23:58. Per zone: read
+  the model blob and today's runtime, skip a day already learned or an unknown runtime, solve
+  last night's fit, score today (standardised residual with leverage, winsorised update of the
+  scale, two-sided CUSUM), decide the verdict, write the whole blob back with today's date. An
+  off day (under 0.25 h) is stamped, never learned from. Skips the whole night when the outdoor
+  mean is unavailable. Drift accumulates only on in-range days and only from the 21st learned
+  night; a season switch resets the model. Alerts only after 10 learned nights (spike) / 21 (drift); the 5-sample
+  chip warm-up, the ridge, the 3.5-sigma spike rule and the CUSUM slack 0.5 / threshold 5 are
+  code constants, pinned exactly in the tests)
+- "Climate: runtime anomaly alert" (23:59: reads each zone's verdict for today from its model
+  blob and sends a persistent notification - "HVAC running high", "HVAC runtime drifting up" or
+  "HVAC runtime dropped" - with notification_id `<prefix>_runtime_<zone>` so a zone's newest
+  verdict replaces its last; iOS actionable/snooze is post-v1)
 - "Climate: engine watchdog" (alert when the engine automation is off/unavailable 5 minutes)
 - "Climate: season recommender" - **deferred post-v1** (needs per-season forecast-threshold
   helpers not yet in this contract; its helpers above are provisioned as reserved)
@@ -231,7 +250,7 @@ season_switch: manual        # manual (semi | full reserved for the post-v1 reco
 #                             # ranges/seeds/units, outdoor + room-temp sensor units, learning
 #                             # fallback, steering band and target
 # features.run_trend_minutes: 15   # optional (item 66): the room-trend window (creation meta)
-weather_entity: weather.forecast_home   # optional; enables the CDD learning chain
+weather_entity: weather.forecast_home   # optional; enables runtime learning and the anomaly alert
 features: { fan_timer: [15, 30, 60], anomaly_alerts: true, fan_guard: input_boolean.hvac_fan_guard }
 # features.eco_preset: 'away'   # optional: standby preset the engine respects ('eco' default;
 #                               # false disables the stand-down gate)

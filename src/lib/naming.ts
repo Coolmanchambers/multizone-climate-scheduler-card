@@ -9,6 +9,8 @@ export type ZoneClass =
   | 'runtime_today'
   | 'runtime_mirror'
   | 'expected_runtime'
+  | 'runtime_expected'
+  | 'runtime_model'
   | 'target_room_select'
   | 'steer_target'
   | 'sensor_schedule'
@@ -58,12 +60,19 @@ const ZONE_CLASS_DEFS: Record<ZoneClass, { domain: string; suffix: string }> = {
   running_sensor: { domain: 'binary_sensor', suffix: 'running' },
   runtime_today: { domain: 'sensor', suffix: 'runtime_today' },
   runtime_mirror: { domain: 'sensor', suffix: 'runtime_mirror' },
+  // Retired by the runtime anomaly engine v2 (no longer desired); kept so the
+  // registry reader still recognises it on older installs and Apply plans its Delete.
   expected_runtime: { domain: 'sensor', suffix: 'expected_runtime' },
+  // Engine v2: the zone's runtime model (JSON blob, input_text) and the
+  // expectation it predicts for today.
+  runtime_expected: { domain: 'sensor', suffix: 'runtime_expected' },
+  runtime_model: { domain: 'input_text', suffix: 'runtime_model' },
   target_room_select: { domain: 'input_select', suffix: 'target_room' },
   steer_target: { domain: 'input_number', suffix: 'steer_target' },
   sensor_schedule: { domain: 'schedule', suffix: 'sensor_schedule' },
   applied_block_marker: { domain: 'input_text', suffix: 'applied_block' },
   zone_enabled: { domain: 'input_boolean', suffix: 'enabled' },
+  // Retired by engine v2 (see expected_runtime).
   k_factor: { domain: 'input_number', suffix: 'k' },
   // Item 63: which rows an off-peak holiday follows, per zone (options in
   // src/lib/holiday.ts). Provisioned only with features.off_peak_entity.
@@ -87,6 +96,7 @@ const GLOBAL_CLASS_DEFS: Record<GlobalClass, { domain: string; suffix: string }>
   runtime_alert_margin: { domain: 'input_number', suffix: 'runtime_alert_margin' },
   runtime_alert_days: { domain: 'input_number', suffix: 'runtime_alert_days' },
   runtime_learn_days: { domain: 'input_number', suffix: 'runtime_learn_days' },
+  // Retired by engine v2: the fit learns its own baseline, no degree-day base.
   cdd_base: { domain: 'input_number', suffix: 'cdd_base' },
   override_minutes: { domain: 'input_number', suffix: 'override_minutes' },
   steer_min_setpoint: { domain: 'input_number', suffix: 'steer_min_setpoint' },

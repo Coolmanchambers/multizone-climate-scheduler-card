@@ -55,20 +55,25 @@ describe('automation payload generators', () => {
     expect(json).toContain('set_fan_mode');
   });
 
-  it('learning seeds on first valid day and EMAs afterwards', () => {
+  it('learning reads each zone model blob and writes it back (engine v2); no k helper anywhere', () => {
     const a = learningAutomation('climate', ZONES);
     const json = JSON.stringify(a);
-    expect(json).toContain('cdd > 0.5');
-    expect(json).toContain('old_k == 0');
-    expect(json).toContain('input_number.climate_upstairs_k');
-    expect(json).toContain('input_number.climate_downstairs_k');
+    expect(json).toContain('input_text.climate_upstairs_runtime_model');
+    expect(json).toContain('input_text.climate_downstairs_runtime_model');
+    expect(json).toContain('sensor.climate_outdoor_daily_mean');
+    expect(json).toContain('input_text.set_value');
+    expect(json).not.toContain('input_number.climate_upstairs_k');
+    expect(json).not.toContain('cdd_base');
   });
 
   it('watchdog watches the engine entity; alert reads margin helper', () => {
     const w = watchdogAutomation('climate');
     expect(JSON.stringify(w)).toContain('automation.climate_schedule_engine');
+    // Engine v2: the alert reads the verdict the nightly close wrote into the
+    // zone model; the margin is applied there, not here.
     const r = runtimeAlertAutomation('climate', ZONES);
-    expect(JSON.stringify(r)).toContain('input_number.climate_runtime_alert_margin');
+    expect(JSON.stringify(r)).toContain('input_text.climate_upstairs_runtime_model');
+    expect(JSON.stringify(r)).toContain('persistent_notification.create');
   });
 });
 
@@ -426,14 +431,14 @@ describe('executePlan', () => {
     const { hass, calls } = fakeHass();
     const p = emptyPlan();
     p.create.push(
-      create('input_number.climate_cdd_base', 'helper', { name: 'Climate cdd base', min: 60, max: 80, step: 1, seed: 75, unit: '°F' }),
+      create('input_number.climate_runtime_learn_days', 'helper', { name: 'Climate runtime learn days', min: 7, max: 60, step: 1, seed: 30 }),
     );
     const res = await executePlan(hass, p, ctx());
     expect(res.ok).toBe(true);
     const c = calls.find((x) => x.key === 'input_number/create')!;
     expect('initial' in c.data!).toBe(false);
     const sv = calls.find((x) => x.key === 'svc input_number.set_value');
-    expect(sv?.data).toMatchObject({ entity_id: 'input_number.climate_cdd_base', value: 75 });
+    expect(sv?.data).toMatchObject({ entity_id: 'input_number.climate_runtime_learn_days', value: 30 });
   });
 
   it('creates with slug-exact names so HA-generated ids match the contract (apostrophe zones)', async () => {
@@ -719,22 +724,22 @@ describe('config-entry sensor deletion (teardown / zone removal)', () => {
           name: 'Climate Upstairs runtime today',
           model: 'history_stats',
         }),
-        create('sensor.climate_upstairs_expected_runtime', 'template_sensor', {
+        create('sensor.climate_upstairs_runtime_expected', 'template_sensor', {
           name: 'Climate Upstairs expected runtime',
-          model: 'k_x_cdd',
+          model: 'runtime_expected',
         }),
       );
       await executePlan(hass, seed, ctx());
       const runningEntry = reg.get('binary_sensor.climate_upstairs_running')!;
       const runtimeEntry = reg.get('sensor.climate_upstairs_runtime_today')!;
-      const expectedEntry = reg.get('sensor.climate_upstairs_expected_runtime')!;
+      const expectedEntry = reg.get('sensor.climate_upstairs_runtime_expected')!;
       expect(runningEntry && runtimeEntry && expectedEntry).toBeTruthy();
       expect(new Set([runningEntry, runtimeEntry, expectedEntry]).size).toBe(3);
       // The Apply-time snapshot: every delete row's entity is present in it and
       // STAYS present for the whole run, exactly like the real frontend.
       hass.states['binary_sensor.climate_upstairs_running'] = { state: 'off', attributes: {} };
       hass.states['sensor.climate_upstairs_runtime_today'] = { state: '0', attributes: {} };
-      hass.states['sensor.climate_upstairs_expected_runtime'] = { state: '1', attributes: {} };
+      hass.states['sensor.climate_upstairs_runtime_expected'] = { state: '1', attributes: {} };
       const p = emptyPlan();
       p.delete.push(
         { op: 'delete', id: 'binary_sensor.climate_upstairs_running', kind: 'template_sensor' },
@@ -862,7 +867,7 @@ describe('config-entry sensor deletion (teardown / zone removal)', () => {
 
     it('a non-404 failure on row 2 of 3 stops the run: row 3 is never processed (mutation M7)', async () => {
       const { hass, calls, runtimeEntry, expectedEntry, p } = await seeded();
-      p.delete.push({ op: 'delete', id: 'sensor.climate_upstairs_expected_runtime', kind: 'template_sensor' });
+      p.delete.push({ op: 'delete', id: 'sensor.climate_upstairs_runtime_expected', kind: 'template_sensor' });
       const inner = hass.callApi!;
       hass.callApi = async (method, path, data) => {
         if (method === 'DELETE' && path.endsWith(`/${runtimeEntry}`)) throw new Error('boom');
@@ -873,7 +878,7 @@ describe('config-entry sensor deletion (teardown / zone removal)', () => {
       expect(res.ok).toBe(false);
       expect(log.some((l) => l.includes('ERROR during delete: boom'))).toBe(true);
       expect(calls.some((c) => c.key === `DELETE config/config_entries/entry/${expectedEntry}`)).toBe(false);
-      expect(log.some((l) => l.includes('sensor.climate_upstairs_expected_runtime'))).toBe(false);
+      expect(log.some((l) => l.includes('sensor.climate_upstairs_runtime_expected'))).toBe(false);
     });
   });
 });

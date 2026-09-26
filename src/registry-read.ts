@@ -48,6 +48,8 @@ const KIND_BY_CLASS: Record<ZoneClass | GlobalClass | 'zone_schedule' | 'zone_ho
   running_sensor: 'template_sensor',
   runtime_mirror: 'template_sensor',
   expected_runtime: 'template_sensor',
+  runtime_expected: 'template_sensor',
+  runtime_model: 'helper',
   next_block_sensor: 'template_sensor',
   outdoor_temp_sensor: 'template_sensor',
   outdoor_daily_mean: 'stats_sensor',

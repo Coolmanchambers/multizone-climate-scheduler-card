@@ -38,13 +38,21 @@
     }
   },
   {
-    "id": "sensor.climate_zone_one_expected_runtime",
+    "id": "input_text.climate_zone_one_runtime_model",
+    "kind": "helper",
+    "spec": {
+      "name": "Climate Zone One runtime model",
+      "max": 255
+    }
+  },
+  {
+    "id": "sensor.climate_zone_one_runtime_expected",
     "kind": "template_sensor",
     "spec": {
       "name": "Climate Zone One expected runtime"
     },
     "meta": {
-      "model": "k_x_cdd"
+      "model": "runtime_expected"
     }
   },
   {
@@ -60,16 +68,6 @@
     "kind": "helper",
     "spec": {
       "name": "Climate Zone One enabled"
-    }
-  },
-  {
-    "id": "input_number.climate_zone_one_k",
-    "kind": "helper",
-    "spec": {
-      "name": "Climate Zone One K",
-      "min": 0,
-      "max": 10,
-      "step": 0.01
     }
   },
   {
@@ -654,7 +652,7 @@
       "unit": "%"
     },
     "meta": {
-      "seed": 35
+      "seed": 20
     }
   },
   {
@@ -681,20 +679,6 @@
     },
     "meta": {
       "seed": 30
-    }
-  },
-  {
-    "id": "input_number.climate_cdd_base",
-    "kind": "helper",
-    "spec": {
-      "name": "Climate cdd base",
-      "min": 60,
-      "max": 80,
-      "step": 1,
-      "unit": "°F"
-    },
-    "meta": {
-      "seed": 75
     }
   },
   {
@@ -755,7 +739,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Climate: runtime learning",
-      "sig": "c86080e0"
+      "sig": "bdcb3a71"
     }
   },
   {
@@ -763,7 +747,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Climate: runtime anomaly alert",
-      "sig": "015c309b"
+      "sig": "9bba0aa7"
     }
   },
   {

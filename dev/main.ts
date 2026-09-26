@@ -151,6 +151,15 @@ hass.set('sensor.studio_power', {
 hass.set('climate.studio_mini_split', { attributes: { current_temperature: 82, temperature: 80 } });
 hass.set('binary_sensor.climate_studio_running', { state: 'on', attributes: { friendly_name: 'Climate Studio running' } });
 hass.set('sensor.climate_studio_runtime_today', { state: '2.5', attributes: { friendly_name: 'Climate Studio runtime today' } });
+// Engine v2 fixtures: a learned upstairs model (30 nights, half-hour band), the
+// expectation its template predicts for today, and the outdoor mean the chip
+// checks for its "no weather" state. Studio has no model yet (chip: learning).
+hass.set('sensor.climate_outdoor_daily_mean', { state: '88.2', attributes: { friendly_name: 'Climate outdoor daily mean', unit_of_measurement: '°F' } });
+hass.set('input_text.climate_upstairs_runtime_model', {
+  state: '{"v":1,"w":14.2,"st":16.8,"sy":108.5,"stt":22.4,"sty":133.9,"n":30,"sc":0.52,"ch":0.4,"cl":0,"d":"2026-09-25","y":7.9,"e":7.6,"z":0.6,"a":""}',
+  attributes: { friendly_name: 'Climate Upstairs runtime model', max: 255 },
+});
+hass.set('sensor.climate_upstairs_runtime_expected', { state: '7.4', attributes: { friendly_name: 'Climate Upstairs expected runtime', unit_of_measurement: 'h' } });
 hass.set('sensor.climate_studio_room_temp', { state: '82', attributes: { friendly_name: 'Climate Studio room temp', unit_of_measurement: '°F' } });
 hass.set('sensor.climate_studio_room_trend', { state: '-1', attributes: { friendly_name: 'Climate Studio room trend' } });
 for (const [id, v] of [
@@ -200,7 +209,6 @@ if (shot) {
   for (const [cls, value] of [
     ['runtime_alert_margin', '35'],
     ['runtime_learn_days', '30'],
-    ['cdd_base', '75'],
   ] as const) {
     hass.set(`input_number.climate_${cls}`, { state: value });
   }

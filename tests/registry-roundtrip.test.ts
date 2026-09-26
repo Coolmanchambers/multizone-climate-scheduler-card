@@ -55,7 +55,7 @@ function appliedRegistry(input: ProvisionInput): HassLike {
       // the registry unique_id, or it compares the decoy's spec (0.7.7
       // adversary2 HIGH: with unique_id == object_id everywhere this test
       // could not see an object_id join).
-      const storageId = d.id.endsWith('_cdd_base') ? `${objectId}_storage` : objectId;
+      const storageId = d.id.endsWith('_runtime_learn_days') ? `${objectId}_storage` : objectId;
       const item: Record<string, unknown> = { id: storageId, name: d.spec.name };
       if (domain === 'input_number') {
         Object.assign(item, { min: d.spec.min, max: d.spec.max, step: d.spec.step });

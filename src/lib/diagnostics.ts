@@ -247,10 +247,10 @@ export function buildDiagnostics(input: DiagnosticsInput): string {
           // Item 37 made weather-less installs settle (the outdoor pair is no
           // longer planned as a Create the executor cannot honor), so the old
           // "2 pending by design" note is gone. What remains diagnostic-worthy
-          // is the consequence: without outdoor data, CDD learning is off.
+          // is the consequence: without outdoor data, runtime learning is off.
           ...(cfg.weather_entity
             ? {}
-            : { note: 'no weather entity: outdoor sensors not provisioned, CDD learning off' }),
+            : { note: 'no weather entity: outdoor sensors not provisioned, runtime learning off' }),
         }
       : 'not run',
 

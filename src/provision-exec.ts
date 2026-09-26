@@ -475,16 +475,23 @@ function templateFlowSpec(id: string, spec: Record<string, unknown>, ctx: ExecCo
       },
     };
   }
-  if (id.startsWith('sensor.') && spec.model === 'k_x_cdd') {
+  if (id.startsWith('sensor.') && spec.model === 'runtime_expected') {
     const zone = zoneFor(id, ctx);
     if (!zone) return null;
+    // Engine v2: today's expected full-day hours from the zone's runtime model
+    // (src/lib/runtime-model.ts `predict`): a + kT * t, solved from the blob's
+    // weighted sums with the ridge on the slope, floored at zero for display
+    // (the fit is a line and can extrapolate below zero; scoring uses the raw
+    // value, which the out-of-range guard covers). Unknown until the first
+    // learned night or while the outdoor mean is unavailable.
+    const tScale = ctx.units === 'C' ? '((tr | float) - 24) / 5' : '((tr | float) - 75) / 10';
     return {
       handler: 'template',
       menu: 'sensor',
       domain: 'sensor',
       fields: {
         name,
-        state: `{{ (states('input_number.${p}_${zone.slug}_k') | float(0)) * ([ (states('sensor.${p}_outdoor_daily_mean') | float(0)) - (states('input_number.${p}_cdd_base') | float(${ctx.units === 'C' ? 24 : 75})), 0 ] | max) | round(2) }}`,
+        state: `{% set raw = states('input_text.${p}_${zone.slug}_runtime_model') %}{% set m = (raw | from_json(default={})) if raw[:1] == '{' else {} %}{% set w = m.get('w', 0) | float(0) %}{% set tr = states('sensor.${p}_outdoor_daily_mean') %}{% if w > 0 and is_number(tr) %}{% set t = ${tScale} %}{% set m1 = (m.get('st', 0) | float(0)) / w %}{% set my = (m.get('sy', 0) | float(0)) / w %}{% set c11 = (m.get('stt', 0) | float(0)) - w * m1 * m1 + 0.25 %}{% set kt = ((m.get('sty', 0) | float(0)) - w * m1 * my) / c11 %}{{ ([my - kt * m1 + kt * t, 0] | max) | round(2) }}{% else %}{{ none }}{% endif %}`,
         unit_of_measurement: 'h',
         state_class: 'measurement',
       },

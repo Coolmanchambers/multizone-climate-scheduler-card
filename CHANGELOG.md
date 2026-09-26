@@ -4,6 +4,58 @@ All notable changes to the Multi-Zone Climate Scheduler Card are documented here
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.7.17] - 2026-09-26
+
+### Changed
+- **The runtime anomaly engine is new, and it learns your home instead of assuming one.** The
+  old expectation was `k x (outdoor mean - 75 F)`: it assumed runtime falls to zero at a 75 F
+  daily mean, so every cool-down day under-predicted and "HVAC running high" fired on normal
+  weather (23 times in 28 normal days on the maintainer's install; the office zone, whose
+  runtime follows occupancy, alerted 16 of 22 days). Each zone now learns a baseline number
+  of hours plus how much the outdoor mean moves it, by exponentially weighted least squares
+  with a ridge prior, kept as one small JSON blob per zone
+  (`input_text.<prefix>_<zone>_runtime_model`). Alerts are decided against the zone's **own**
+  learned band, not a fixed percentage: a single day more than three and a half typical misses over
+  prediction (and over the margin) is "HVAC running high"; a run of days each a little over
+  accumulates (CUSUM) into "HVAC runtime drifting up", the dirty-filter case; the mirror image
+  is "HVAC runtime dropped", which usually means a running sensor stopped counting. Spike alerts
+  start after 10 learned nights, drift alerts after 21; off days are never learned from; weather
+  outside anything the model has seen neither alerts nor feeds the drift accumulator; a season
+  switch restarts each zone's learning (one straight line cannot serve both sides of a heat
+  pump's balance point). Replayed on the maintainer's 28 days: zero alerts. On a synthetic
+  fixture: an injected 25 percent filter drift is caught by the drift rule in 192 of 200 runs
+  (mean four days), a cold front or heat wave outside the trained band alerts in under one
+  run in a hundred, and a false single-day alert appears in about one of a hundred 60-day runs
+  on a steady zone and about six in a hundred on a very noisy one. Known limits are in the README's "Learning takes time" section.
+- **Nothing starts until you Apply.** The update plans the change; the new model learns from
+  the first night after Apply. Each zone's notification replaces its previous one
+  (`notification_id` per zone) instead of stacking.
+- **The nightly close scores the full day.** Learning and scoring run at 23:58 and the alert
+  automation reads the verdict at 23:59, replacing the 20:00 partial-day check. Learning the
+  same day twice is impossible: the blob carries the date it learned.
+- **The daytime chip** ("normal for the weather" / "running high for the weather") uses the same
+  learned band, paced to the hours elapsed, and says "learning · N more days" for the first
+  five nights and "no weather entity" when there is no outdoor pair.
+- **Tuning:** the alert margin is now a floor under the standardised rule (new installs seed
+  20 percent, was 35; your existing helper keeps its value) and the learn window is the model's
+  memory (30 days = forgetting 0.935). The cooling degree-day base is gone.
+
+### Provisioning (declared R3 change, docs/config-compatibility.md)
+- **Every existing install plans exactly** one Create per zone for the model blob, one per zone
+  for `sensor.<prefix>_<zone>_runtime_expected`, one Update for the learning automation and one
+  for the alert automation (where alerts are on), and one Delete per zone for
+  `input_number.<prefix>_<zone>_k` and for the old `sensor.<prefix>_<zone>_expected_runtime`,
+  plus one for `input_number.<prefix>_cdd_base`. Three zones with alerts on: 6 / 2 / 7. The
+  learned k values are not carried over; the new model learns from its first night.
+- Template bodies are compared on name only, so the old expected-runtime sensor could not be
+  updated in place: hence the new id.
+
+### Internal
+- `src/lib/runtime-model.ts` is the reference arithmetic, shared by the card's chip and the
+  tests; the generated Jinja mirrors it step for step and the release notes record a live
+  parity check against Home Assistant's template engine. New behavioural tests replay a
+  synthetic zone (steady and occupancy-driven), a spike, a drift and a stuck sensor.
+
 ## [0.7.16] - 2026-09-07
 
 ### Fixed
