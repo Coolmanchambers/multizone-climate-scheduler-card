@@ -76,14 +76,14 @@ describe('season map emission (item 47)', () => {
     );
   });
 
-  it("the steering automation's season resolution shares the same map, pinned exactly", () => {
+  it("the room automation's season resolution shares the same map, pinned exactly", () => {
     const input = canonicalInput({
       zones: STEERING_ZONES,
       seasons: APOSTROPHE_SEASONS,
       features: { steering: true },
     });
-    const steering = allPayloads(input)['climate_mzcs_steering']!;
-    expect(seasonVar(steering)).toBe(
+    const room = allPayloads(input)['climate_mzcs_room_zone_one']!;
+    expect(seasonVar(room)).toBe(
       `{{ {"Owner's Summer": 'owners_summer', 'Winter': 'winter'}.get(states('input_select.climate_season'), states('input_select.climate_season') | lower) }}`,
     );
   });

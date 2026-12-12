@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { canonicalInput, allPayloads, inventoryFor, STEERING_ZONES } from './fixtures/canonical-config';
-import { engineAutomation, steeringAutomation, type ZoneRef } from '../src/lib/automation-payloads';
+import { canonicalInput, inventoryFor, STEERING_ZONES } from './fixtures/canonical-config';
+import { engineAutomation, roomAutomation, roomDecisionTemplate, type ZoneRef } from '../src/lib/automation-payloads';
+import { ROOM_OFFLINE } from '../src/lib/room-control';
 import { steeringRooms, type ProvisionSeason } from '../src/lib/provisioning';
 
 // Read at module scope like every other source scan in this suite - an
@@ -11,13 +12,12 @@ const CARD_SRC = readFileSync(new URL('../src/multizone-climate-scheduler-card.t
 const PROVISIONING_SRC = readFileSync(new URL('../src/lib/provisioning.ts', import.meta.url), 'utf8');
 
 /**
- * Item 8 - comfort steering, v1 (temporary override path, COOL-ONLY).
+ * Room control (features.steering): zones with room sensors get one automation
+ * each, the only writer for that zone. The decision itself is covered by
+ * room-control.test.ts; these pin the wiring and the gates around it.
  *
  * Safety-critical strings pinned EXACTLY (substring checks on boolean
- * templates are banned - QA NEW-1). The steering spec's required tests
- * (mzcs_steering_design.md §8) at the engine level: default byte-identity,
- * the engine skip clause only under the flag, compensation math + clamps,
- * refusals, and revert ordering (marker cleared by the revert branch).
+ * templates are banned - QA NEW-1).
  */
 
 type Node = Record<string, unknown>;
@@ -28,7 +28,7 @@ const ZONES: ZoneRef[] = [
     slug: 'zone_one',
     name: 'Zone One',
     climate: 'climate.zone_one',
-    rooms: [{ label: 'Room A', entity: 'sensor.room_a_temperature' }],
+    rooms: [{ label: 'Room A', entity: 'sensor.room_a_temperature', seen: 'sensor.room_a_last_seen' }],
   },
   { slug: 'zone_two', name: 'Zone Two', climate: 'climate.zone_two' },
 ];
@@ -47,172 +47,139 @@ function walk(node: unknown, out: Node[] = []): Node[] {
 }
 const byAlias = (p: Node, prefix: string): Node | undefined =>
   walk(p).find((n) => typeof n.alias === 'string' && (n.alias as string).startsWith(prefix));
+const forEach = (p: Node): Node[] => (walk(p).find((n) => n.repeat)!.repeat as Node).for_each as Node[];
+const gate = (step: Node): string => String((step.if as Node[])[0]!.value_template);
+const room = (zone = ZONES[0]!, eco: string | null = 'eco'): Node => roomAutomation('climate', zone, SEASONS, eco);
 
-describe('spec §8.1/§8.2 - the engine changes ONLY under the flag', () => {
+describe('the engine changes ONLY under the flag', () => {
   it('steering off (or omitted) produces the byte-identical default engine', () => {
-    const base = engineAutomation('climate', ZONES, SEASONS, 'eco');
-    expect(engineAutomation('climate', ZONES, SEASONS, 'eco', null, false)).toEqual(base);
+    expect(engineAutomation('climate', ZONES, SEASONS, 'eco', null, false)).toEqual(
+      engineAutomation('climate', ZONES, SEASONS),
+    );
   });
 
-  it('steering on adds the override_timer for_each key and the gate term, exactly', () => {
-    const eng = allPayloads(canonicalInput(STEER))['climate_mzcs_engine'] as Node;
-    const rep = walk(eng).find((n) => n.repeat) as Node;
-    const item = ((rep.repeat as Node).for_each as Node[])[0]!;
-    expect(item.override_timer).toBe('timer.climate_zone_one_room_override');
-    const gate = byAlias(eng, 'Skip when zone disabled')!;
-    // Compound term (QA finding M5): the engine reclaims the zone the moment
-    // a scheduled block transitions away from cooling mid-override.
-    // 0.7.7: composed marker, availability term, and the engine keeps the
-    // zone until the thermostat is actually cooling (steering writes no mode).
-    // No off-peak here, so no item-65 hold term; no guard, so no item-44 term.
-    expect(gate.value_template).toBe(
-      "{{ is_state(repeat.item.enabled, 'on') and blk is not none and states(repeat.item.climate) not in ['unavailable', 'unknown'] and mark != states(repeat.item.marker) and state_attr(repeat.item.climate, 'preset_mode') != 'eco' and not (is_state(repeat.item.override_timer, 'active') and blk_mode == 'cool' and is_state(repeat.item.climate, 'cool')) }}",
+  it('steering on takes the sensor zones out of the loop - one writer per zone', () => {
+    const on = engineAutomation('climate', ZONES, SEASONS, 'eco', null, true);
+    expect(forEach(on).map((r) => r.zone)).toEqual(['zone_two']);
+    // The remaining gate is exactly the default one.
+    expect(byAlias(on, 'Skip when zone disabled')).toEqual(
+      byAlias(engineAutomation('climate', ZONES, SEASONS), 'Skip when zone disabled'),
+    );
+  });
+
+  it('with no room sensors anywhere the flag leaves the engine untouched', () => {
+    const bare = [ZONES[1]!];
+    expect(engineAutomation('climate', bare, SEASONS, 'eco', null, true)).toEqual(
+      engineAutomation('climate', bare, SEASONS),
     );
   });
 });
 
-describe('the steering automation, pinned', () => {
-  const st = allPayloads(canonicalInput(STEER))['climate_mzcs_steering'] as Node;
-
-  it('reverts by clearing the applied-block marker, resolved through the generated map', () => {
-    const resolve = byAlias(st, "Resolve which zone's override ended")!;
-    expect((resolve.variables as Node).marker).toBe(
-      "{{ {'timer.climate_zone_one_room_override': 'input_text.climate_zone_one_applied_block', " +
-        "'timer.climate_zone_two_room_override': 'input_text.climate_zone_two_applied_block', " +
-        "'timer.climate_zone_three_room_override': 'input_text.climate_zone_three_applied_block'}.get(trigger.event.data.entity_id) }}",
+describe('the room-control automation, pinned', () => {
+  it('stands down for disabled, offline, Eco and no block - exactly', () => {
+    expect((byAlias(room(), 'Read the stored state')!.variables as Node).stand_down).toBe(
+      "{{ 'disabled' if not is_state(repeat.item.enabled, 'on') else ('offline' if states(repeat.item.climate) in ['unavailable', 'unknown'] else ('eco' if state_attr(repeat.item.climate, 'preset_mode') == 'eco' else ('noblock' if blk is none else ''))) }}",
     );
-    const clear = byAlias(st, 'Clear the applied-block marker')!;
-    expect(clear.action).toBe('input_text.set_value');
-    expect(clear.target).toEqual({ entity_id: '{{ marker }}' });
-    expect(clear.data).toEqual({ value: '' });
   });
 
-  it('reverts on BOTH timer.finished and timer.cancelled, per zone', () => {
-    const triggers = st.triggers as Node[];
-    for (const ev of ['timer.finished', 'timer.cancelled']) {
-      const of = triggers.filter((t) => t.event_type === ev);
-      expect(of.map((t) => (t.event_data as Node).entity_id).sort(), ev).toEqual([
-        'timer.climate_zone_one_room_override',
-        'timer.climate_zone_three_room_override',
-        'timer.climate_zone_two_room_override',
-      ]);
+  it('adds the guard term for a guarded zone and drops the Eco term when disabled', () => {
+    const guarded = { ...ZONES[0]!, guard: 'input_boolean.zone_one_guard' };
+    expect((byAlias(room(guarded, null), 'Read the stored state')!.variables as Node).stand_down).toBe(
+      "{{ 'disabled' if not is_state(repeat.item.enabled, 'on') else ('guard' if is_state(repeat.item.guard, 'on') else ('offline' if states(repeat.item.climate) in ['unavailable', 'unknown'] else ('noblock' if blk is none else ''))) }}",
+    );
+  });
+
+  it('every climate write sits in the control branch, behind the stand-down gate', () => {
+    const step = byAlias(room(), 'Stand down or control')!;
+    expect(gate(step)).toBe("{{ stand_down != '' }}");
+    expect(walk(step.then).filter((n) => String(n.action).startsWith('climate.'))).toEqual([]);
+    expect(walk(step.else).filter((n) => String(n.action).startsWith('climate.')).length).toBe(2);
+  });
+
+  it('writes only when the decision says so, and never a mode with a setpoint', () => {
+    expect(gate(byAlias(room(), 'Write and confirm')!)).toBe('{{ out.write }}');
+    for (const n of walk(room()).filter((n) => n.action === 'climate.set_temperature')) {
+      expect(Object.keys(n.data as Node)).not.toContain('hvac_mode');
     }
   });
 
-  it('is COOL-ONLY: the steer gate requires a cooling block with a cool setpoint', () => {
-    const gate = byAlias(st, 'Steer only an enabled zone')!;
-    expect(gate.value_template).toBe(
-      "{{ is_state(repeat.item.timer, 'active') and is_state(repeat.item.enabled, 'on') and room is not none and blk_mode == 'cool' and blk_cool is not none and state_attr(repeat.item.climate, 'preset_mode') != 'eco' }}",
+  // Review H2: a Heat-Cool thermostat entering a cool block was switched to cool.
+  it('never writes the mode: the only climate action is set_temperature', () => {
+    const actions = walk(room()).map((n) => String(n.action)).filter((x) => x.startsWith('climate.'));
+    expect([...new Set(actions)]).toEqual(['climate.set_temperature']);
+  });
+
+  // Review H3: the zone switched off (or guarded) while a run was in flight
+  // still got a temperature, because the gate was read at the top of the run.
+  it('re-reads enable, guard and Eco in the write condition itself - exactly', () => {
+    const guarded = { ...ZONES[0]!, guard: 'input_boolean.zone_one_guard' };
+    const conditions = byAlias(room(guarded), 'Write and confirm')!.if as Node[];
+    expect(conditions.map((c) => c.value_template)).toEqual([
+      '{{ out.write }}',
+      "{{ is_state(repeat.item.enabled, 'on') and not is_state(repeat.item.guard, 'on') and state_attr(repeat.item.climate, 'preset_mode') != 'eco' and is_state(repeat.item.climate, inp.live_mode) }}",
+    ]);
+    expect((byAlias(room(ZONES[0]!, null), 'Write and confirm')!.if as Node[])[1]!.value_template).toBe(
+      "{{ is_state(repeat.item.enabled, 'on') and is_state(repeat.item.climate, inp.live_mode) }}",
     );
   });
 
-  it('computes the compensation, clamped block-offset first then the absolute band (band wins)', () => {
-    const step = byAlias(st, 'Compute the commanded setpoint')!;
-    expect((step.variables as Node).commanded).toBe(
-      '{{ [ [ [ [ (t_thermo | float) - (t_room - t_target), (blk_cool | float) - moff ] | max, (blk_cool | float) + moff ] | min, smin ] | max, smax ] | min | round(1) }}',
+  // Switching the zone off is the way out of a given-up command.
+  it('forgets the pending command when the zone is switched off', () => {
+    const t = JSON.stringify(room());
+    expect(t).toContain("dict(st, k='', c=[], l=[], n=0, x=stand_down) if stand_down == 'disabled' else dict(st, k=");
+  });
+
+  // Review 6: a quick off and on was missed, because the queued run read the zone as on.
+  it('clears on the off trigger itself, before the state is read', () => {
+    const t = JSON.stringify(room());
+    const at = t.indexOf("trigger.entity_id == repeat.item.enabled and trigger.to_state is not none and trigger.to_state.state == 'off'");
+    expect(at).toBeGreaterThan(-1);
+    expect(t).toContain("dict(was, k='', c=[], l=[], n=0)");
+    expect(at).toBeLessThan(t.indexOf('Read the stored state and whether to stand down'));
+  });
+
+  // Review 4: recovery after an outage resent a command already given up on.
+  it('keeps an unreported command across an outage, and confirms without the old value', () => {
+    const text = JSON.stringify(room());
+    expect(text).toContain("k=(st.get('k', '') if stand_down == 'offline' and not st.get('ok') else '')");
+    expect(text).toContain('dict(out.st, ok=1, l=[]) if wait.completed else out.st');
+  });
+
+  it('is the only automation of its zone to run at a time and ticks every minute', () => {
+    expect(room().mode).toBe('queued');
+    expect((room().triggers as Node[]).map((t) => t.trigger)).toEqual(['state', 'time_pattern', 'homeassistant']);
+    expect((room().triggers as Node[])[1]!.minutes).toBe('/1');
+  });
+
+  it('interpolates the offline cutoffs from the one place they live', () => {
+    const t = roomDecisionTemplate('F');
+    expect(t).toContain(
+      `inp.now - seen > ${ROOM_OFFLINE.idleMin * 60} or (running and inp.now - ref > ${ROOM_OFFLINE.runningMin * 60})`,
     );
+    expect(t).toContain('{% set ref = [seen, run] | max %}');
   });
 
-  it('QA-E5: freshness includes the last_seen companion - the item-36 blind spot stays closed mid-override', () => {
-    // last_reported alone is refreshed by a restart's retained-MQTT replay for
-    // a DEAD device; when a row configured a companion, the automation now
-    // requires it fresh too, exactly like the card's own stale gate.
-    const vars = byAlias(st, 'Read the room, the thermostat and the target')!.variables as Node;
-    expect(vars.room_fresh).toBe('{{ states(room) | float(-999) > -900 and states[room] is not none and now() - states[room].last_reported < timedelta(hours=3) and (repeat.item.seens.get(room) is none or ((states(repeat.item.seens.get(room)) | as_datetime) is not none and now() - (states(repeat.item.seens.get(room)) | as_datetime) < timedelta(hours=3))) }}');
-    const gate = byAlias(st, 'Refuse stale or unreadable inputs')!;
-    // The setpoint-attribute term (QA E-INFO-6) stops a doomed write loop when
-    // a thermostat is manually in a mode that exposes no `temperature`.
-    expect(gate.value_template).toBe(
-      "{{ room_fresh and t_target > -900 and t_thermo is not none and state_attr(repeat.item.climate, 'temperature') is not none }}",
-    );
+  it('works in the install units', () => {
+    expect(roomDecisionTemplate('C')).toContain('inp.r < 4 or inp.r > 43');
+    expect(roomDecisionTemplate('C')).toContain('cool - heat < 1.5');
   });
 
-  it('QA-E5: the seens map carries exactly the configured companions', () => {
-    const rep = walk(st).find((n) => n.repeat) as Node;
-    const items = (rep.repeat as Node).for_each as Node[];
-    expect(items[0]!.seens).toEqual({ 'sensor.room_a_temperature': 'sensor.room_a_last_seen' });
-    expect(items[1]!.seens).toEqual({});
+  it('carries the room maps, and only the configured last_seen companions', () => {
+    const row = forEach(room())[0]!;
+    expect(row.rooms).toEqual(['sensor.room_a_temperature']);
+    expect(row.names).toEqual(['Room A']);
+    expect(row.seens).toEqual({ 'sensor.room_a_temperature': 'sensor.room_a_last_seen' });
   });
 
-  it('cancels the override when a zone is disabled mid-override - and touches nothing else of the kill switch', () => {
-    const cancel = byAlias(st, 'Cancel this override')!;
-    expect(cancel.action).toBe('timer.cancel');
-    expect(cancel.target).toEqual({ entity_id: '{{ repeat.item.timer }}' });
-    for (const n of walk(st)) {
-      const t = JSON.stringify(n.target ?? '');
-      if (n.action === 'input_boolean.turn_on' || n.action === 'input_boolean.turn_off') {
-        throw new Error(`steering writes an input_boolean: ${t}`);
-      }
-    }
-  });
-
-  it('steers only zones that HAVE room sensors; labels fall back to the entity id', () => {
-    const rep = walk(st).find((n) => n.repeat) as Node;
-    const items = (rep.repeat as Node).for_each as Node[];
-    expect(items.map((i) => i.zone)).toEqual(['zone_one', 'zone_two']);
-    expect(items[1]!.rooms).toEqual({ 'sensor.room_c_temperature': 'sensor.room_c_temperature' });
-    // The pilot's reverse map, entity -> label, must mirror rooms exactly.
-    expect(items[0]!.labels).toEqual({
-      'sensor.room_a_temperature': 'Room A',
-      'sensor.room_b_temperature': 'Room B',
-    });
-  });
-
-  it('QA-E2: the pilot gate range-guards blk_cool and requires a FRESH daypart room, pinned', () => {
-    // Without the 50-95 guard the target write throws server-side and aborts
-    // the WHOLE zone loop (starving later zones' kill-switch checks - and
-    // always, on Celsius installs). Without dp_fresh the pilot arms an
-    // override on a dead sensor and locks the engine out for a whole daypart.
-    const gate = (byAlias(st, 'Daypart pilot')!.choose as Node[])[0]!.conditions as Node[];
-    expect(gate[0]!.value_template).toBe(
-      "{{ dp_label is not none and is_state(repeat.item.timer, 'idle') and is_state(repeat.item.enabled, 'on') and blk_mode == 'cool' and blk_cool is not none and blk_cool | float(0) >= 50 and blk_cool | float(0) <= 95 and dp_fresh and state_attr(repeat.item.climate, 'preset_mode') != 'eco' }}",
-    );
-    const vars = byAlias(st, "Resolve this zone's steering inputs")!.variables as Node;
-    expect(vars.dp_fresh).toBe('{{ dp_room is not none and states(dp_room) | float(-999) > -900 and states[dp_room] is not none and now() - states[dp_room].last_reported < timedelta(hours=3) and (repeat.item.seens.get(dp_room) is none or ((states(repeat.item.seens.get(dp_room)) | as_datetime) is not none and now() - (states(repeat.item.seens.get(dp_room)) | as_datetime) < timedelta(hours=3))) }}');
-  });
-
-  it('QA-E2: every pilot write carries continue_on_error so one zone cannot starve the loop', () => {
-    const pilot = (byAlias(st, 'Daypart pilot')!.choose as Node[])[0]!.sequence as Node[];
-    expect(pilot).toHaveLength(3);
-    for (const step of pilot) expect(step.continue_on_error, String(step.alias)).toBe(true);
-  });
-
-  it('QA-M4: queue depth is 25 so sensor chatter cannot drop a revert event as easily', () => {
-    expect(st.mode).toBe('queued');
-    expect(st.max).toBe(25);
-  });
-
-  it('daypart pilot: runs the override until the daypart ends, with a floor and a fallback', () => {
-    const start = byAlias(st, 'Run the override until the daypart ends')!;
-    expect(start.action).toBe('timer.start');
-    expect((start.data as Node).duration).toBe(
-      "{{ [ ((state_attr(repeat.item.sensor_schedule, 'next_event') - now()).total_seconds() | int) if state_attr(repeat.item.sensor_schedule, 'next_event') is not none else 1800, 300 ] | max }}",
-    );
-  });
-
-  it('daypart pilot: targets the SCHEDULED setpoint, so dayparts steer the schedule, not a stale manual target', () => {
-    const tgt = byAlias(st, 'Target the scheduled setpoint at that room')!;
-    expect(tgt.action).toBe('input_number.set_value');
-    expect(tgt.data).toEqual({ value: '{{ blk_cool | float }}' });
-  });
-
-  it('the steering write carries continue_on_error and never sets an hvac_mode', () => {
-    const write = byAlias(st, 'Steer the zone toward the target room')!;
-    expect(write.continue_on_error).toBe(true);
-    expect(write.data).toEqual({ temperature: '{{ commanded }}' });
-  });
-
-  it('strips quotes from a hand-edited preset so the steer gate cannot be broken', () => {
-    const p = steeringAutomation('climate', ZONES, SEASONS, "aw'ay");
-    const gate = byAlias(p, 'Steer only an enabled zone')!;
-    const t = String(gate.value_template);
-    expect(t).toContain("!= 'away'");
+  it('strips quotes from a hand-edited preset so the gate cannot be broken', () => {
+    const t = String((byAlias(room(ZONES[0]!, "aw'ay"), 'Read the stored state')!.variables as Node).stand_down);
+    expect(t).toContain("== 'away'");
     expect(t.match(/'/g)!.length % 2).toBe(0);
   });
 });
 
 describe('inventory', () => {
-  it('steering adds exactly its per-zone objects, the four tunables and the automation', () => {
+  it('steering adds the helpers, the room helpers for sensor zones, and one automation per sensor zone', () => {
     const base = new Set(inventoryFor(canonicalInput({ zones: STEERING_ZONES })).map((o) => o.id));
     const added = inventoryFor(canonicalInput(STEER))
       .filter((o) => !base.has(o.id))
@@ -221,15 +188,14 @@ describe('inventory', () => {
       [
         ...['zone_one', 'zone_two', 'zone_three'].flatMap((z) => [
           `input_select.climate_${z}_target_room`,
-          `timer.climate_${z}_room_override`,
-          `input_number.climate_${z}_steer_target`,
           `schedule.climate_${z}_sensor_schedule`,
         ]),
-        'input_number.climate_override_minutes',
-        'input_number.climate_steer_min_setpoint',
-        'input_number.climate_steer_max_setpoint',
+        ...['zone_one', 'zone_two'].flatMap((z) => [
+          `input_text.climate_${z}_room_state`,
+          `input_text.climate_${z}_room_hold`,
+          `automation:climate_mzcs_room_${z}`,
+        ]),
         'input_number.climate_steer_max_offset',
-        'automation:climate_mzcs_steering',
       ].sort(),
     );
   });

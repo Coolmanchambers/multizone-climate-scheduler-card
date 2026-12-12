@@ -64,26 +64,15 @@ describe('item 51: Celsius installs', () => {
     expect(JSON.stringify(allPayloads(F)['climate_mzcs_runtime_learning'])).toContain('((t_raw | float) - 75) / 10');
   });
 
-  it('steering + off-peak in Celsius: band 10-35, clamp fallbacks 20/29/3, offset helper 0-5 °C', () => {
+  it('room control + off-peak in Celsius: 4-43 readings, 3 °C cap, offset helper 1-6 °C', () => {
     const input = canonicalInput({ units: 'C', zones: STEERING_ZONES, features: { steering: true, off_peak_entity: 'binary_sensor.off_peak_today' } });
-    const st = allPayloads(input)['climate_mzcs_steering'] as Node;
-    const s = JSON.stringify(st);
-    expect(s).toContain('blk_cool | float(0) >= 10 and blk_cool | float(0) <= 35');
-    expect(s).toContain("| float(20) }}");
-    expect(s).toContain("| float(29) }}");
-    expect(s).toContain("| float(3) }}");
-    expect(s).not.toContain('>= 50');
+    const s = JSON.stringify(allPayloads(input)['climate_mzcs_room_zone_one']);
+    expect(s).toContain('inp.r < 4 or inp.r > 43');
+    expect(s).toContain('| float(3), st=st)');
     const inv = new Map(inventoryFor(input).map((o) => [o.id, o]));
-    expect(inv.get('input_number.climate_steer_min_setpoint')).toMatchObject({ spec: { min: 10, max: 27 }, meta: { seed: 20 } });
-    expect(inv.get('input_number.climate_steer_max_setpoint')).toMatchObject({ spec: { min: 21, max: 35 }, meta: { seed: 29 } });
     expect(inv.get('input_number.climate_steer_max_offset')).toMatchObject({ spec: { min: 1, max: 6 }, meta: { seed: 3 } });
     // 0.7.12: the off-peak offset helper is retired on every unit system.
     expect(inv.has('input_number.climate_off_peak_offset')).toBe(false);
-    // QA reviewer A, M1: the steer TARGET must follow the units too, or the
-    // pilot's set_value is refused and the zone steers 3 °C warm.
-    expect(inv.get('input_number.climate_zone_one_steer_target')).toMatchObject({ spec: { min: 10, max: 35, step: 1 } });
-    const f = new Map(inventoryFor(canonicalInput({ zones: STEERING_ZONES, features: { steering: true } })).map((o) => [o.id, o]));
-    expect(f.get('input_number.climate_zone_one_steer_target')).toMatchObject({ spec: { min: 50, max: 95, step: 1 } });
   });
 
   it('the executor writes the outdoor sensor in °C and scales the expected-runtime feature around 24', async () => {

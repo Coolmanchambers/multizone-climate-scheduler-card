@@ -2,7 +2,7 @@
   "climate_mzcs_engine": {
     "id": "climate_mzcs_engine",
     "alias": "Climate: schedule engine",
-    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Applies the active season's schedule block to each ENABLED zone at block transitions. Per-zone applied-block markers mean manual changes and external raises HOLD until the next block; the 15-minute tick only recovers missed transitions. Zones stand down while their Eco preset is active. heat_cool blocks apply dual setpoints. On off-peak days (per the configured entity) each zone follows the rows its holiday-source select names, as written: \"Weekday rows\" keeps its normal rows, any other choice runs its holiday schedule. Nothing is offset. Comfort steering owns a zone while its room-override timer is active; this engine skips it until the steering automation reverts. [mzcs-sig:796636b6]",
+    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Applies the active season's schedule block to each ENABLED zone at block transitions. Per-zone applied-block markers mean manual changes and external raises HOLD until the next block; the 15-minute tick only recovers missed transitions. Zones stand down while their Eco preset is active. heat_cool blocks apply dual setpoints. On off-peak days (per the configured entity) each zone follows the rows its holiday-source select names, as written: \"Weekday rows\" keeps its normal rows, any other choice runs its holiday schedule. Nothing is offset. Zones with room sensors are driven by their own room-control automation; this engine leaves them alone. [mzcs-sig:7534e0c8]",
     "mode": "queued",
     "max": 5,
     "triggers": [
@@ -48,16 +48,6 @@
         ],
         "to": "on",
         "alias": "Zone re-enabled"
-      },
-      {
-        "trigger": "state",
-        "entity_id": [
-          "input_text.climate_zone_one_applied_block",
-          "input_text.climate_zone_two_applied_block",
-          "input_text.climate_zone_three_applied_block"
-        ],
-        "to": "",
-        "alias": "Steering released a zone"
       }
     ],
     "conditions": [],
@@ -73,28 +63,11 @@
         "repeat": {
           "for_each": [
             {
-              "zone": "zone_one",
-              "climate": "climate.zone_one",
-              "marker": "input_text.climate_zone_one_applied_block",
-              "enabled": "input_boolean.climate_zone_one_enabled",
-              "holiday_source": "input_select.climate_zone_one_holiday_source",
-              "override_timer": "timer.climate_zone_one_room_override"
-            },
-            {
-              "zone": "zone_two",
-              "climate": "climate.zone_two",
-              "marker": "input_text.climate_zone_two_applied_block",
-              "enabled": "input_boolean.climate_zone_two_enabled",
-              "holiday_source": "input_select.climate_zone_two_holiday_source",
-              "override_timer": "timer.climate_zone_two_room_override"
-            },
-            {
               "zone": "zone_three",
               "climate": "climate.zone_three",
               "marker": "input_text.climate_zone_three_applied_block",
               "enabled": "input_boolean.climate_zone_three_enabled",
-              "holiday_source": "input_select.climate_zone_three_holiday_source",
-              "override_timer": "timer.climate_zone_three_room_override"
+              "holiday_source": "input_select.climate_zone_three_holiday_source"
             }
           ],
           "sequence": [
@@ -125,7 +98,7 @@
             {
               "alias": "Skip when zone disabled, already applied, Eco active, or no block data",
               "condition": "template",
-              "value_template": "{{ is_state(repeat.item.enabled, 'on') and blk is not none and states(repeat.item.climate) not in ['unavailable', 'unknown'] and mark != states(repeat.item.marker) and state_attr(repeat.item.climate, 'preset_mode') != 'eco' and not (is_state(repeat.item.override_timer, 'active') and blk_mode == 'cool' and is_state(repeat.item.climate, 'cool')) }}"
+              "value_template": "{{ is_state(repeat.item.enabled, 'on') and blk is not none and states(repeat.item.climate) not in ['unavailable', 'unknown'] and mark != states(repeat.item.marker) and state_attr(repeat.item.climate, 'preset_mode') != 'eco' }}"
             },
             {
               "alias": "Apply the block (dual range, off, or single target)",
@@ -406,92 +379,36 @@
       }
     ]
   },
-  "climate_mzcs_steering": {
-    "id": "climate_mzcs_steering",
-    "alias": "Climate: comfort steering",
-    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Drives a zone's thermostat so the SELECTED ROOM reaches the override target while the room-override timer runs (cool only). Commanded setpoint = thermostat reading minus how far the room is above target, clamped to the steering band and to the max offset from the scheduled block. When the timer ends or is cancelled, the applied-block marker is cleared so the schedule engine re-asserts the block on its next trigger. [mzcs-sig:315ce7c2]",
+  "climate_mzcs_room_zone_one": {
+    "id": "climate_mzcs_room_zone_one",
+    "alias": "Climate: Zone One room control",
+    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). The only writer for Zone One: applies the scheduled temperatures (never the mode) and steers the thermostat so the selected room reaches the scheduled target (command = target + thermostat reading - room reading, capped). Falls back to the thermostat when the room sensor goes silent (15 min into a heating or cooling run, 65 min idle) and returns when it reports again. A change made at the thermostat holds until the next block. [mzcs-sig:1d7d8924]",
     "mode": "queued",
-    "max": 25,
+    "max": 10,
+    "max_exceeded": "silent",
     "triggers": [
       {
         "trigger": "state",
         "entity_id": [
+          "climate.zone_one",
           "sensor.room_a_temperature",
           "sensor.room_b_temperature",
-          "sensor.room_c_temperature"
-        ],
-        "alias": "A steered room reading changed"
-      },
-      {
-        "trigger": "state",
-        "entity_id": [
+          "input_select.climate_zone_one_target_room",
+          "input_text.climate_zone_one_room_hold",
           "schedule.climate_zone_one_sensor_schedule",
-          "schedule.climate_zone_two_sensor_schedule"
+          "input_boolean.climate_zone_one_enabled",
+          "input_select.climate_season",
+          "schedule.climate_zone_one_summer",
+          "schedule.climate_zone_one_winter",
+          "schedule.climate_zone_one_summer_holiday",
+          "schedule.climate_zone_one_winter_holiday"
         ],
-        "alias": "A daypart boundary passed"
-      },
-      {
-        "trigger": "state",
-        "entity_id": [
-          "timer.climate_zone_one_room_override",
-          "timer.climate_zone_two_room_override",
-          "timer.climate_zone_three_room_override"
-        ],
-        "to": "active",
-        "alias": "An override started"
-      },
-      {
-        "trigger": "event",
-        "event_type": "timer.finished",
-        "event_data": {
-          "entity_id": "timer.climate_zone_one_room_override"
-        },
-        "alias": "Zone One override timer finished"
-      },
-      {
-        "trigger": "event",
-        "event_type": "timer.finished",
-        "event_data": {
-          "entity_id": "timer.climate_zone_two_room_override"
-        },
-        "alias": "Zone Two override timer finished"
-      },
-      {
-        "trigger": "event",
-        "event_type": "timer.finished",
-        "event_data": {
-          "entity_id": "timer.climate_zone_three_room_override"
-        },
-        "alias": "Zone Three override timer finished"
-      },
-      {
-        "trigger": "event",
-        "event_type": "timer.cancelled",
-        "event_data": {
-          "entity_id": "timer.climate_zone_one_room_override"
-        },
-        "alias": "Zone One override cancelled"
-      },
-      {
-        "trigger": "event",
-        "event_type": "timer.cancelled",
-        "event_data": {
-          "entity_id": "timer.climate_zone_two_room_override"
-        },
-        "alias": "Zone Two override cancelled"
-      },
-      {
-        "trigger": "event",
-        "event_type": "timer.cancelled",
-        "event_data": {
-          "entity_id": "timer.climate_zone_three_room_override"
-        },
-        "alias": "Zone Three override cancelled"
+        "alias": "A room, the thermostat, a schedule or a choice changed"
       },
       {
         "trigger": "time_pattern",
-        "minutes": "/5",
-        "alias": "Safety tick"
+        "minutes": "/1",
+        "alias": "Silence and pacing tick"
       },
       {
         "trigger": "homeassistant",
@@ -502,232 +419,750 @@
     "conditions": [],
     "actions": [
       {
-        "alias": "Revert on a timer event, steer otherwise",
-        "choose": [
-          {
-            "conditions": [
-              {
-                "condition": "template",
-                "value_template": "{{ trigger.platform == 'event' }}"
-              }
-            ],
-            "sequence": [
-              {
-                "alias": "Resolve which zone's override ended",
-                "variables": {
-                  "marker": "{{ {'timer.climate_zone_one_room_override': 'input_text.climate_zone_one_applied_block', 'timer.climate_zone_two_room_override': 'input_text.climate_zone_two_applied_block', 'timer.climate_zone_three_room_override': 'input_text.climate_zone_three_applied_block'}.get(trigger.event.data.entity_id) }}"
-                }
+        "alias": "Resolve the active season key",
+        "variables": {
+          "season": "{{ {'Summer': 'summer', 'Winter': 'winter'}.get(states('input_select.climate_season'), states('input_select.climate_season') | lower) }}"
+        }
+      },
+      {
+        "alias": "This zone",
+        "repeat": {
+          "for_each": [
+            {
+              "zone": "zone_one",
+              "climate": "climate.zone_one",
+              "marker": "input_text.climate_zone_one_applied_block",
+              "enabled": "input_boolean.climate_zone_one_enabled",
+              "state": "input_text.climate_zone_one_room_state",
+              "hold": "input_text.climate_zone_one_room_hold",
+              "select": "input_select.climate_zone_one_target_room",
+              "periods": "schedule.climate_zone_one_sensor_schedule",
+              "rooms": [
+                "sensor.room_a_temperature",
+                "sensor.room_b_temperature"
+              ],
+              "names": [
+                "Room A",
+                "Room B"
+              ],
+              "seens": {
+                "sensor.room_a_temperature": "sensor.room_a_last_seen"
               },
-              {
-                "alias": "Only timers this card manages",
-                "condition": "template",
-                "value_template": "{{ marker is not none }}"
-              },
-              {
-                "alias": "Clear the applied-block marker so the engine re-asserts the schedule",
-                "action": "input_text.set_value",
-                "target": {
-                  "entity_id": "{{ marker }}"
-                },
-                "data": {
-                  "value": ""
-                }
-              }
-            ]
-          }
-        ],
-        "default": [
-          {
-            "alias": "Resolve the active season key",
-            "variables": {
-              "season": "{{ {'Summer': 'summer', 'Winter': 'winter'}.get(states('input_select.climate_season'), states('input_select.climate_season') | lower) }}"
+              "holiday_source": "input_select.climate_zone_one_holiday_source"
             }
-          },
-          {
-            "alias": "Steer each zone with an active override",
-            "repeat": {
-              "for_each": [
+          ],
+          "sequence": [
+            {
+              "alias": "Resolve today's schedule (off-peak holiday source)",
+              "variables": {
+                "op_day": "{{ is_state('binary_sensor.off_peak_today', 'on') and ((states('input_text.climate_off_peak_paused_on') | as_datetime) is none or (states('input_text.climate_off_peak_paused_on') | as_datetime | as_local).date() != now().date()) }}",
+                "hol_id": "{{ 'schedule.climate_' ~ repeat.item.zone ~ '_' ~ season ~ '_holiday' }}",
+                "hol": "{{ op_day and states(repeat.item.holiday_source) not in ['Weekday rows', 'unknown', 'unavailable'] and state_attr(hol_id, 'block') is not none }}",
+                "sched": "{{ hol_id if hol else 'schedule.climate_' ~ repeat.item.zone ~ '_' ~ season }}"
+              }
+            },
+            {
+              "alias": "Read this zone's active block",
+              "variables": {
+                "blk": "{{ state_attr(sched, 'block') }}",
+                "blk_mode": "{{ state_attr(sched, 'mode') }}",
+                "blk_cool": "{{ state_attr(sched, 'cool_temp') }}",
+                "blk_heat": "{{ state_attr(sched, 'heat_temp') }}",
+                "blk_next": "{{ (as_timestamp(state_attr(sched, 'next_event')) | int) if state_attr(sched, 'next_event') is not none else 0 }}"
+              }
+            },
+            {
+              "alias": "Switching off forgets the command",
+              "if": [
                 {
-                  "zone": "zone_one",
-                  "climate": "climate.zone_one",
-                  "timer": "timer.climate_zone_one_room_override",
-                  "select": "input_select.climate_zone_one_target_room",
-                  "target": "input_number.climate_zone_one_steer_target",
-                  "enabled": "input_boolean.climate_zone_one_enabled",
-                  "sensor_schedule": "schedule.climate_zone_one_sensor_schedule",
-                  "holiday_source": "input_select.climate_zone_one_holiday_source",
-                  "rooms": {
-                    "Room A": "sensor.room_a_temperature",
-                    "Room B": "sensor.room_b_temperature"
-                  },
-                  "labels": {
-                    "sensor.room_a_temperature": "Room A",
-                    "sensor.room_b_temperature": "Room B"
-                  },
-                  "seens": {
-                    "sensor.room_a_temperature": "sensor.room_a_last_seen"
-                  }
-                },
-                {
-                  "zone": "zone_two",
-                  "climate": "climate.zone_two",
-                  "timer": "timer.climate_zone_two_room_override",
-                  "select": "input_select.climate_zone_two_target_room",
-                  "target": "input_number.climate_zone_two_steer_target",
-                  "enabled": "input_boolean.climate_zone_two_enabled",
-                  "sensor_schedule": "schedule.climate_zone_two_sensor_schedule",
-                  "holiday_source": "input_select.climate_zone_two_holiday_source",
-                  "rooms": {
-                    "sensor.room_c_temperature": "sensor.room_c_temperature"
-                  },
-                  "labels": {
-                    "sensor.room_c_temperature": "sensor.room_c_temperature"
-                  },
-                  "seens": {}
+                  "condition": "template",
+                  "value_template": "{{ trigger is defined and trigger.entity_id is defined and trigger.entity_id == repeat.item.enabled and trigger.to_state is not none and trigger.to_state.state == 'off' }}"
                 }
               ],
-              "sequence": [
+              "then": [
                 {
-                  "alias": "Resolve today's schedule (off-peak holiday source)",
                   "variables": {
-                    "op_day": "{{ is_state('binary_sensor.off_peak_today', 'on') and ((states('input_text.climate_off_peak_paused_on') | as_datetime) is none or (states('input_text.climate_off_peak_paused_on') | as_datetime | as_local).date() != now().date()) }}",
-                    "hol_id": "{{ 'schedule.climate_' ~ repeat.item.zone ~ '_' ~ season ~ '_holiday' }}",
-                    "hol": "{{ op_day and states(repeat.item.holiday_source) not in ['Weekday rows', 'unknown', 'unavailable'] and state_attr(hol_id, 'block') is not none }}",
-                    "sched": "{{ hol_id if hol else 'schedule.climate_' ~ repeat.item.zone ~ '_' ~ season }}"
+                    "was": "{{ states(repeat.item.state) | from_json(default={}) if states(repeat.item.state)[:1] == '{' else {} }}"
                   }
                 },
                 {
-                  "alias": "Resolve this zone's steering inputs",
-                  "variables": {
-                    "room": "{{ repeat.item.rooms.get(states(repeat.item.select)) }}",
-                    "blk_mode": "{{ state_attr(sched, 'mode') }}",
-                    "blk_cool": "{{ state_attr(sched, 'cool_temp') }}",
-                    "dp_label": "{{ repeat.item.labels.get(state_attr(repeat.item.sensor_schedule, 'sensor')) }}",
-                    "dp_room": "{{ repeat.item.rooms.get(dp_label) }}",
-                    "dp_fresh": "{{ dp_room is not none and states(dp_room) | float(-999) > -900 and states[dp_room] is not none and now() - states[dp_room].last_reported < timedelta(hours=3) and (repeat.item.seens.get(dp_room) is none or ((states(repeat.item.seens.get(dp_room)) | as_datetime) is not none and now() - (states(repeat.item.seens.get(dp_room)) | as_datetime) < timedelta(hours=3))) }}"
-                  }
-                },
-                {
-                  "alias": "Daypart pilot - start the scheduled steer when no override is running",
-                  "choose": [
+                  "alias": "Forget the command",
+                  "if": [
                     {
-                      "conditions": [
+                      "condition": "template",
+                      "value_template": "{{ dict(was, k='', c=[], l=[], n=0) | to_json != states(repeat.item.state) }}"
+                    }
+                  ],
+                  "then": [
+                    {
+                      "action": "input_text.set_value",
+                      "target": {
+                        "entity_id": "{{ repeat.item.state }}"
+                      },
+                      "data": {
+                        "value": "{{ dict(was, k='', c=[], l=[], n=0) | to_json }}"
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "alias": "Read the stored state and whether to stand down",
+              "variables": {
+                "mark": "{{ season ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat }}",
+                "st": "{{ states(repeat.item.state) | from_json(default={}) if states(repeat.item.state)[:1] == '{' else {} }}",
+                "stand_down": "{{ 'disabled' if not is_state(repeat.item.enabled, 'on') else ('offline' if states(repeat.item.climate) in ['unavailable', 'unknown'] else ('eco' if state_attr(repeat.item.climate, 'preset_mode') == 'eco' else ('noblock' if blk is none else ''))) }}"
+              }
+            },
+            {
+              "alias": "Stand down or control",
+              "if": [
+                {
+                  "condition": "template",
+                  "value_template": "{{ stand_down != '' }}"
+                }
+              ],
+              "then": [
+                {
+                  "alias": "Remember why nothing is being written",
+                  "if": [
+                    {
+                      "condition": "template",
+                      "value_template": "{{ dict(st, k='', c=[], l=[], n=0, x=stand_down) if stand_down == 'disabled' else dict(st, k=(st.get('k', '') if stand_down == 'offline' and not st.get('ok') else ''), x=stand_down) | to_json != states(repeat.item.state) }}"
+                    }
+                  ],
+                  "then": [
+                    {
+                      "action": "input_text.set_value",
+                      "target": {
+                        "entity_id": "{{ repeat.item.state }}"
+                      },
+                      "data": {
+                        "value": "{{ dict(st, k='', c=[], l=[], n=0, x=stand_down) if stand_down == 'disabled' else dict(st, k=(st.get('k', '') if stand_down == 'offline' and not st.get('ok') else ''), x=stand_down) | to_json }}"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "else": [
+                {
+                  "alias": "Has the block changed",
+                  "variables": {
+                    "new_block": "{{ mark != states(repeat.item.marker) }}"
+                  }
+                },
+                {
+                  "alias": "A new block ends the hold",
+                  "if": [
+                    {
+                      "condition": "template",
+                      "value_template": "{{ new_block }}"
+                    }
+                  ],
+                  "then": [
+                    {
+                      "alias": "A hold ends with its block",
+                      "action": "input_text.set_value",
+                      "target": {
+                        "entity_id": "{{ repeat.item.hold }}"
+                      },
+                      "data": {
+                        "value": ""
+                      }
+                    },
+                    {
+                      "alias": "Record the applied block",
+                      "action": "input_text.set_value",
+                      "target": {
+                        "entity_id": "{{ repeat.item.marker }}"
+                      },
+                      "data": {
+                        "value": "{{ mark }}"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "alias": "Read the sensor period",
+                  "variables": {
+                    "dp_entity": "{{ state_attr(repeat.item.periods, 'sensor') }}",
+                    "dp_idx": "{{ repeat.item.rooms.index(dp_entity) if dp_entity in repeat.item.rooms else -1 }}",
+                    "period": "{{ ((as_timestamp(state_attr(repeat.item.periods, 'next_event')) | int) ~ '|' ~ dp_idx) if state_attr(repeat.item.periods, 'next_event') is not none else 'none' }}"
+                  }
+                },
+                {
+                  "alias": "A new sensor period picks its room (no periods: a new block returns to the thermostat)",
+                  "if": [
+                    {
+                      "condition": "template",
+                      "value_template": "{{ (period != 'none' and period != st.get('p')) or (period == 'none' and new_block) }}"
+                    }
+                  ],
+                  "then": [
+                    {
+                      "continue_on_error": true,
+                      "action": "input_select.select_option",
+                      "target": {
+                        "entity_id": "{{ repeat.item.select }}"
+                      },
+                      "data": {
+                        "option": "{{ repeat.item.names[dp_idx] if dp_idx >= 0 else 'Thermostat' }}"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "alias": "Find the selected room",
+                  "variables": {
+                    "idx": "{{ repeat.item.names.index(states(repeat.item.select)) if states(repeat.item.select) in repeat.item.names else -1 }}"
+                  }
+                },
+                {
+                  "alias": "Read the room",
+                  "variables": {
+                    "r": "{% set e = repeat.item.rooms[idx] if idx >= 0 else none %}{{ (states(e) | float) if e and is_number(states(e)) else none }}",
+                    "seen": "{% set e = repeat.item.rooms[idx] if idx >= 0 else none %}{% set c = repeat.item.seens.get(e) if e else none %}{% set d = (states(c) | as_datetime) if c else (states[e].last_reported if e and is_number(states(e)) else none) %}{{ (as_timestamp(d) | int) if d else 0 }}"
+                  }
+                },
+                {
+                  "alias": "Gather the inputs",
+                  "variables": {
+                    "inp": "{{ dict(now=as_timestamp(now()) | int, live_mode=states(repeat.item.climate), sp=state_attr(repeat.item.climate, 'temperature'), lo=state_attr(repeat.item.climate, 'target_temp_low'), hi=state_attr(repeat.item.climate, 'target_temp_high'), t=state_attr(repeat.item.climate, 'current_temperature'), action=state_attr(repeat.item.climate, 'hvac_action'), dmin=state_attr(repeat.item.climate, 'min_temp') | float(4), dmax=state_attr(repeat.item.climate, 'max_temp') | float(43), blk_mode=blk_mode, blk_h=blk_heat, blk_c=blk_cool if blk_cool is not none or blk_mode == 'heat' else blk_heat, new=new_block, hold=(states(repeat.item.hold) | from_json(default={})) if states(repeat.item.hold)[:1] == '{' else {}, sel=idx, r=r, seen=seen, period=period, max_bias=states('input_number.climate_steer_max_offset') | float(3), st=st) }}"
+                  }
+                },
+                {
+                  "alias": "Decide",
+                  "variables": {
+                    "out": "{% set s = inp.st %}{% set running = inp.action in ['heating', 'cooling'] %}{% set run = (s.get('run') or inp.now) if running else 0 %}{% set same = s.get('s') == inp.sel %}{% set seen = inp.seen or (s.get('seen', 0) if same else 0) %}{% set fb = s.get('fb', 0) if same and s.get('p') == inp.period else 0 %}{% set ctrl = false %}{% set x = '' %}{% if inp.sel >= 0 %}{% set ref = [seen, run] | max %}{% if not seen or inp.now - seen > 3900 or (running and inp.now - ref > 900) %}{% set x = 'silent' %}{% set fb = fb or inp.now %}{% elif fb and seen <= fb %}{% set x = 'silent' %}{% else %}{% set fb = 0 %}{% if inp.r is none %}{% set x = 'blip' %}{% elif inp.r < 4 or inp.r > 43 %}{% set x = 'range' %}{% else %}{% set ctrl = true %}{% endif %}{% endif %}{% endif %}{% set base = dict(s, p=inp.period, s=inp.sel, run=run, seen=(seen if inp.sel >= 0 else 0), fb=fb) %}{% set hold = inp.hold if inp.hold.get('until', 0) > inp.now else {} %}{% set heat = hold.get('h') if hold.get('h') is not none else inp.blk_h %}{% set cool = hold.get('c') if hold.get('c') is not none else inp.blk_c %}{% set m = inp.blk_mode if inp.blk_mode is not none else inp.live_mode %}{% set t = [heat] if m == 'heat' else ([cool] if m == 'cool' else ([heat, cool] if m == 'heat_cool' else [])) %}{% set live = [inp.lo, inp.hi] if m == 'heat_cool' else [inp.sp] %}{% set stop = 'off' if not t else ('mode' if inp.live_mode != m else ('nodata' if none in t or none in live or (ctrl and inp.t is none) else ('gap' if m == 'heat_cool' and cool - heat < 1.5 else ''))) %}{% set tk = namespace(n=[], s=[]) %}{% for v in t if v is not none %}{% set w = (((v) * 10 + 0.5) | round(0, 'floor')) / 10 %}{% set tk.n = tk.n + [w] %}{% set tk.s = tk.s + ['%g' % w] %}{% endfor %}{% if stop %}{% set sb = dict(base, c=[], l=[]) if stop == 'mode' and not s.get('ok') else base %}{{ dict(write=false, cmd=[], hand=none, st=dict(sb, k=(s.get('k', '') if stop == 'nodata' and not s.get('ok') else ''), x=stop)) }}{% elif x == 'blip' and not inp.new and (s.get('k') or '').startswith(m ~ '|' ~ (tk.s | join('|')) ~ '|') %}{{ dict(write=false, cmd=[], hand=none, st=dict(base, x=x)) }}{% else %}{% set t = tk.n %}{% set key = m ~ '|' ~ (tk.s | join('|')) ~ '|' ~ (inp.sel if ctrl else -1) %}{% set changed = inp.new or s.get('k') != key %}{% set prev = s.get('c', []) %}{% set acked = namespace(v=prev | length == live | length) %}{% if acked.v %}{% for v in live %}{% if (v - prev[loop.index0]) | abs >= 0.25 %}{% set acked.v = false %}{% endif %}{% endfor %}{% endif %}{% set unacked = not s.get('ok') and prev | length > 0 and not acked.v and (not s.get('k') or s.get('k').startswith(m ~ '|')) %}{% set last = s.get('l', []) %}{% set late = namespace(v=last | length == live | length) %}{% if late.v %}{% for v in live %}{% if (v - last[loop.index0]) | abs >= 0.25 %}{% set late.v = false %}{% endif %}{% endfor %}{% endif %}{% set foreign = prev | length == live | length and not acked.v and not late.v %}{% if foreign and ((s.get('k') and last) if unacked else (s.get('ok') and not changed)) %}{% set seenat = namespace(v=[]) %}{% for v in live %}{% set seenat.v = seenat.v + [(((v) * 10 + 0.5) | round(0, 'floor')) / 10] %}{% endfor %}{{ dict(write=false, cmd=[], hand=dict(h=(none if m == 'cool' else live[0]), c=(none if m == 'heat' else live[-1])), st=dict(base, k=key, c=seenat.v, ok=1, x='hand', l=[])) }}{% elif unacked and inp.now - s.get('at', 0) < 300 %}{{ dict(write=false, cmd=[], hand=none, st=dict(base, x=x)) }}{% elif unacked and s.get('n', 0) < 1 and s.get('k') and prev | min >= inp.dmin and prev | max <= inp.dmax %}{{ dict(write=true, cmd=prev, hand=none, st=dict(base, at=inp.now, n=s.get('n', 0) + 1, x=x)) }}{% else %}{% set cap = [inp.max_bias, 3] | min %}{% set low = [inp.dmin - (t | min), -cap] | max %}{% set high = [inp.dmax - (t | max), cap] | min %}{% if low > high %}{{ dict(write=false, cmd=[], hand=none, st=dict(base, k='', x='limit')) }}{% else %}{% set raw = inp.t - inp.r if ctrl else 0 %}{% set want = [-cap, [cap, raw] | min] | max %}{% set b = 0 %}{% if ctrl and changed %}{% set b = ((want) / 0.5 + 0.5) | round(0, 'floor') * 0.5 %}{% elif ctrl %}{% set b = s.get('b', 0) %}{% if (want - b) | abs >= 0.375 and inp.now - s.get('at', 0) >= 300 %}{% set b = b + (0.5 if want > b else -0.5) %}{% endif %}{% endif %}{% set b = ((([high, [low, b] | max] | min) * 10 + 0.5) | round(0, 'floor')) / 10 %}{% set cmd = namespace(v=[], differs=false) %}{% for v in t %}{% set c = ((v + b) / 0.5 + 0.5) | round(0, 'floor') * 0.5 %}{% if c - v > cap + 0.000001 %}{% set c = c - 0.5 %}{% elif v - c > cap + 0.000001 %}{% set c = c + 0.5 %}{% endif %}{% set c = ((([inp.dmax, [inp.dmin, c] | max] | min) * 10 + 0.5) | round(0, 'floor')) / 10 %}{% set cmd.v = cmd.v + [c] %}{% if (live[loop.index0] - c) | abs >= 0.25 %}{% set cmd.differs = true %}{% endif %}{% endfor %}{% set given = namespace(v=unacked and s.get('n', 0) >= 1 and cmd.v | length == prev | length) %}{% if given.v %}{% for c in cmd.v %}{% if (c - prev[loop.index0]) | abs >= 0.25 %}{% set given.v = false %}{% endif %}{% endfor %}{% endif %}{% set n = s.get('n', 0) %}{% set at = s.get('at', 0) %}{% set ok = 0 %}{% set write = false %}{% if ctrl and raw | abs > cap %}{% set x = 'capped' %}{% endif %}{% if given.v %}{% set x = 'error' %}{% elif not cmd.differs %}{% set ok = 1 %}{% set n = 0 %}{% else %}{% set write = true %}{% set at = inp.now %}{% set n = 0 %}{% endif %}{% set l = last if s.get('ok') or x == 'error' else [] %}{% if write %}{% set seenat = namespace(v=[]) %}{% for v in live %}{% set seenat.v = seenat.v + [(((v) * 10 + 0.5) | round(0, 'floor')) / 10] %}{% endfor %}{% set l = seenat.v %}{% elif unacked and x != 'error' %}{% set l = prev %}{% endif %}{{ dict(write=write, cmd=cmd.v, hand=none, st=dict(base, k=key, b=b, c=cmd.v, ok=ok, at=at, n=n, x=x, l=l)) }}{% endif %}{% endif %}{% endif %}"
+                  }
+                },
+                {
+                  "alias": "A change made at the thermostat holds until the next block",
+                  "if": [
+                    {
+                      "condition": "template",
+                      "value_template": "{{ out.hand is not none }}"
+                    }
+                  ],
+                  "then": [
+                    {
+                      "action": "input_text.set_value",
+                      "target": {
+                        "entity_id": "{{ repeat.item.hold }}"
+                      },
+                      "data": {
+                        "value": "{{ dict(out.hand, until=blk_next) | to_json }}"
+                      }
+                    },
+                    {
+                      "continue_on_error": true,
+                      "action": "input_select.select_option",
+                      "target": {
+                        "entity_id": "{{ repeat.item.select }}"
+                      },
+                      "data": {
+                        "option": "Thermostat"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "alias": "Store the state before writing",
+                  "if": [
+                    {
+                      "condition": "template",
+                      "value_template": "{{ out.st | to_json != states(repeat.item.state) }}"
+                    }
+                  ],
+                  "then": [
+                    {
+                      "action": "input_text.set_value",
+                      "target": {
+                        "entity_id": "{{ repeat.item.state }}"
+                      },
+                      "data": {
+                        "value": "{{ out.st | to_json }}"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "alias": "Write and confirm",
+                  "if": [
+                    {
+                      "condition": "template",
+                      "value_template": "{{ out.write }}"
+                    },
+                    {
+                      "condition": "template",
+                      "value_template": "{{ is_state(repeat.item.enabled, 'on') and state_attr(repeat.item.climate, 'preset_mode') != 'eco' and is_state(repeat.item.climate, inp.live_mode) }}"
+                    }
+                  ],
+                  "then": [
+                    {
+                      "alias": "Write the command (temperature only)",
+                      "choose": [
                         {
-                          "condition": "template",
-                          "value_template": "{{ dp_label is not none and is_state(repeat.item.timer, 'idle') and is_state(repeat.item.enabled, 'on') and blk_mode == 'cool' and blk_cool is not none and blk_cool | float(0) >= 10 and blk_cool | float(0) <= 35 and dp_fresh and state_attr(repeat.item.climate, 'preset_mode') != 'eco' }}"
+                          "conditions": [
+                            {
+                              "condition": "template",
+                              "value_template": "{{ out.cmd | length == 2 }}"
+                            }
+                          ],
+                          "sequence": [
+                            {
+                              "alias": "Write the range",
+                              "continue_on_error": true,
+                              "action": "climate.set_temperature",
+                              "target": {
+                                "entity_id": "{{ repeat.item.climate }}"
+                              },
+                              "data": {
+                                "target_temp_low": "{{ out.cmd[0] }}",
+                                "target_temp_high": "{{ out.cmd[1] }}"
+                              }
+                            }
+                          ]
                         }
                       ],
-                      "sequence": [
+                      "default": [
                         {
-                          "alias": "Point the zone at the daypart room",
+                          "alias": "Write the single target",
                           "continue_on_error": true,
-                          "action": "input_select.select_option",
+                          "action": "climate.set_temperature",
                           "target": {
-                            "entity_id": "{{ repeat.item.select }}"
+                            "entity_id": "{{ repeat.item.climate }}"
                           },
                           "data": {
-                            "option": "{{ dp_label }}"
+                            "temperature": "{{ out.cmd[0] }}"
                           }
-                        },
+                        }
+                      ]
+                    },
+                    {
+                      "alias": "Wait for the thermostat to report it",
+                      "wait_template": "{{ (state_attr(repeat.item.climate, 'temperature') == out.cmd[0]) if out.cmd | length == 1 else (state_attr(repeat.item.climate, 'target_temp_low') == out.cmd[0] and state_attr(repeat.item.climate, 'target_temp_high') == out.cmd[1]) }}",
+                      "timeout": "00:00:30",
+                      "continue_on_timeout": true
+                    },
+                    {
+                      "alias": "Mark it confirmed",
+                      "if": [
                         {
-                          "alias": "Target the scheduled setpoint at that room",
-                          "continue_on_error": true,
-                          "action": "input_number.set_value",
+                          "condition": "template",
+                          "value_template": "{{ dict(out.st, ok=1, l=[]) if wait.completed else out.st | to_json != states(repeat.item.state) }}"
+                        }
+                      ],
+                      "then": [
+                        {
+                          "action": "input_text.set_value",
                           "target": {
-                            "entity_id": "{{ repeat.item.target }}"
+                            "entity_id": "{{ repeat.item.state }}"
                           },
                           "data": {
-                            "value": "{{ blk_cool | float }}"
-                          }
-                        },
-                        {
-                          "alias": "Run the override until the daypart ends",
-                          "continue_on_error": true,
-                          "action": "timer.start",
-                          "target": {
-                            "entity_id": "{{ repeat.item.timer }}"
-                          },
-                          "data": {
-                            "duration": "{{ [ ((state_attr(repeat.item.sensor_schedule, 'next_event') - now()).total_seconds() | int) if state_attr(repeat.item.sensor_schedule, 'next_event') is not none else 1800, 300 ] | max }}"
+                            "value": "{{ dict(out.st, ok=1, l=[]) if wait.completed else out.st | to_json }}"
                           }
                         }
                       ]
                     }
-                  ],
-                  "default": []
-                },
-                {
-                  "alias": "Cancel the override if its zone was disabled mid-override",
-                  "choose": [
-                    {
-                      "conditions": [
-                        {
-                          "condition": "template",
-                          "value_template": "{{ is_state(repeat.item.timer, 'active') and not is_state(repeat.item.enabled, 'on') }}"
-                        }
-                      ],
-                      "sequence": [
-                        {
-                          "alias": "Cancel this override - the kill switch outranks steering",
-                          "continue_on_error": true,
-                          "action": "timer.cancel",
-                          "target": {
-                            "entity_id": "{{ repeat.item.timer }}"
-                          }
-                        }
-                      ]
-                    }
-                  ],
-                  "default": []
-                },
-                {
-                  "alias": "Steer only an enabled zone with an active override on a cooling block",
-                  "condition": "template",
-                  "value_template": "{{ is_state(repeat.item.timer, 'active') and is_state(repeat.item.enabled, 'on') and room is not none and blk_mode == 'cool' and blk_cool is not none and state_attr(repeat.item.climate, 'preset_mode') != 'eco' }}"
-                },
-                {
-                  "alias": "Read the room, the thermostat and the target",
-                  "variables": {
-                    "t_room": "{{ states(room) | float(-999) }}",
-                    "room_fresh": "{{ states(room) | float(-999) > -900 and states[room] is not none and now() - states[room].last_reported < timedelta(hours=3) and (repeat.item.seens.get(room) is none or ((states(repeat.item.seens.get(room)) | as_datetime) is not none and now() - (states(repeat.item.seens.get(room)) | as_datetime) < timedelta(hours=3))) }}",
-                    "t_thermo": "{{ state_attr(repeat.item.climate, 'current_temperature') }}",
-                    "t_target": "{{ states(repeat.item.target) | float(-999) }}"
-                  }
-                },
-                {
-                  "alias": "Refuse stale or unreadable inputs - the last commanded value stands",
-                  "condition": "template",
-                  "value_template": "{{ room_fresh and t_target > -900 and t_thermo is not none and state_attr(repeat.item.climate, 'temperature') is not none }}"
-                },
-                {
-                  "alias": "Compute the commanded setpoint, clamped to the band and the block offset",
-                  "variables": {
-                    "smin": "{{ states('input_number.climate_steer_min_setpoint') | float(20) }}",
-                    "smax": "{{ states('input_number.climate_steer_max_setpoint') | float(29) }}",
-                    "moff": "{{ states('input_number.climate_steer_max_offset') | float(3) }}",
-                    "commanded": "{{ [ [ [ [ (t_thermo | float) - (t_room - t_target), (blk_cool | float) - moff ] | max, (blk_cool | float) + moff ] | min, smin ] | max, smax ] | min | round(1) }}"
-                  }
-                },
-                {
-                  "alias": "Skip a write smaller than half a degree",
-                  "condition": "template",
-                  "value_template": "{{ (commanded - (state_attr(repeat.item.climate, 'temperature') | float(-999))) | abs >= 0.5 }}"
-                },
-                {
-                  "alias": "Steer the zone toward the target room",
-                  "continue_on_error": true,
-                  "action": "climate.set_temperature",
-                  "target": {
-                    "entity_id": "{{ repeat.item.climate }}"
-                  },
-                  "data": {
-                    "temperature": "{{ commanded }}"
-                  }
+                  ]
                 }
               ]
             }
-          }
-        ]
+          ]
+        }
+      }
+    ]
+  },
+  "climate_mzcs_room_zone_two": {
+    "id": "climate_mzcs_room_zone_two",
+    "alias": "Climate: Zone Two room control",
+    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). The only writer for Zone Two: applies the scheduled temperatures (never the mode) and steers the thermostat so the selected room reaches the scheduled target (command = target + thermostat reading - room reading, capped). Falls back to the thermostat when the room sensor goes silent (15 min into a heating or cooling run, 65 min idle) and returns when it reports again. A change made at the thermostat holds until the next block. [mzcs-sig:81510eeb]",
+    "mode": "queued",
+    "max": 10,
+    "max_exceeded": "silent",
+    "triggers": [
+      {
+        "trigger": "state",
+        "entity_id": [
+          "climate.zone_two",
+          "sensor.room_c_temperature",
+          "input_select.climate_zone_two_target_room",
+          "input_text.climate_zone_two_room_hold",
+          "schedule.climate_zone_two_sensor_schedule",
+          "input_boolean.climate_zone_two_enabled",
+          "input_select.climate_season",
+          "schedule.climate_zone_two_summer",
+          "schedule.climate_zone_two_winter",
+          "schedule.climate_zone_two_summer_holiday",
+          "schedule.climate_zone_two_winter_holiday"
+        ],
+        "alias": "A room, the thermostat, a schedule or a choice changed"
+      },
+      {
+        "trigger": "time_pattern",
+        "minutes": "/1",
+        "alias": "Silence and pacing tick"
+      },
+      {
+        "trigger": "homeassistant",
+        "event": "start",
+        "alias": "HA started"
+      }
+    ],
+    "conditions": [],
+    "actions": [
+      {
+        "alias": "Resolve the active season key",
+        "variables": {
+          "season": "{{ {'Summer': 'summer', 'Winter': 'winter'}.get(states('input_select.climate_season'), states('input_select.climate_season') | lower) }}"
+        }
+      },
+      {
+        "alias": "This zone",
+        "repeat": {
+          "for_each": [
+            {
+              "zone": "zone_two",
+              "climate": "climate.zone_two",
+              "marker": "input_text.climate_zone_two_applied_block",
+              "enabled": "input_boolean.climate_zone_two_enabled",
+              "state": "input_text.climate_zone_two_room_state",
+              "hold": "input_text.climate_zone_two_room_hold",
+              "select": "input_select.climate_zone_two_target_room",
+              "periods": "schedule.climate_zone_two_sensor_schedule",
+              "rooms": [
+                "sensor.room_c_temperature"
+              ],
+              "names": [
+                "sensor.room_c_temperature"
+              ],
+              "seens": {},
+              "holiday_source": "input_select.climate_zone_two_holiday_source"
+            }
+          ],
+          "sequence": [
+            {
+              "alias": "Resolve today's schedule (off-peak holiday source)",
+              "variables": {
+                "op_day": "{{ is_state('binary_sensor.off_peak_today', 'on') and ((states('input_text.climate_off_peak_paused_on') | as_datetime) is none or (states('input_text.climate_off_peak_paused_on') | as_datetime | as_local).date() != now().date()) }}",
+                "hol_id": "{{ 'schedule.climate_' ~ repeat.item.zone ~ '_' ~ season ~ '_holiday' }}",
+                "hol": "{{ op_day and states(repeat.item.holiday_source) not in ['Weekday rows', 'unknown', 'unavailable'] and state_attr(hol_id, 'block') is not none }}",
+                "sched": "{{ hol_id if hol else 'schedule.climate_' ~ repeat.item.zone ~ '_' ~ season }}"
+              }
+            },
+            {
+              "alias": "Read this zone's active block",
+              "variables": {
+                "blk": "{{ state_attr(sched, 'block') }}",
+                "blk_mode": "{{ state_attr(sched, 'mode') }}",
+                "blk_cool": "{{ state_attr(sched, 'cool_temp') }}",
+                "blk_heat": "{{ state_attr(sched, 'heat_temp') }}",
+                "blk_next": "{{ (as_timestamp(state_attr(sched, 'next_event')) | int) if state_attr(sched, 'next_event') is not none else 0 }}"
+              }
+            },
+            {
+              "alias": "Switching off forgets the command",
+              "if": [
+                {
+                  "condition": "template",
+                  "value_template": "{{ trigger is defined and trigger.entity_id is defined and trigger.entity_id == repeat.item.enabled and trigger.to_state is not none and trigger.to_state.state == 'off' }}"
+                }
+              ],
+              "then": [
+                {
+                  "variables": {
+                    "was": "{{ states(repeat.item.state) | from_json(default={}) if states(repeat.item.state)[:1] == '{' else {} }}"
+                  }
+                },
+                {
+                  "alias": "Forget the command",
+                  "if": [
+                    {
+                      "condition": "template",
+                      "value_template": "{{ dict(was, k='', c=[], l=[], n=0) | to_json != states(repeat.item.state) }}"
+                    }
+                  ],
+                  "then": [
+                    {
+                      "action": "input_text.set_value",
+                      "target": {
+                        "entity_id": "{{ repeat.item.state }}"
+                      },
+                      "data": {
+                        "value": "{{ dict(was, k='', c=[], l=[], n=0) | to_json }}"
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "alias": "Read the stored state and whether to stand down",
+              "variables": {
+                "mark": "{{ season ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat }}",
+                "st": "{{ states(repeat.item.state) | from_json(default={}) if states(repeat.item.state)[:1] == '{' else {} }}",
+                "stand_down": "{{ 'disabled' if not is_state(repeat.item.enabled, 'on') else ('offline' if states(repeat.item.climate) in ['unavailable', 'unknown'] else ('eco' if state_attr(repeat.item.climate, 'preset_mode') == 'eco' else ('noblock' if blk is none else ''))) }}"
+              }
+            },
+            {
+              "alias": "Stand down or control",
+              "if": [
+                {
+                  "condition": "template",
+                  "value_template": "{{ stand_down != '' }}"
+                }
+              ],
+              "then": [
+                {
+                  "alias": "Remember why nothing is being written",
+                  "if": [
+                    {
+                      "condition": "template",
+                      "value_template": "{{ dict(st, k='', c=[], l=[], n=0, x=stand_down) if stand_down == 'disabled' else dict(st, k=(st.get('k', '') if stand_down == 'offline' and not st.get('ok') else ''), x=stand_down) | to_json != states(repeat.item.state) }}"
+                    }
+                  ],
+                  "then": [
+                    {
+                      "action": "input_text.set_value",
+                      "target": {
+                        "entity_id": "{{ repeat.item.state }}"
+                      },
+                      "data": {
+                        "value": "{{ dict(st, k='', c=[], l=[], n=0, x=stand_down) if stand_down == 'disabled' else dict(st, k=(st.get('k', '') if stand_down == 'offline' and not st.get('ok') else ''), x=stand_down) | to_json }}"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "else": [
+                {
+                  "alias": "Has the block changed",
+                  "variables": {
+                    "new_block": "{{ mark != states(repeat.item.marker) }}"
+                  }
+                },
+                {
+                  "alias": "A new block ends the hold",
+                  "if": [
+                    {
+                      "condition": "template",
+                      "value_template": "{{ new_block }}"
+                    }
+                  ],
+                  "then": [
+                    {
+                      "alias": "A hold ends with its block",
+                      "action": "input_text.set_value",
+                      "target": {
+                        "entity_id": "{{ repeat.item.hold }}"
+                      },
+                      "data": {
+                        "value": ""
+                      }
+                    },
+                    {
+                      "alias": "Record the applied block",
+                      "action": "input_text.set_value",
+                      "target": {
+                        "entity_id": "{{ repeat.item.marker }}"
+                      },
+                      "data": {
+                        "value": "{{ mark }}"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "alias": "Read the sensor period",
+                  "variables": {
+                    "dp_entity": "{{ state_attr(repeat.item.periods, 'sensor') }}",
+                    "dp_idx": "{{ repeat.item.rooms.index(dp_entity) if dp_entity in repeat.item.rooms else -1 }}",
+                    "period": "{{ ((as_timestamp(state_attr(repeat.item.periods, 'next_event')) | int) ~ '|' ~ dp_idx) if state_attr(repeat.item.periods, 'next_event') is not none else 'none' }}"
+                  }
+                },
+                {
+                  "alias": "A new sensor period picks its room (no periods: a new block returns to the thermostat)",
+                  "if": [
+                    {
+                      "condition": "template",
+                      "value_template": "{{ (period != 'none' and period != st.get('p')) or (period == 'none' and new_block) }}"
+                    }
+                  ],
+                  "then": [
+                    {
+                      "continue_on_error": true,
+                      "action": "input_select.select_option",
+                      "target": {
+                        "entity_id": "{{ repeat.item.select }}"
+                      },
+                      "data": {
+                        "option": "{{ repeat.item.names[dp_idx] if dp_idx >= 0 else 'Thermostat' }}"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "alias": "Find the selected room",
+                  "variables": {
+                    "idx": "{{ repeat.item.names.index(states(repeat.item.select)) if states(repeat.item.select) in repeat.item.names else -1 }}"
+                  }
+                },
+                {
+                  "alias": "Read the room",
+                  "variables": {
+                    "r": "{% set e = repeat.item.rooms[idx] if idx >= 0 else none %}{{ (states(e) | float) if e and is_number(states(e)) else none }}",
+                    "seen": "{% set e = repeat.item.rooms[idx] if idx >= 0 else none %}{% set c = repeat.item.seens.get(e) if e else none %}{% set d = (states(c) | as_datetime) if c else (states[e].last_reported if e and is_number(states(e)) else none) %}{{ (as_timestamp(d) | int) if d else 0 }}"
+                  }
+                },
+                {
+                  "alias": "Gather the inputs",
+                  "variables": {
+                    "inp": "{{ dict(now=as_timestamp(now()) | int, live_mode=states(repeat.item.climate), sp=state_attr(repeat.item.climate, 'temperature'), lo=state_attr(repeat.item.climate, 'target_temp_low'), hi=state_attr(repeat.item.climate, 'target_temp_high'), t=state_attr(repeat.item.climate, 'current_temperature'), action=state_attr(repeat.item.climate, 'hvac_action'), dmin=state_attr(repeat.item.climate, 'min_temp') | float(4), dmax=state_attr(repeat.item.climate, 'max_temp') | float(43), blk_mode=blk_mode, blk_h=blk_heat, blk_c=blk_cool if blk_cool is not none or blk_mode == 'heat' else blk_heat, new=new_block, hold=(states(repeat.item.hold) | from_json(default={})) if states(repeat.item.hold)[:1] == '{' else {}, sel=idx, r=r, seen=seen, period=period, max_bias=states('input_number.climate_steer_max_offset') | float(3), st=st) }}"
+                  }
+                },
+                {
+                  "alias": "Decide",
+                  "variables": {
+                    "out": "{% set s = inp.st %}{% set running = inp.action in ['heating', 'cooling'] %}{% set run = (s.get('run') or inp.now) if running else 0 %}{% set same = s.get('s') == inp.sel %}{% set seen = inp.seen or (s.get('seen', 0) if same else 0) %}{% set fb = s.get('fb', 0) if same and s.get('p') == inp.period else 0 %}{% set ctrl = false %}{% set x = '' %}{% if inp.sel >= 0 %}{% set ref = [seen, run] | max %}{% if not seen or inp.now - seen > 3900 or (running and inp.now - ref > 900) %}{% set x = 'silent' %}{% set fb = fb or inp.now %}{% elif fb and seen <= fb %}{% set x = 'silent' %}{% else %}{% set fb = 0 %}{% if inp.r is none %}{% set x = 'blip' %}{% elif inp.r < 4 or inp.r > 43 %}{% set x = 'range' %}{% else %}{% set ctrl = true %}{% endif %}{% endif %}{% endif %}{% set base = dict(s, p=inp.period, s=inp.sel, run=run, seen=(seen if inp.sel >= 0 else 0), fb=fb) %}{% set hold = inp.hold if inp.hold.get('until', 0) > inp.now else {} %}{% set heat = hold.get('h') if hold.get('h') is not none else inp.blk_h %}{% set cool = hold.get('c') if hold.get('c') is not none else inp.blk_c %}{% set m = inp.blk_mode if inp.blk_mode is not none else inp.live_mode %}{% set t = [heat] if m == 'heat' else ([cool] if m == 'cool' else ([heat, cool] if m == 'heat_cool' else [])) %}{% set live = [inp.lo, inp.hi] if m == 'heat_cool' else [inp.sp] %}{% set stop = 'off' if not t else ('mode' if inp.live_mode != m else ('nodata' if none in t or none in live or (ctrl and inp.t is none) else ('gap' if m == 'heat_cool' and cool - heat < 1.5 else ''))) %}{% set tk = namespace(n=[], s=[]) %}{% for v in t if v is not none %}{% set w = (((v) * 10 + 0.5) | round(0, 'floor')) / 10 %}{% set tk.n = tk.n + [w] %}{% set tk.s = tk.s + ['%g' % w] %}{% endfor %}{% if stop %}{% set sb = dict(base, c=[], l=[]) if stop == 'mode' and not s.get('ok') else base %}{{ dict(write=false, cmd=[], hand=none, st=dict(sb, k=(s.get('k', '') if stop == 'nodata' and not s.get('ok') else ''), x=stop)) }}{% elif x == 'blip' and not inp.new and (s.get('k') or '').startswith(m ~ '|' ~ (tk.s | join('|')) ~ '|') %}{{ dict(write=false, cmd=[], hand=none, st=dict(base, x=x)) }}{% else %}{% set t = tk.n %}{% set key = m ~ '|' ~ (tk.s | join('|')) ~ '|' ~ (inp.sel if ctrl else -1) %}{% set changed = inp.new or s.get('k') != key %}{% set prev = s.get('c', []) %}{% set acked = namespace(v=prev | length == live | length) %}{% if acked.v %}{% for v in live %}{% if (v - prev[loop.index0]) | abs >= 0.25 %}{% set acked.v = false %}{% endif %}{% endfor %}{% endif %}{% set unacked = not s.get('ok') and prev | length > 0 and not acked.v and (not s.get('k') or s.get('k').startswith(m ~ '|')) %}{% set last = s.get('l', []) %}{% set late = namespace(v=last | length == live | length) %}{% if late.v %}{% for v in live %}{% if (v - last[loop.index0]) | abs >= 0.25 %}{% set late.v = false %}{% endif %}{% endfor %}{% endif %}{% set foreign = prev | length == live | length and not acked.v and not late.v %}{% if foreign and ((s.get('k') and last) if unacked else (s.get('ok') and not changed)) %}{% set seenat = namespace(v=[]) %}{% for v in live %}{% set seenat.v = seenat.v + [(((v) * 10 + 0.5) | round(0, 'floor')) / 10] %}{% endfor %}{{ dict(write=false, cmd=[], hand=dict(h=(none if m == 'cool' else live[0]), c=(none if m == 'heat' else live[-1])), st=dict(base, k=key, c=seenat.v, ok=1, x='hand', l=[])) }}{% elif unacked and inp.now - s.get('at', 0) < 300 %}{{ dict(write=false, cmd=[], hand=none, st=dict(base, x=x)) }}{% elif unacked and s.get('n', 0) < 1 and s.get('k') and prev | min >= inp.dmin and prev | max <= inp.dmax %}{{ dict(write=true, cmd=prev, hand=none, st=dict(base, at=inp.now, n=s.get('n', 0) + 1, x=x)) }}{% else %}{% set cap = [inp.max_bias, 3] | min %}{% set low = [inp.dmin - (t | min), -cap] | max %}{% set high = [inp.dmax - (t | max), cap] | min %}{% if low > high %}{{ dict(write=false, cmd=[], hand=none, st=dict(base, k='', x='limit')) }}{% else %}{% set raw = inp.t - inp.r if ctrl else 0 %}{% set want = [-cap, [cap, raw] | min] | max %}{% set b = 0 %}{% if ctrl and changed %}{% set b = ((want) / 0.5 + 0.5) | round(0, 'floor') * 0.5 %}{% elif ctrl %}{% set b = s.get('b', 0) %}{% if (want - b) | abs >= 0.375 and inp.now - s.get('at', 0) >= 300 %}{% set b = b + (0.5 if want > b else -0.5) %}{% endif %}{% endif %}{% set b = ((([high, [low, b] | max] | min) * 10 + 0.5) | round(0, 'floor')) / 10 %}{% set cmd = namespace(v=[], differs=false) %}{% for v in t %}{% set c = ((v + b) / 0.5 + 0.5) | round(0, 'floor') * 0.5 %}{% if c - v > cap + 0.000001 %}{% set c = c - 0.5 %}{% elif v - c > cap + 0.000001 %}{% set c = c + 0.5 %}{% endif %}{% set c = ((([inp.dmax, [inp.dmin, c] | max] | min) * 10 + 0.5) | round(0, 'floor')) / 10 %}{% set cmd.v = cmd.v + [c] %}{% if (live[loop.index0] - c) | abs >= 0.25 %}{% set cmd.differs = true %}{% endif %}{% endfor %}{% set given = namespace(v=unacked and s.get('n', 0) >= 1 and cmd.v | length == prev | length) %}{% if given.v %}{% for c in cmd.v %}{% if (c - prev[loop.index0]) | abs >= 0.25 %}{% set given.v = false %}{% endif %}{% endfor %}{% endif %}{% set n = s.get('n', 0) %}{% set at = s.get('at', 0) %}{% set ok = 0 %}{% set write = false %}{% if ctrl and raw | abs > cap %}{% set x = 'capped' %}{% endif %}{% if given.v %}{% set x = 'error' %}{% elif not cmd.differs %}{% set ok = 1 %}{% set n = 0 %}{% else %}{% set write = true %}{% set at = inp.now %}{% set n = 0 %}{% endif %}{% set l = last if s.get('ok') or x == 'error' else [] %}{% if write %}{% set seenat = namespace(v=[]) %}{% for v in live %}{% set seenat.v = seenat.v + [(((v) * 10 + 0.5) | round(0, 'floor')) / 10] %}{% endfor %}{% set l = seenat.v %}{% elif unacked and x != 'error' %}{% set l = prev %}{% endif %}{{ dict(write=write, cmd=cmd.v, hand=none, st=dict(base, k=key, b=b, c=cmd.v, ok=ok, at=at, n=n, x=x, l=l)) }}{% endif %}{% endif %}{% endif %}"
+                  }
+                },
+                {
+                  "alias": "A change made at the thermostat holds until the next block",
+                  "if": [
+                    {
+                      "condition": "template",
+                      "value_template": "{{ out.hand is not none }}"
+                    }
+                  ],
+                  "then": [
+                    {
+                      "action": "input_text.set_value",
+                      "target": {
+                        "entity_id": "{{ repeat.item.hold }}"
+                      },
+                      "data": {
+                        "value": "{{ dict(out.hand, until=blk_next) | to_json }}"
+                      }
+                    },
+                    {
+                      "continue_on_error": true,
+                      "action": "input_select.select_option",
+                      "target": {
+                        "entity_id": "{{ repeat.item.select }}"
+                      },
+                      "data": {
+                        "option": "Thermostat"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "alias": "Store the state before writing",
+                  "if": [
+                    {
+                      "condition": "template",
+                      "value_template": "{{ out.st | to_json != states(repeat.item.state) }}"
+                    }
+                  ],
+                  "then": [
+                    {
+                      "action": "input_text.set_value",
+                      "target": {
+                        "entity_id": "{{ repeat.item.state }}"
+                      },
+                      "data": {
+                        "value": "{{ out.st | to_json }}"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "alias": "Write and confirm",
+                  "if": [
+                    {
+                      "condition": "template",
+                      "value_template": "{{ out.write }}"
+                    },
+                    {
+                      "condition": "template",
+                      "value_template": "{{ is_state(repeat.item.enabled, 'on') and state_attr(repeat.item.climate, 'preset_mode') != 'eco' and is_state(repeat.item.climate, inp.live_mode) }}"
+                    }
+                  ],
+                  "then": [
+                    {
+                      "alias": "Write the command (temperature only)",
+                      "choose": [
+                        {
+                          "conditions": [
+                            {
+                              "condition": "template",
+                              "value_template": "{{ out.cmd | length == 2 }}"
+                            }
+                          ],
+                          "sequence": [
+                            {
+                              "alias": "Write the range",
+                              "continue_on_error": true,
+                              "action": "climate.set_temperature",
+                              "target": {
+                                "entity_id": "{{ repeat.item.climate }}"
+                              },
+                              "data": {
+                                "target_temp_low": "{{ out.cmd[0] }}",
+                                "target_temp_high": "{{ out.cmd[1] }}"
+                              }
+                            }
+                          ]
+                        }
+                      ],
+                      "default": [
+                        {
+                          "alias": "Write the single target",
+                          "continue_on_error": true,
+                          "action": "climate.set_temperature",
+                          "target": {
+                            "entity_id": "{{ repeat.item.climate }}"
+                          },
+                          "data": {
+                            "temperature": "{{ out.cmd[0] }}"
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "alias": "Wait for the thermostat to report it",
+                      "wait_template": "{{ (state_attr(repeat.item.climate, 'temperature') == out.cmd[0]) if out.cmd | length == 1 else (state_attr(repeat.item.climate, 'target_temp_low') == out.cmd[0] and state_attr(repeat.item.climate, 'target_temp_high') == out.cmd[1]) }}",
+                      "timeout": "00:00:30",
+                      "continue_on_timeout": true
+                    },
+                    {
+                      "alias": "Mark it confirmed",
+                      "if": [
+                        {
+                          "condition": "template",
+                          "value_template": "{{ dict(out.st, ok=1, l=[]) if wait.completed else out.st | to_json != states(repeat.item.state) }}"
+                        }
+                      ],
+                      "then": [
+                        {
+                          "action": "input_text.set_value",
+                          "target": {
+                            "entity_id": "{{ repeat.item.state }}"
+                          },
+                          "data": {
+                            "value": "{{ dict(out.st, ok=1, l=[]) if wait.completed else out.st | to_json }}"
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
       }
     ]
   },

@@ -10,6 +10,7 @@ import {
   automationUniqueId,
   automationAlias,
 } from './naming';
+import { ROOM_OFFLINE, ROOM_PACE_S, ROOM_RETRIES, roomLimits } from './room-control';
 import type { ProvisionZone, ProvisionSeason } from './provisioning';
 import type { TemperatureUnits } from '../types';
 
@@ -20,8 +21,8 @@ export interface ZoneRef extends ProvisionZone {
 }
 
 /**
- * The season name -> key map, shared VERBATIM by the engine, the steering
- * automation, AND the executor's next-block template (which imports this
+ * The season name -> key map, shared VERBATIM by the engine, the room-control
+ * automations, AND the executor's next-block template (which imports this
  * function). One construction so the generated maps cannot drift apart.
  *
  * Item 47: the map is keyed by the season select's options, which are the RAW
@@ -126,9 +127,11 @@ export function automationSignatures(
   // Signed only when the feature is on: the signature map's key set must
   // mirror what the config can desire (a default install signs no steering).
   if (steering) {
-    out[automationUniqueId(prefix, 'steering')] = sigOf(
-      steeringAutomation(prefix, zones, seasons, ecoPreset, offPeakEntity, units),
-    );
+    for (const z of zones.filter((z) => z.rooms?.length)) {
+      out[automationUniqueId(prefix, `room_${z.slug}`)] = sigOf(
+        roomAutomation(prefix, z, seasons, ecoPreset, offPeakEntity, units),
+      );
+    }
   }
   for (const z of zones) {
     out[automationUniqueId(prefix, `fan_timer_${z.slug}`)] = sigOf(fanAutomation(prefix, z, fanGuard));
@@ -326,11 +329,13 @@ export function engineAutomation(
   const offPeakSentence = seam.resolve
     ? ' On off-peak days (per the configured entity) each zone follows the rows its holiday-source select names, as written: "Weekday rows" keeps its normal rows, any other choice runs its holiday schedule. Nothing is offset.'
     : ' On off-peak days (per the configured entity) applied setpoints shift toward comfort by the off-peak offset helper.';
-  const steeringSentence = steering
-    ? ' Comfort steering owns a zone while its room-override timer is active; this engine skips it until the steering automation reverts.'
-    : '';
+  // Zones with room sensors have their own writer (roomAutomation); two
+  // controllers on one thermostat would fight.
+  const owned = steering ? zones.filter((z) => !z.rooms?.length) : zones;
+  const steeringSentence =
+    owned.length < zones.length ? ' Zones with room sensors are driven by their own room-control automation; this engine leaves them alone.' : '';
   // Item 44: only installs that configure a guard say so (and gain the term).
-  const anyGuard = zones.some((z) => z.guard);
+  const anyGuard = owned.some((z) => z.guard);
   const guardSentence = anyGuard ? ' A zone stands down while its guard entity is on.' : '';
   return signed({
     id: automationUniqueId(prefix, 'engine'),
@@ -344,18 +349,6 @@ export function engineAutomation(
       { trigger: 'time_pattern', minutes: '/15', alias: 'Safety tick' },
       { trigger: 'state', entity_id: globalEntityId('season_select', prefix), alias: 'Season changed' },
       { trigger: 'state', entity_id: enables, to: 'on', alias: 'Zone re-enabled' },
-      // Steering's revert clears a zone's marker to ''; firing on that closes
-      // the up-to-15-minute re-assert gap after an override ends (QA L6).
-      ...(steering
-        ? [
-            {
-              trigger: 'state',
-              entity_id: zones.map((z) => zoneEntityId('applied_block_marker', prefix, z.slug)),
-              to: '',
-              alias: 'Steering released a zone',
-            },
-          ]
-        : []),
     ],
     conditions: [],
     actions: [
@@ -368,13 +361,12 @@ export function engineAutomation(
       {
         alias: 'Apply per zone',
         repeat: {
-          for_each: zones.map((z) => ({
+          for_each: owned.map((z) => ({
             zone: z.slug,
             climate: z.climate,
             marker: zoneEntityId('applied_block_marker', prefix, z.slug),
             enabled: zoneEntityId('zone_enabled', prefix, z.slug),
             ...(seam.resolve ? { holiday_source: zoneEntityId('holiday_source', prefix, z.slug) } : {}),
-            ...(steering ? { override_timer: zoneEntityId('room_override_timer', prefix, z.slug) } : {}),
             ...(z.guard ? { guard: z.guard } : {}),
           })),
           sequence: [
@@ -395,24 +387,7 @@ export function engineAutomation(
               value_template: skipGateTemplate(
                 seam.markerExpr,
                 presetClause,
-                // Seam 2, steering term (spec §3): steering owns the zone
-                // while its override timer runs - but ONLY on cooling blocks,
-                // the only blocks steering acts on. On a scheduled transition
-                // to off/heat/heat_cool mid-override the engine reclaims the
-                // zone immediately instead of leaving it cooling through an
-                // OFF period (QA finding M5); steering refuses non-cool
-                // blocks, so they never fight. The engine also keeps the zone
-                // until the thermostat is actually COOLING (0.7.7 review): a
-                // transition from an off/heat block to a cool block while an
-                // override runs needs the mode written once, and steering
-                // only ever writes a setpoint - without this term the zone
-                // stayed off through the whole cooling block.
                 [
-                  ...(steering
-                    ? [
-                        "not (is_state(repeat.item.override_timer, 'active') and blk_mode == 'cool' and is_state(repeat.item.climate, 'cool'))",
-                      ]
-                    : []),
                   // Item 65's hold term ("a hand OFF survives a marker change
                   // in the |op part only") left with the |op part in 0.7.12:
                   // the marker is now pure block content on every install, so
@@ -589,304 +564,395 @@ export function fanAutomation(prefix: string, zone: ZoneRef, guard?: string): Re
 }
 
 /**
- * Comfort steering (item 8, spec mzcs_steering_design.md), v1 = the temporary
- * override path, COOL-ONLY by decision. One automation for all zones:
- *
- * - REVERT branch (a timer.finished/cancelled event): clear that zone's
- *   applied-block marker so the engine re-asserts the scheduled block on its
- *   next trigger (spec §3 ordering - marker first, then the engine sees the
- *   zone again via its own gate term).
- * - STEER branch (everything else): for each zone whose override timer is
- *   active, command `thermostat_reading - (room_reading - target)`, clamped to
- *   the steer band and to ±max_offset of the scheduled block's cool setpoint.
- *   Refusals (stale/unreadable room, missing target, non-cool block, standby
- *   preset) skip the write and leave the last commanded value; the timer's end
- *   still reverts the zone. A zone DISABLED mid-override gets its timer
- *   cancelled - the kill switch outranks everything.
- *
- * Zones without room sensors provision the steering objects but are never in
- * the steer loop - there is no reading to steer by.
+ * The room-control decision in Jinja: reads `inp`, returns {write, cmd, hand,
+ * st}. The mirror of decideRoom() in room-control.ts - change one, change the
+ * other, and re-run scripts/room-parity.ts. One template on purpose: Home
+ * Assistant re-parses every rendered variable, so no half-way values.
  */
-export function steeringAutomation(
+export function roomDecisionTemplate(units: TemperatureUnits = 'F'): string {
+  const lim = roomLimits(units);
+  const half = lim.step / 2;
+  const snap = (v: string): string => `((${v}) / ${lim.step} + 0.5) | round(0, 'floor') * ${lim.step}`;
+  // Stored numbers keep 1 decimal, and '%g' writes them as JavaScript does (70, not 70.0).
+  const tidy = (v: string): string => `(((${v}) * 10 + 0.5) | round(0, 'floor')) / 10`;
+  const ref = ROOM_OFFLINE.runningFrom === 'run-start' ? '[seen, run] | max' : 'seen';
+  return [
+    '{% set s = inp.st %}',
+    "{% set running = inp.action in ['heating', 'cooling'] %}",
+    "{% set run = (s.get('run') or inp.now) if running else 0 %}",
+    "{% set same = s.get('s') == inp.sel %}",
+    "{% set seen = inp.seen or (s.get('seen', 0) if same else 0) %}",
+    "{% set fb = s.get('fb', 0) if same and s.get('p') == inp.period else 0 %}",
+    '{% set ctrl = false %}',
+    "{% set x = '' %}",
+    '{% if inp.sel >= 0 %}',
+    `{% set ref = ${ref} %}`,
+    `{% if not seen or inp.now - seen > ${ROOM_OFFLINE.idleMin * 60} or (running and inp.now - ref > ${ROOM_OFFLINE.runningMin * 60}) %}`,
+    "{% set x = 'silent' %}{% set fb = fb or inp.now %}",
+    "{% elif fb and seen <= fb %}{% set x = 'silent' %}",
+    '{% else %}{% set fb = 0 %}',
+    `{% if inp.r is none %}{% set x = 'blip' %}{% elif inp.r < ${lim.lo} or inp.r > ${lim.hi} %}{% set x = 'range' %}{% else %}{% set ctrl = true %}{% endif %}`,
+    '{% endif %}{% endif %}',
+    '{% set base = dict(s, p=inp.period, s=inp.sel, run=run, seen=(seen if inp.sel >= 0 else 0), fb=fb) %}',
+    "{% set hold = inp.hold if inp.hold.get('until', 0) > inp.now else {} %}",
+    "{% set heat = hold.get('h') if hold.get('h') is not none else inp.blk_h %}",
+    "{% set cool = hold.get('c') if hold.get('c') is not none else inp.blk_c %}",
+    '{% set m = inp.blk_mode if inp.blk_mode is not none else inp.live_mode %}',
+    "{% set t = [heat] if m == 'heat' else ([cool] if m == 'cool' else ([heat, cool] if m == 'heat_cool' else [])) %}",
+    "{% set live = [inp.lo, inp.hi] if m == 'heat_cool' else [inp.sp] %}",
+    "{% set stop = 'off' if not t else ('mode' if inp.live_mode != m else ('nodata' if none in t or none in live or (ctrl and inp.t is none) else " +
+      `('gap' if m == 'heat_cool' and cool - heat < ${lim.gap} else ''))) %}`,
+    '{% set tk = namespace(n=[], s=[]) %}',
+    `{% for v in t if v is not none %}{% set w = ${tidy('v')} %}{% set tk.n = tk.n + [w] %}{% set tk.s = tk.s + ['%g' % w] %}{% endfor %}`,
+    "{% if stop %}{% set sb = dict(base, c=[], l=[]) if stop == 'mode' and not s.get('ok') else base %}{{ dict(write=false, cmd=[], hand=none, st=dict(sb, k=(s.get('k', '') if stop == 'nodata' and not s.get('ok') else ''), x=stop)) }}",
+    // A short unreadable reading keeps the last command standing - unless the target moved.
+    "{% elif x == 'blip' and not inp.new and (s.get('k') or '').startswith(m ~ '|' ~ (tk.s | join('|')) ~ '|') %}{{ dict(write=false, cmd=[], hand=none, st=dict(base, x=x)) }}",
+    '{% else %}{% set t = tk.n %}',
+    "{% set key = m ~ '|' ~ (tk.s | join('|')) ~ '|' ~ (inp.sel if ctrl else -1) %}",
+    "{% set changed = inp.new or s.get('k') != key %}",
+    "{% set prev = s.get('c', []) %}",
+    '{% set acked = namespace(v=prev | length == live | length) %}',
+    `{% if acked.v %}{% for v in live %}{% if (v - prev[loop.index0]) | abs >= ${half} %}{% set acked.v = false %}{% endif %}{% endfor %}{% endif %}`,
+    "{% set unacked = not s.get('ok') and prev | length > 0 and not acked.v and (not s.get('k') or s.get('k').startswith(m ~ '|')) %}",
+    "{% set last = s.get('l', []) %}{% set late = namespace(v=last | length == live | length) %}",
+    `{% if late.v %}{% for v in live %}{% if (v - last[loop.index0]) | abs >= ${half} %}{% set late.v = false %}{% endif %}{% endfor %}{% endif %}`,
+    '{% set foreign = prev | length == live | length and not acked.v and not late.v %}',
+    "{% if foreign and ((s.get('k') and last) if unacked else (s.get('ok') and not changed)) %}",
+    `{% set seenat = namespace(v=[]) %}{% for v in live %}{% set seenat.v = seenat.v + [${tidy('v')}] %}{% endfor %}`,
+    "{{ dict(write=false, cmd=[], hand=dict(h=(none if m == 'cool' else live[0]), c=(none if m == 'heat' else live[-1])), st=dict(base, k=key, c=seenat.v, ok=1, x='hand', l=[])) }}",
+    // One command at a time: nothing else is sent until it is reported or given up.
+    `{% elif unacked and inp.now - s.get('at', 0) < ${ROOM_PACE_S} %}{{ dict(write=false, cmd=[], hand=none, st=dict(base, x=x)) }}`,
+    `{% elif unacked and s.get('n', 0) < ${ROOM_RETRIES} and s.get('k') and prev | min >= inp.dmin and prev | max <= inp.dmax %}{{ dict(write=true, cmd=prev, hand=none, st=dict(base, at=inp.now, n=s.get('n', 0) + 1, x=x)) }}`,
+    '{% else %}',
+    // The helper can only lower the cap, never raise it.
+    `{% set cap = [inp.max_bias, ${lim.maxBias}] | min %}`,
+    '{% set low = [inp.dmin - (t | min), -cap] | max %}',
+    '{% set high = [inp.dmax - (t | max), cap] | min %}',
+    "{% if low > high %}{{ dict(write=false, cmd=[], hand=none, st=dict(base, k='', x='limit')) }}",
+    '{% else %}',
+    '{% set raw = inp.t - inp.r if ctrl else 0 %}',
+    '{% set want = [-cap, [cap, raw] | min] | max %}',
+    '{% set b = 0 %}',
+    `{% if ctrl and changed %}{% set b = ${snap('want')} %}`,
+    "{% elif ctrl %}{% set b = s.get('b', 0) %}",
+    `{% if (want - b) | abs >= ${0.75 * lim.step} and inp.now - s.get('at', 0) >= ${ROOM_PACE_S} %}{% set b = b + (${lim.step} if want > b else -${lim.step}) %}{% endif %}{% endif %}`,
+    `{% set b = ${tidy('[high, [low, b] | max] | min')} %}`,
+    '{% set cmd = namespace(v=[], differs=false) %}',
+    `{% for v in t %}{% set c = ${snap('v + b')} %}`,
+    `{% if c - v > cap + 0.000001 %}{% set c = c - ${lim.step} %}{% elif v - c > cap + 0.000001 %}{% set c = c + ${lim.step} %}{% endif %}`,
+    `{% set c = ${tidy('[inp.dmax, [inp.dmin, c] | max] | min')} %}{% set cmd.v = cmd.v + [c] %}`,
+    `{% if (live[loop.index0] - c) | abs >= ${half} %}{% set cmd.differs = true %}{% endif %}{% endfor %}`,
+    `{% set given = namespace(v=unacked and s.get('n', 0) >= ${ROOM_RETRIES} and cmd.v | length == prev | length) %}`,
+    `{% if given.v %}{% for c in cmd.v %}{% if (c - prev[loop.index0]) | abs >= ${half} %}{% set given.v = false %}{% endif %}{% endfor %}{% endif %}`,
+    "{% set n = s.get('n', 0) %}",
+    "{% set at = s.get('at', 0) %}",
+    '{% set ok = 0 %}',
+    '{% set write = false %}',
+    "{% if ctrl and raw | abs > cap %}{% set x = 'capped' %}{% endif %}",
+    // Given up on: the same command is not sent a third time.
+    "{% if given.v %}{% set x = 'error' %}",
+    '{% elif not cmd.differs %}{% set ok = 1 %}{% set n = 0 %}',
+    '{% else %}{% set write = true %}{% set at = inp.now %}{% set n = 0 %}{% endif %}',
+    "{% set l = last if s.get('ok') or x == 'error' else [] %}",
+    `{% if write %}{% set seenat = namespace(v=[]) %}{% for v in live %}{% set seenat.v = seenat.v + [${tidy('v')}] %}{% endfor %}{% set l = seenat.v %}{% elif unacked and x != 'error' %}{% set l = prev %}{% endif %}`,
+    '{{ dict(write=write, cmd=cmd.v, hand=none, st=dict(base, k=key, b=b, c=cmd.v, ok=ok, at=at, n=n, x=x, l=l)) }}',
+    '{% endif %}{% endif %}{% endif %}',
+  ].join('');
+}
+
+/** A JSON text helper read as a dict; empty or hand-mangled text is {}. */
+const jsonRead = (expr: string): string =>
+  `{{ states(${expr}) | from_json(default={}) if states(${expr})[:1] == '{' else {} }}`;
+
+/**
+ * Room control: one automation per zone that has room sensors, and the ONLY
+ * writer for that zone (the engine leaves it out of its loop). Each run: read
+ * the block, stand down if the zone is off/guarded/Eco/offline, end the hold on
+ * a block change, follow the sensor period, decide, then write. It never writes
+ * the thermostat's mode.
+ */
+export function roomAutomation(
   prefix: string,
-  zones: ZoneRef[],
+  zone: ZoneRef,
   seasons: ProvisionSeason[],
   ecoPreset: string | null = 'eco',
   offPeakEntity: string | null = null,
   units: TemperatureUnits = 'F',
 ): Record<string, unknown> {
   const preset = ecoPreset === null ? null : ecoPreset.replace(/['"\\]/g, '').trim() || 'eco';
-  // Item 51: the pilot's sanity bounds and the clamp fallbacks in the
-  // install's unit - the helper bounds in provisioning.ts, verbatim.
-  const band = units === 'C' ? { lo: 10, hi: 35, smin: 20, smax: 29, moff: 3 } : { lo: 50, hi: 95, smin: 68, smax: 85, moff: 5 };
-  // Item 63: on an off-peak install the pilot and the steer read the SAME
-  // schedule the engine resolved for today (holiday rows or normal rows), so
-  // a daypart on a holiday targets the holiday block's setpoint. Without
-  // off-peak the strings below are byte-identical to 0.7.9.
-  const opEntity = cleanEntity(offPeakEntity);
-  const resolve = opEntity
-    ? holidayResolutionStep(prefix, opEntity, globalEntityId('off_peak_paused_on', prefix))
-    : null;
-  const schedExpr = resolve ? 'sched' : SEASON_SCHED(prefix);
-  const presetClause =
-    preset === null ? '' : ` and state_attr(repeat.item.climate, 'preset_mode') != '${preset}'`;
-  const timerId = (z: ZoneRef) => zoneEntityId('room_override_timer', prefix, z.slug);
-  // Freshness of a room reading, for ANY room-entity expression: numeric,
-  // recently reported, AND - when the row configured a last_seen companion -
-  // the companion's timestamp is recent too. Without the companion clause the
-  // automation trusts last_reported alone, which a restart's retained-MQTT
-  // replay refreshes for a dead device - the exact item-36 blind spot the
-  // 0.7.4 card work closed (QA finding E5). One builder, used by both the
-  // steer refusal and the daypart pilot, so the two gates cannot drift.
-  const freshExpr = (roomVar: string): string =>
-    `states(${roomVar}) | float(-999) > -900` +
-    ` and states[${roomVar}] is not none and now() - states[${roomVar}].last_reported < timedelta(hours=3)` +
-    ` and (repeat.item.seens.get(${roomVar}) is none or ((states(repeat.item.seens.get(${roomVar})) | as_datetime) is not none and now() - (states(repeat.item.seens.get(${roomVar})) | as_datetime) < timedelta(hours=3)))`;
-  const steerable = zones.filter((z) => (z.rooms ?? []).length > 0);
-  const roomEntities = [...new Set(steerable.flatMap((z) => (z.rooms ?? []).map((r) => r.entity)))];
-  // timer -> marker map for the revert branch; generated from the naming
-  // contract so no Jinja ever hand-assembles an id.
-  const revertMap = `{${zones
-    .map((z) => `'${timerId(z)}': '${zoneEntityId('applied_block_marker', prefix, z.slug)}'`)
-    .join(', ')}}`;
+  const lim = roomLimits(units);
+  const rooms = zone.rooms ?? [];
+  const seam = adjustmentSeam(prefix, offPeakEntity);
+  const sched = seam.schedExpr;
+  const id = (cls: Parameters<typeof zoneEntityId>[0]): string => zoneEntityId(cls, prefix, zone.slug);
   const sel = globalEntityId('season_select', prefix);
+  const row = {
+    zone: zone.slug,
+    climate: zone.climate,
+    marker: id('applied_block_marker'),
+    enabled: id('zone_enabled'),
+    state: id('room_state'),
+    hold: id('room_hold'),
+    select: id('target_room_select'),
+    periods: id('sensor_schedule'),
+    rooms: rooms.map((r) => r.entity),
+    names: rooms.map((r) => r.label),
+    seens: Object.fromEntries(rooms.filter((r) => r.seen).map((r) => [r.entity, r.seen!])),
+    ...(seam.resolve ? { holiday_source: id('holiday_source') } : {}),
+    ...(zone.guard ? { guard: zone.guard } : {}),
+  };
+  const save = (alias: string, value: string): Record<string, unknown> => ({
+    alias,
+    if: [{ condition: 'template', value_template: `{{ ${value} | to_json != states(repeat.item.state) }}` }],
+    then: [
+      {
+        action: 'input_text.set_value',
+        target: { entity_id: '{{ repeat.item.state }}' },
+        data: { value: `{{ ${value} | to_json }}` },
+      },
+    ],
+  });
+  const climate = 'repeat.item.climate';
+  const attr = (name: string): string => `state_attr(${climate}, '${name}')`;
+  const readRoom = '{% set e = repeat.item.rooms[idx] if idx >= 0 else none %}';
   return signed({
-    id: automationUniqueId(prefix, 'steering'),
-    alias: automationAlias(prefix, 'steering'),
-    description: `${MANAGED} Drives a zone's thermostat so the SELECTED ROOM reaches the override target while the room-override timer runs (cool only). Commanded setpoint = thermostat reading minus how far the room is above target, clamped to the steering band and to the max offset from the scheduled block. When the timer ends or is cancelled, the applied-block marker is cleared so the schedule engine re-asserts the block on its next trigger.`,
-    // max 25, not 10: the queue is shared by chatty room-sensor triggers and
-    // the timer.finished/cancelled events the revert depends on; a full queue
-    // DROPS triggers (QA finding M4). A dropped revert degrades to the
-    // documented manual-hold-until-next-block semantics, so depth is the
-    // mitigation, not a redesign.
+    id: automationUniqueId(prefix, `room_${zone.slug}`),
+    alias: automationAlias(prefix, 'room_control', zone.name),
+    description: `${MANAGED} The only writer for ${zone.name}: applies the scheduled temperatures (never the mode) and steers the thermostat so the selected room reaches the scheduled target (command = target + thermostat reading - room reading, capped). Falls back to the thermostat when the room sensor goes silent (${ROOM_OFFLINE.runningMin} min into a heating or cooling run, ${ROOM_OFFLINE.idleMin} min idle) and returns when it reports again. A change made at the thermostat holds until the next block.`,
     mode: 'queued',
-    max: 25,
+    max: 10,
+    max_exceeded: 'silent',
     triggers: [
-      ...(roomEntities.length
-        ? [{ trigger: 'state', entity_id: roomEntities, alias: 'A steered room reading changed' }]
-        : []),
-      ...(steerable.length
-        ? [
-            {
-              trigger: 'state',
-              entity_id: steerable.map((z) => zoneEntityId('sensor_schedule', prefix, z.slug)),
-              alias: 'A daypart boundary passed',
-            },
-          ]
-        : []),
       {
         trigger: 'state',
-        entity_id: zones.map((z) => timerId(z)),
-        to: 'active',
-        alias: 'An override started',
+        entity_id: [
+          zone.climate,
+          ...rooms.map((r) => r.entity),
+          row.select,
+          row.hold,
+          row.periods,
+          row.enabled,
+          ...(zone.guard ? [zone.guard] : []),
+          sel,
+          ...seasons.map((s) => zoneScheduleId(prefix, zone.slug, s.key)),
+          ...(seam.resolve ? seasons.map((s) => zoneHolidayScheduleId(prefix, zone.slug, s.key)) : []),
+        ],
+        alias: 'A room, the thermostat, a schedule or a choice changed',
       },
-      ...zones.map((z) => ({
-        trigger: 'event',
-        event_type: 'timer.finished',
-        event_data: { entity_id: timerId(z) },
-        alias: `${z.name} override timer finished`,
-      })),
-      ...zones.map((z) => ({
-        trigger: 'event',
-        event_type: 'timer.cancelled',
-        event_data: { entity_id: timerId(z) },
-        alias: `${z.name} override cancelled`,
-      })),
-      { trigger: 'time_pattern', minutes: '/5', alias: 'Safety tick' },
+      { trigger: 'time_pattern', minutes: '/1', alias: 'Silence and pacing tick' },
       { trigger: 'homeassistant', event: 'start', alias: 'HA started' },
     ],
     conditions: [],
     actions: [
       {
-        alias: 'Revert on a timer event, steer otherwise',
-        choose: [
-          {
-            conditions: [{ condition: 'template', value_template: "{{ trigger.platform == 'event' }}" }],
-            sequence: [
-              {
-                alias: "Resolve which zone's override ended",
-                variables: { marker: `{{ ${revertMap}.get(trigger.event.data.entity_id) }}` },
+        alias: 'Resolve the active season key',
+        variables: {
+          season: `{{ ${seasonMapExpr(seasons)}.get(states('${sel}'), states('${sel}') | lower) }}`,
+        },
+      },
+      {
+        alias: 'This zone',
+        repeat: {
+          for_each: [row],
+          sequence: [
+            ...(seam.resolve ? [seam.resolve] : []),
+            {
+              alias: "Read this zone's active block",
+              variables: {
+                blk: `{{ state_attr(${sched}, 'block') }}`,
+                blk_mode: `{{ state_attr(${sched}, 'mode') }}`,
+                blk_cool: `{{ state_attr(${sched}, 'cool_temp') }}`,
+                blk_heat: `{{ state_attr(${sched}, 'heat_temp') }}`,
+                blk_next: `{{ (as_timestamp(state_attr(${sched}, 'next_event')) | int) if state_attr(${sched}, 'next_event') is not none else 0 }}`,
               },
-              {
-                alias: 'Only timers this card manages',
-                condition: 'template',
-                value_template: '{{ marker is not none }}',
-              },
-              {
-                alias: 'Clear the applied-block marker so the engine re-asserts the schedule',
-                action: 'input_text.set_value',
-                target: { entity_id: '{{ marker }}' },
-                data: { value: '' },
-              },
-            ],
-          },
-        ],
-        default: [
-          {
-            alias: 'Resolve the active season key',
-            variables: {
-              season: `{{ ${seasonMapExpr(seasons)}.get(states('${sel}'), states('${sel}') | lower) }}`,
             },
-          },
-          {
-            alias: 'Steer each zone with an active override',
-            repeat: {
-              for_each: steerable.map((z) => ({
-                zone: z.slug,
-                climate: z.climate,
-                timer: timerId(z),
-                select: zoneEntityId('target_room_select', prefix, z.slug),
-                target: zoneEntityId('steer_target', prefix, z.slug),
-                enabled: zoneEntityId('zone_enabled', prefix, z.slug),
-                sensor_schedule: zoneEntityId('sensor_schedule', prefix, z.slug),
-                ...(resolve ? { holiday_source: zoneEntityId('holiday_source', prefix, z.slug) } : {}),
-                rooms: Object.fromEntries((z.rooms ?? []).map((r) => [r.label, r.entity])),
-                labels: Object.fromEntries((z.rooms ?? []).map((r) => [r.entity, r.label])),
-                seens: Object.fromEntries((z.rooms ?? []).filter((r) => r.seen).map((r) => [r.entity, r.seen!])),
-              })),
-              sequence: [
-                ...(resolve ? [resolve] : []),
+            {
+              // From the trigger, not a live read: a queued run may start after the zone is back on.
+              alias: 'Switching off forgets the command',
+              if: [
                 {
-                  alias: "Resolve this zone's steering inputs",
+                  condition: 'template',
+                  value_template:
+                    "{{ trigger is defined and trigger.entity_id is defined and trigger.entity_id == repeat.item.enabled and trigger.to_state is not none and trigger.to_state.state == 'off' }}",
+                },
+              ],
+              then: [{ variables: { was: jsonRead('repeat.item.state') } }, save('Forget the command', "dict(was, k='', c=[], l=[], n=0)")],
+            },
+            {
+              alias: 'Read the stored state and whether to stand down',
+              variables: {
+                mark: MARKER_BASE_EXPR,
+                st: jsonRead('repeat.item.state'),
+                stand_down:
+                  "{{ 'disabled' if not is_state(repeat.item.enabled, 'on') else (" +
+                  (zone.guard ? "'guard' if is_state(repeat.item.guard, 'on') else (" : '') +
+                  `'offline' if states(${climate}) in ['unavailable', 'unknown'] else (` +
+                  (preset === null ? '' : `'eco' if ${attr('preset_mode')} == '${preset}' else (`) +
+                  "'noblock' if blk is none else ''" +
+                  ')'.repeat(2 + (zone.guard ? 1 : 0) + (preset === null ? 0 : 1)) +
+                  ' }}',
+              },
+            },
+            {
+              alias: 'Stand down or control',
+              if: [{ condition: 'template', value_template: "{{ stand_down != '' }}" }],
+              // The command is forgotten, so coming back writes fresh instead of
+              // reading the difference as someone's hand.
+              then: [save(
+                'Remember why nothing is being written',
+                // Off and on again forgets a given-up command, so the next enable writes once.
+                "dict(st, k='', c=[], l=[], n=0, x=stand_down) if stand_down == 'disabled' else " +
+                  "dict(st, k=(st.get('k', '') if stand_down == 'offline' and not st.get('ok') else ''), x=stand_down)",
+              )],
+              else: [
+                { alias: 'Has the block changed', variables: { new_block: '{{ mark != states(repeat.item.marker) }}' } },
+                {
+                  alias: 'A new block ends the hold',
+                  if: [{ condition: 'template', value_template: '{{ new_block }}' }],
+                  then: [
+                    {
+                      alias: 'A hold ends with its block',
+                      action: 'input_text.set_value',
+                      target: { entity_id: '{{ repeat.item.hold }}' },
+                      data: { value: '' },
+                    },
+                    {
+                      alias: 'Record the applied block',
+                      action: 'input_text.set_value',
+                      target: { entity_id: '{{ repeat.item.marker }}' },
+                      data: { value: '{{ mark }}' },
+                    },
+                  ],
+                },
+                {
+                  alias: 'Read the sensor period',
                   variables: {
-                    room: '{{ repeat.item.rooms.get(states(repeat.item.select)) }}',
-                    blk_mode: `{{ state_attr(${schedExpr}, 'mode') }}`,
-                    blk_cool: `{{ state_attr(${schedExpr}, 'cool_temp') }}`,
-                    dp_label:
-                      "{{ repeat.item.labels.get(state_attr(repeat.item.sensor_schedule, 'sensor')) }}",
-                    dp_room: '{{ repeat.item.rooms.get(dp_label) }}',
-                    dp_fresh: `{{ dp_room is not none and ${freshExpr('dp_room')} }}`,
+                    dp_entity: "{{ state_attr(repeat.item.periods, 'sensor') }}",
+                    dp_idx: '{{ repeat.item.rooms.index(dp_entity) if dp_entity in repeat.item.rooms else -1 }}',
+                    period:
+                      "{{ ((as_timestamp(state_attr(repeat.item.periods, 'next_event')) | int) ~ '|' ~ dp_idx) if state_attr(repeat.item.periods, 'next_event') is not none else 'none' }}",
                   },
                 },
                 {
-                  // Dayparts (stage 4): the pilot REUSES the temporary
-                  // mechanism - it starts the same override the card would,
-                  // targeting the scheduled setpoint at the daypart's room,
-                  // until the daypart ends. It never touches an ACTIVE timer,
-                  // so a manual override always wins until it expires (the
-                  // agreed precedence), and cancelling one simply lets the
-                  // pilot resume within a safety tick.
-                  alias: 'Daypart pilot - start the scheduled steer when no override is running',
-                  choose: [
+                  alias: 'A new sensor period picks its room (no periods: a new block returns to the thermostat)',
+                  if: [
                     {
-                      conditions: [
+                      condition: 'template',
+                      value_template: "{{ (period != 'none' and period != st.get('p')) or (period == 'none' and new_block) }}",
+                    },
+                  ],
+                  then: [
+                    {
+                      continue_on_error: true,
+                      action: 'input_select.select_option',
+                      target: { entity_id: '{{ repeat.item.select }}' },
+                      data: { option: "{{ repeat.item.names[dp_idx] if dp_idx >= 0 else 'Thermostat' }}" },
+                    },
+                  ],
+                },
+                {
+                  alias: 'Find the selected room',
+                  variables: {
+                    idx: '{{ repeat.item.names.index(states(repeat.item.select)) if states(repeat.item.select) in repeat.item.names else -1 }}',
+                  },
+                },
+                {
+                  alias: 'Read the room',
+                  variables: {
+                    r: `${readRoom}{{ (states(e) | float) if e and is_number(states(e)) else none }}`,
+                    // The last_seen companion when configured; unreadable = 0,
+                    // and the decision falls back on the stored report time.
+                    seen: `${readRoom}{% set c = repeat.item.seens.get(e) if e else none %}{% set d = (states(c) | as_datetime) if c else (states[e].last_reported if e and is_number(states(e)) else none) %}{{ (as_timestamp(d) | int) if d else 0 }}`,
+                  },
+                },
+                {
+                  alias: 'Gather the inputs',
+                  variables: {
+                    inp:
+                      '{{ dict(now=as_timestamp(now()) | int, ' +
+                      `live_mode=states(${climate}), sp=${attr('temperature')}, lo=${attr('target_temp_low')}, hi=${attr('target_temp_high')}, ` +
+                      `t=${attr('current_temperature')}, action=${attr('hvac_action')}, ` +
+                      `dmin=${attr('min_temp')} | float(${lim.lo}), dmax=${attr('max_temp')} | float(${lim.hi}), ` +
+                      'blk_mode=blk_mode, blk_h=blk_heat, blk_c=blk_cool if blk_cool is not none or blk_mode == \'heat\' else blk_heat, new=new_block, ' +
+                      `hold=(states(repeat.item.hold) | from_json(default={})) if states(repeat.item.hold)[:1] == '{' else {}, ` +
+                      'sel=idx, r=r, seen=seen, period=period, ' +
+                      `max_bias=states('${globalEntityId('steer_max_offset', prefix)}') | float(${lim.maxBias}), st=st) }}`,
+                  },
+                },
+                { alias: 'Decide', variables: { out: roomDecisionTemplate(units) } },
+                {
+                  alias: 'A change made at the thermostat holds until the next block',
+                  if: [{ condition: 'template', value_template: '{{ out.hand is not none }}' }],
+                  then: [
+                    {
+                      action: 'input_text.set_value',
+                      target: { entity_id: '{{ repeat.item.hold }}' },
+                      data: { value: '{{ dict(out.hand, until=blk_next) | to_json }}' },
+                    },
+                    {
+                      continue_on_error: true,
+                      action: 'input_select.select_option',
+                      target: { entity_id: '{{ repeat.item.select }}' },
+                      data: { option: 'Thermostat' },
+                    },
+                  ],
+                },
+                save('Store the state before writing', 'out.st'),
+                {
+                  alias: 'Write and confirm',
+                  // Read live, not from the variables above: the zone can be switched
+                  // off or guarded while this run is still going.
+                  if: [
+                    { condition: 'template', value_template: '{{ out.write }}' },
+                    {
+                      condition: 'template',
+                      value_template:
+                        "{{ is_state(repeat.item.enabled, 'on')" +
+                        (zone.guard ? " and not is_state(repeat.item.guard, 'on')" : '') +
+                        (preset === null ? '' : ` and ${attr('preset_mode')} != '${preset}'`) +
+                        ' and is_state(repeat.item.climate, inp.live_mode) }}',
+                    },
+                  ],
+                  then: [
+                    {
+                      alias: 'Write the command (temperature only)',
+                      choose: [
                         {
-                          // blk_cool must land inside the steer_target
-                          // helper's hard 50-95 bounds, or set_value below
-                          // throws and ABORTS the whole run mid-loop, starving
-                          // every later zone's kill-switch check (QA finding
-                          // E2; always true on Celsius installs - steering is
-                          // Fahrenheit-only in v1). dp_fresh keeps the pilot
-                          // from arming an override on a dead/frozen sensor
-                          // and locking the engine out for a whole daypart.
-                          condition: 'template',
-                          value_template: `{{ dp_label is not none and is_state(repeat.item.timer, 'idle') and is_state(repeat.item.enabled, 'on') and blk_mode == 'cool' and blk_cool is not none and blk_cool | float(0) >= ${band.lo} and blk_cool | float(0) <= ${band.hi} and dp_fresh${presetClause} }}`,
+                          conditions: [{ condition: 'template', value_template: '{{ out.cmd | length == 2 }}' }],
+                          sequence: [
+                            {
+                              alias: 'Write the range',
+                              continue_on_error: true,
+                              action: 'climate.set_temperature',
+                              target: { entity_id: '{{ repeat.item.climate }}' },
+                              data: { target_temp_low: '{{ out.cmd[0] }}', target_temp_high: '{{ out.cmd[1] }}' },
+                            },
+                          ],
                         },
                       ],
-                      sequence: [
+                      default: [
                         {
-                          alias: 'Point the zone at the daypart room',
+                          alias: 'Write the single target',
                           continue_on_error: true,
-                          action: 'input_select.select_option',
-                          target: { entity_id: '{{ repeat.item.select }}' },
-                          data: { option: '{{ dp_label }}' },
-                        },
-                        {
-                          alias: 'Target the scheduled setpoint at that room',
-                          continue_on_error: true,
-                          action: 'input_number.set_value',
-                          target: { entity_id: '{{ repeat.item.target }}' },
-                          data: { value: '{{ blk_cool | float }}' },
-                        },
-                        {
-                          alias: 'Run the override until the daypart ends',
-                          continue_on_error: true,
-                          action: 'timer.start',
-                          target: { entity_id: '{{ repeat.item.timer }}' },
-                          data: {
-                            duration:
-                              "{{ [ ((state_attr(repeat.item.sensor_schedule, 'next_event') - now()).total_seconds() | int) if state_attr(repeat.item.sensor_schedule, 'next_event') is not none else 1800, 300 ] | max }}",
-                          },
+                          action: 'climate.set_temperature',
+                          target: { entity_id: '{{ repeat.item.climate }}' },
+                          data: { temperature: '{{ out.cmd[0] }}' },
                         },
                       ],
                     },
-                  ],
-                  default: [],
-                },
-                {
-                  alias: 'Cancel the override if its zone was disabled mid-override',
-                  choose: [
                     {
-                      conditions: [
-                        {
-                          condition: 'template',
-                          value_template:
-                            "{{ is_state(repeat.item.timer, 'active') and not is_state(repeat.item.enabled, 'on') }}",
-                        },
-                      ],
-                      sequence: [
-                        {
-                          alias: 'Cancel this override - the kill switch outranks steering',
-                          continue_on_error: true,
-                          action: 'timer.cancel',
-                          target: { entity_id: '{{ repeat.item.timer }}' },
-                        },
-                      ],
+                      alias: 'Wait for the thermostat to report it',
+                      wait_template: `{{ (${attr('temperature')} == out.cmd[0]) if out.cmd | length == 1 else (${attr('target_temp_low')} == out.cmd[0] and ${attr('target_temp_high')} == out.cmd[1]) }}`,
+                      timeout: '00:00:30',
+                      continue_on_timeout: true,
                     },
+                    save('Mark it confirmed', 'dict(out.st, ok=1, l=[]) if wait.completed else out.st'),
                   ],
-                  default: [],
-                },
-                {
-                  alias: 'Steer only an enabled zone with an active override on a cooling block',
-                  condition: 'template',
-                  value_template: `{{ is_state(repeat.item.timer, 'active') and is_state(repeat.item.enabled, 'on') and room is not none and blk_mode == 'cool' and blk_cool is not none${presetClause} }}`,
-                },
-                {
-                  alias: 'Read the room, the thermostat and the target',
-                  variables: {
-                    t_room: '{{ states(room) | float(-999) }}',
-                    room_fresh: `{{ ${freshExpr('room')} }}`,
-                    t_thermo: "{{ state_attr(repeat.item.climate, 'current_temperature') }}",
-                    t_target: '{{ states(repeat.item.target) | float(-999) }}',
-                  },
-                },
-                {
-                  // The setpoint attribute check (QA E-INFO-6): a thermostat
-                  // manually flipped to heat_cool exposes no `temperature`, so
-                  // the throttle below would always pass and a doomed write
-                  // would fire on every trigger.
-                  alias: 'Refuse stale or unreadable inputs - the last commanded value stands',
-                  condition: 'template',
-                  value_template:
-                    "{{ room_fresh and t_target > -900 and t_thermo is not none and state_attr(repeat.item.climate, 'temperature') is not none }}",
-                },
-                {
-                  alias: 'Compute the commanded setpoint, clamped to the band and the block offset',
-                  variables: {
-                    smin: `{{ states('${globalEntityId('steer_min_setpoint', prefix)}') | float(${band.smin}) }}`,
-                    smax: `{{ states('${globalEntityId('steer_max_setpoint', prefix)}') | float(${band.smax}) }}`,
-                    moff: `{{ states('${globalEntityId('steer_max_offset', prefix)}') | float(${band.moff}) }}`,
-                    commanded:
-                      '{{ [ [ [ [ (t_thermo | float) - (t_room - t_target), (blk_cool | float) - moff ] | max, (blk_cool | float) + moff ] | min, smin ] | max, smax ] | min | round(1) }}',
-                  },
-                },
-                {
-                  alias: 'Skip a write smaller than half a degree',
-                  condition: 'template',
-                  value_template:
-                    "{{ (commanded - (state_attr(repeat.item.climate, 'temperature') | float(-999))) | abs >= 0.5 }}",
-                },
-                {
-                  alias: 'Steer the zone toward the target room',
-                  continue_on_error: true,
-                  action: 'climate.set_temperature',
-                  target: { entity_id: '{{ repeat.item.climate }}' },
-                  data: { temperature: '{{ commanded }}' },
                 },
               ],
             },
-          },
-        ],
+          ],
+        },
       },
     ],
   });

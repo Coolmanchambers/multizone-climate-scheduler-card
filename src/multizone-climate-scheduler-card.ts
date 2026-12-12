@@ -116,8 +116,8 @@ function zonesEmptyGuard(hass: HassLike, prefix: string, zones: Array<{ name: st
 }
 
 /** Per-zone entity classes the card renders from (see _watchedEntities).
- * The three steering classes (item 8) exist only on steering installs; on
- * every other install the ids never exist and cost the gate nothing. */
+ * The room-control classes exist only on steering installs; on every other
+ * install the ids never exist and cost the gate nothing. */
 const ZONE_WATCH: ZoneClass[] = [
   'fan_timer',
   'running_sensor',
@@ -132,9 +132,9 @@ const ZONE_WATCH: ZoneClass[] = [
   'zone_enabled',
   // Item 66: the "why is it running" chips read the trend helper.
   'room_trend',
-  'room_override_timer',
   'target_room_select',
-  'steer_target',
+  'room_state',
+  'room_hold',
   'sensor_schedule',
   // Item 63: the Zones-tab select and the next-block line read it.
   'holiday_source',
@@ -159,13 +159,8 @@ const MANAGE_TUNABLES: Array<{ cls: GlobalClass; label: string }> = [
   { cls: 'run_power_w', label: 'Running · power above (W)' },
   { cls: 'run_delta_deg', label: 'Running · room past setpoint (°)' },
   { cls: 'run_trend_rate', label: 'Running · room moving at least (°/h)' },
-  // Steering tunables (item 8) - provisioned only under features.steering,
-  // hidden everywhere else by the same filter. override_minutes on the Tuning
-  // tab is the spec's explicit ask.
-  { cls: 'override_minutes', label: 'Steering override duration (min)' },
-  { cls: 'steer_min_setpoint', label: 'Steering lowest setpoint (°)' },
-  { cls: 'steer_max_setpoint', label: 'Steering highest setpoint (°)' },
-  { cls: 'steer_max_offset', label: 'Steering max offset from block (°)' },
+  // Room control - provisioned only under features.steering.
+  { cls: 'steer_max_offset', label: 'Room control · largest correction (°)' },
 ];
 import {
   detectSets,
@@ -240,6 +235,9 @@ import {
   type ProvisionInput,
 } from './lib/provisioning';
 import { defaultSchedules } from './lib/default-schedules';
+import { roomControl, roomInUse, roomNotes, shownSummary, holdValue, THERMOSTAT, type RoomControl } from './lib/room-card';
+import { roomEligible } from './lib/room-control';
+import { NEST_STALE_MIN } from './lib/nest-view';
 import { configSummary, type SummaryGroup } from './lib/config-summary';
 import { fetchExisting } from './registry-read';
 import { executePlan, type ExecResult } from './provision-exec';
@@ -417,10 +415,16 @@ export class MzcsCard extends LitElement {
     return this._config?.zones[this._zoneIndex];
   }
 
+  private _roomControl(zone: ZoneConfig): RoomControl | null {
+    if (!this.hass) return null;
+    return roomControl(this.hass, this._prefix, zone);
+  }
+
   private _nudge(delta: number): void {
     const zone = this._zone();
     if (!zone || !this.hass) return;
-    const s = climateSummary(this.hass, zone.entity);
+    const rc = this._roomControl(zone);
+    const s = shownSummary(climateSummary(this.hass, zone.entity), rc);
     if (s.setpoint == null) return;
     const attrs = this.hass.states[zone.entity]?.attributes;
     const target = clampSetpoint(
@@ -430,7 +434,39 @@ export class MzcsCard extends LitElement {
       attrs?.max_temp,
     );
     if (target === s.setpoint) return;
+    // Room control: the automation owns the thermostat, so +/- moves the TARGET
+    // or, while it is stood down, does nothing (the room notes say why).
+    if (rc?.enabled) return rc.holds ? this._hold(zone, rc, rc.mode === 'heat' ? 'h' : 'c', target) : undefined;
     void setTemperature(this.hass, zone.entity, target);
+  }
+
+  /** Store a hold that lasts until the schedule's next change. */
+  private _hold(zone: ZoneConfig, rc: RoomControl, end: 'h' | 'c', value: number): void {
+    const json = holdValue(rc, end, value, this._nextChange(zone), this._units());
+    if (json !== null) void this.hass!.callService('input_text', 'set_value', { entity_id: rc.holdId, value: json });
+  }
+
+  /** Epoch seconds of the next change on the rows in force (12 h when unknown). */
+  private _nextChange(zone: ZoneConfig): number {
+    const season = this._activeSeasonKey() ?? '';
+    const slug = slugify(zone.name);
+    const id = this._inForce(zone).holidayRows
+      ? zoneHolidayScheduleId(this._prefix, slug, season)
+      : zoneScheduleId(this._prefix, slug, season);
+    const t = Date.parse(String(this.hass?.states[id]?.attributes.next_event ?? ''));
+    return Math.floor((Number.isFinite(t) ? t : Date.now() + 12 * 3600_000) / 1000);
+  }
+
+  private _pickRoom(rc: RoomControl, option: string): void {
+    void this.hass?.callService('input_select', 'select_option', { entity_id: rc.selectId, option });
+  }
+
+  /** A room can be picked while it reads plausibly and is still reporting. */
+  private _roomOk(reading: ReturnType<typeof roomReading>, ref: number): boolean {
+    const e = this.hass?.states[reading.entityId];
+    const raw = e?.last_reported ?? e?.last_updated;
+    const age = reading.ageMs ?? (raw ? Math.max(0, ref - Date.parse(raw)) : undefined);
+    return !reading.stale && roomEligible(reading.temp, age, this._units());
   }
 
   private _provisionInput(): ProvisionInput {
@@ -1849,7 +1885,8 @@ export class MzcsCard extends LitElement {
       return html`<ha-card><div class="wrap">${this._renderSetup()}</div></ha-card>`;
     }
     if (isNestLayout(this._config)) return this._renderNestLayout();
-    const s = climateSummary(this.hass, zone.entity);
+    // Under room control the number shown is the target, not what the thermostat was told.
+    const s = shownSummary(climateSummary(this.hass, zone.entity), this._roomControl(zone));
     const fanOn = fanTimerActive(
       this.hass,
       zoneEntityId('fan_timer', this._prefix, slugify(zone.name)),
@@ -1858,11 +1895,8 @@ export class MzcsCard extends LitElement {
     const heating = s.action === 'heating';
     // heat_cool thermostats carry target_temp_low/high instead of a single
     // temperature - never render "Cooling to null" (QA-R C2-7).
-    const zattrs = this.hass.states[zone.entity]?.attributes ?? {};
     const range =
-      zattrs.target_temp_low != null && zattrs.target_temp_high != null
-        ? `${zattrs.target_temp_low}–${zattrs.target_temp_high}`
-        : null;
+      s.targetLow != null && s.targetHigh != null ? `${s.targetLow}–${s.targetHigh}` : null;
     const target = s.setpoint ?? range ?? '–';
     const statusHead = !s.available
       ? 'Unavailable'
@@ -1939,7 +1973,7 @@ export class MzcsCard extends LitElement {
             </button>
             <span class="set"
               >${s.setpoint ??
-              (range ? `${zattrs.target_temp_low} · ${zattrs.target_temp_high}` : '–')}</span
+              (range ? `${s.targetLow} · ${s.targetHigh}` : '–')}</span
             >
             <button
               class="nudge"
@@ -1966,28 +2000,37 @@ export class MzcsCard extends LitElement {
     const zone = this._zone()!;
     const preset = resolveEcoPreset(cfg.features);
     const display = resolveDisplay(cfg.display);
-    const steer = this._steeringFor(zone);
-    const labels = steer?.active ? this._steerLabels(zone) : undefined;
-    let usingEntity = '';
-    if (steer?.active && labels) {
-      for (const [entity, label] of labels) if (label === steer.label) usingEntity = entity;
+    const rc = this._roomControl(zone);
+    const canPick = new Set<string>(rc ? [''] : []);
+    const sensorRefs = (z: ZoneConfig): string[] => {
+      const sensors = normalizeRoomSensors(z.room_sensors);
+      return [z.entity, ...sensors.map((x) => x.entity), ...sensors.flatMap((x) => (x.last_seen ? [x.last_seen] : []))];
+    };
+    const staleMs = rc ? Math.min(display.staleMs, NEST_STALE_MIN * 60000) : display.staleMs;
+    if (rc) {
+      const ref = reportReference(hass, sensorRefs(zone));
+      for (const rs of normalizeRoomSensors(zone.room_sensors)) {
+        if (this._roomOk(roomReading(hass, rs.entity, ref, { staleMs, lastSeenEntity: rs.last_seen }), ref)) canPick.add(rs.entity);
+      }
     }
     return renderNest({
       hass,
       zones,
       zoneIndex: Math.max(0, zones.indexOf(zone)),
       state: this._nest,
-      usingEntity,
+      usingEntity: roomInUse(rc),
+      summary: (z) => shownSummary(climateSummary(hass, z.entity), this._roomControl(z)),
+      canPick,
+      ...(rc ? { pick: (key: string) => this._pickRoom(rc, key === '' ? THERMOSTAT : rc.labels.get(key)!) } : {}),
+      roomNotes: rc
+        ? roomNotes(rc)
+        : [cfg.features?.steering === true ? 'Run Apply in setup to choose rooms here.' : 'Choose in Google Home'],
       ecoOn: (z) => preset !== null && ecoActive(hass, z.entity, preset),
       rooms: (z) => {
         const sensors = normalizeRoomSensors(z.room_sensors);
-        const ref = reportReference(hass, [
-          z.entity,
-          ...sensors.map((x) => x.entity),
-          ...sensors.flatMap((x) => (x.last_seen ? [x.last_seen] : [])),
-        ]);
+        const ref = reportReference(hass, sensorRefs(z));
         return sensors.map((rs) => {
-          const r = roomReading(hass, rs.entity, ref, { staleMs: display.staleMs, lastSeenEntity: rs.last_seen });
+          const r = roomReading(hass, rs.entity, ref, { staleMs, lastSeenEntity: rs.last_seen });
           return { key: rs.entity, name: rs.name?.trim() || r.name, temp: r.temp, ageMs: r.ageMs };
         });
       },
@@ -2154,12 +2197,14 @@ export class MzcsCard extends LitElement {
   private _nestNudge(delta: number): void {
     const zone = this._zone();
     if (!zone || !this.hass) return;
-    const s = climateSummary(this.hass, zone.entity);
+    const rc = this._roomControl(zone);
+    const s = shownSummary(climateSummary(this.hass, zone.entity), rc);
     if (s.setpoint != null) return this._nudge(delta);
     const sel = this._nest.sel;
     if (!sel || s.targetLow == null || s.targetHigh == null) return;
     const low = sel === 'low' ? s.targetLow + delta : s.targetLow;
     const high = sel === 'high' ? s.targetHigh + delta : s.targetHigh;
+    if (rc?.enabled) return rc.holds ? this._hold(zone, rc, sel === 'low' ? 'h' : 'c', sel === 'low' ? low : high) : undefined;
     if (high - low < 2) return;
     void this.hass.callService('climate', 'set_temperature', {
       entity_id: zone.entity,
@@ -2991,139 +3036,11 @@ export class MzcsCard extends LitElement {
     }
   }
 
-  // ---- Comfort steering (item 8, temporary override path) ----
-
-  @state() private _steerSheet?: { zone: string; room: string; label: string };
-  @state() private _steerTemp = 76;
-  @state() private _steerMins = 60;
-  @state() private _steerError?: string;
-
-  /** Live steering status for a zone, or null when the feature is off or its
-   * objects are not provisioned yet (Apply first). */
-  private _steeringFor(zone: ZoneConfig): {
-    slug: string;
-    timerId: string;
-    selectId: string;
-    targetId: string;
-    active: boolean;
-    label: string;
-    finishesAt?: string;
-  } | null {
-    if (this._config?.features?.steering !== true || !this.hass || !zone.name) return null;
-    const slug = slugify(zone.name);
-    const timerId = zoneEntityId('room_override_timer', this._prefix, slug);
-    if (!entityExists(this.hass, timerId)) return null;
-    const timer = this.hass.states[timerId];
-    const selectId = zoneEntityId('target_room_select', this._prefix, slug);
-    const finishesAt = timer?.attributes.finishes_at;
-    return {
-      slug,
-      timerId,
-      selectId,
-      targetId: zoneEntityId('steer_target', this._prefix, slug),
-      active: timer?.state === 'active',
-      label: this.hass.states[selectId]?.state ?? 'Thermostat',
-      ...(typeof finishesAt === 'string' ? { finishesAt } : {}),
-    };
-  }
-
-  /** The PROVISIONED labels for a zone's rooms, entity -> label, from the ONE
-   * shared builder (steeringRooms) - never the hass friendly name and never a
-   * re-implementation of the label rule (QA INFO-6): the select's options are
-   * config-derived and must match exactly, sanitization included. */
-  private _steerLabels(zone: ZoneConfig): Map<string, string> {
-    return new Map(steeringRooms(zone.room_sensors).map((r) => [r.entity, r.label]));
-  }
-
-  /** Item 51: the steer_target helper's bounds in the install's units. */
-  private _steerBounds(): { lo: number; hi: number; dflt: number } {
-    return this._units() === 'C' ? { lo: 10, hi: 35, dflt: 24 } : { lo: 50, hi: 95, dflt: 76 };
-  }
-
-  /**
-   * The single setpoint the engine would write for the block it has in force,
-   * or null when there is no single number (no block, an `off` block, or a
-   * `heat_cool` block, which the engine applies as a pair).
-   */
-  private _scheduledSetpoint(zone: ZoneConfig): number | null {
-    return this._inForce(zone).setpoint;
-  }
-
-  private _openSteerSheet(zone: ZoneConfig, roomEntity: string, label: string, defTemp: number | null): void {
-    const om = Number(this.hass?.states[globalEntityId('override_minutes', this._prefix)]?.state);
-    this._steerMins = Number.isFinite(om) && om > 0 ? Math.min(480, Math.max(15, Math.round(om))) : 60;
-    // The sheet starts at the temperature the user has the ZONE at. While an
-    // override is already running, the thermostat's live setpoint is the
-    // steering pilot's commanded number (it drives the thermostat below the
-    // target to pull the room in), which read as a "custom temp" of 73 on a
-    // 78 schedule (maintainer, 2026-09-07) - so it seeds from the scheduled
-    // block instead. With no override running the live setpoint IS what the
-    // user has the zone at (the schedule, or their own hand change).
-    const steering = this._steeringFor(zone)?.active === true;
-    const seed = steering ? (this._scheduledSetpoint(zone) ?? defTemp) : defTemp;
-    // Clamped into the steer_target helper's own bounds (50-95 °F, 10-35 °C
-    // since item 51) - an out-of-range set_value throws server-side (QA
-    // finding 2).
-    const b = this._steerBounds();
-    this._steerTemp = Math.min(b.hi, Math.max(b.lo, seed != null ? Math.round(seed) : b.dflt));
-    this._steerError = undefined;
-    this._steerSheet = { zone: slugify(zone.name), room: roomEntity, label };
-  }
-
-  private async _startSteer(zone: ZoneConfig, roomLabel: string): Promise<void> {
-    const st = this._steeringFor(zone);
-    if (!st || !this.hass) return;
-    const hass = this.hass;
-    const mins = Math.min(480, Math.max(5, Math.round(this._steerMins)));
-    const dur = `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}:00`;
-    const b = this._steerBounds();
-    const temp = Math.min(b.hi, Math.max(b.lo, Math.round(this._steerTemp)));
-    // TARGET first, then the room, then the timer (QA finding 2): a live
-    // override re-reads both continuously, so writing the room before its
-    // target would steer the new room toward the OLD room's target for a
-    // moment - and permanently if the target write then failed. With this
-    // order a mid-override room switch is coherent at every step.
-    const prevTarget = Number(hass.states[st.targetId]?.state);
-    const prevSelect = hass.states[st.selectId]?.state;
-    try {
-      await hass.callService('input_number', 'set_value', { entity_id: st.targetId, value: temp });
-      await hass.callService('input_select', 'select_option', { entity_id: st.selectId, option: roomLabel });
-      await hass.callService('timer', 'start', { entity_id: st.timerId, duration: dur });
-      this._steerSheet = undefined;
-    } catch (e) {
-      this._steerError = errorText(e);
-      // Best-effort restore so a partial failure cannot leave a LIVE override
-      // pointed at a half-written room/target pair.
-      try {
-        if (Number.isFinite(prevTarget)) {
-          await hass.callService('input_number', 'set_value', { entity_id: st.targetId, value: prevTarget });
-        }
-        if (typeof prevSelect === 'string' && prevSelect) {
-          await hass.callService('input_select', 'select_option', { entity_id: st.selectId, option: prevSelect });
-        }
-      } catch {
-        // The sheet already shows the original error; live state tells the truth.
-      }
-    }
-  }
-
-  private async _cancelSteer(zone: ZoneConfig): Promise<void> {
-    const st = this._steeringFor(zone);
-    if (!st || !this.hass) return;
-    try {
-      // The automation reverts on the timer.cancelled event (marker cleared,
-      // engine re-asserts) - the card only cancels the timer.
-      await this.hass.callService('timer', 'cancel', { entity_id: st.timerId });
-    } catch {
-      // Live state re-render shows the truth either way.
-    }
-  }
-
   // ---- Daypart (sensor schedule) editor, item 8 stage 4 ----
   // The long-term half: which room matters by time of day. Stored in the
   // provisioned sensor_schedule (same blocks all 7 days, block data
-  // {sensor: entity | 'thermostat'}); the steering automation's daypart pilot
-  // consumes it. Kept deliberately lean: from / to / target per row.
+  // {sensor: entity | 'thermostat'}); each new period picks its room in the
+  // room-control automation. Kept deliberately lean: from / to / target per row.
 
   @state() private _dpZone?: string;
   @state() private _dpRows?: DaypartRow[];
@@ -3221,9 +3138,8 @@ export class MzcsCard extends LitElement {
     if (zones.length === 0) return nothing;
     return html`
       <p class="setup-sub" style="margin-top:12px;">
-        Room by time of day - long-term steering. During a daypart mapped to a room, the zone
-        steers its scheduled setpoint to THAT room; a manual override from the main screen
-        wins until it expires.
+        Room by time of day. When a daypart starts, the zone runs on that room; outside every
+        daypart it uses the thermostat. A pick on the main screen lasts until the next daypart.
       </p>
       ${zones.map(({ z, slug, rooms }) => {
         const open = this._dpZone === slug;
@@ -3382,15 +3298,6 @@ export class MzcsCard extends LitElement {
           : '';
     const stale = e.staleMinutes !== null ? (e.staleMinutes >= 120 ? `${Math.floor(e.staleMinutes / 60)}h` : `${e.staleMinutes}m`) : null;
     return { reason: e.reason, label, title, stale };
-  }
-
-  /** Minutes left on an active override, from the timer's finishes_at. */
-  private _steerRemaining(finishesAt?: string): string | null {
-    if (!finishesAt) return null;
-    const ms = Date.parse(finishesAt) - Date.now();
-    if (!Number.isFinite(ms) || ms <= 0) return null;
-    const m = Math.ceil(ms / 60_000);
-    return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
   }
 
   private _renderSchedule(zone: ZoneConfig) {
@@ -3924,30 +3831,32 @@ export class MzcsCard extends LitElement {
       ...sensors.map((x) => x.entity),
       ...sensors.flatMap((x) => (x.last_seen ? [x.last_seen] : [])),
     ]);
-    const steer = this._steeringFor(zone);
-    const steerLabels = steer ? this._steerLabels(zone) : undefined;
-    // Deviation reference (maintainer, 2026-09-07): while an override runs,
-    // the thermostat's live setpoint is the pilot's commanded number - it
-    // drives the zone BELOW the target to pull one room in - and measuring
-    // every room against it painted the whole zone red (+6 on a 78 schedule
-    // with the Nest steered to 74). Rooms measure against what the zone is
-    // MEANT to be at, the scheduled block, and the steered room against its
-    // own override target. With no override running the live setpoint is
-    // that number already (the schedule, or the user's own hand change).
-    // While an override runs the live setpoint is the PILOT's commanded
-    // number, so it is never a valid reference. If the scheduled block gives
-    // no single number (none current, an `off` block, or a heat_cool pair)
-    // there is nothing honest to measure against: the rows render WITHOUT a
-    // delta badge rather than against a number the label would misdescribe
-    // (0.7.16 - 0.7.15 fell back to the live setpoint and then labelled it
-    // "the zone's scheduled setpoint").
-    const targetRaw = steer?.active ? Number(hass.states[steer.targetId]?.state) : NaN;
-    const zoneRef = steer?.active ? this._scheduledSetpoint(zone) : setpoint;
+    const rc = this._roomControl(zone);
+    const staleMs = rc ? Math.min(display.staleMs, NEST_STALE_MIN * 60000) : display.staleMs;
+    const inUse = roomInUse(rc);
+    const onKey = (fn: () => void) => (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      fn();
+    };
+    const useThermostat = () => rc && this._pickRoom(rc, THERMOSTAT);
     return html`
       <div class="rooms">
+        ${rc
+          ? html`<div
+              class="room pickable ${rc.selected === THERMOSTAT ? 'picked' : ''}"
+              role="button"
+              tabindex="0"
+              @click=${useThermostat}
+              @keydown=${onKey(useThermostat)}
+            >
+              <span class="rname">Thermostat</span>
+              <span>${rc.selected === THERMOSTAT ? html`<span class="usechip">selected</span>` : nothing}</span>
+            </div>`
+          : nothing}
         ${sensors.map((rs) => {
           const reading = roomReading(hass, rs.entity, ref, {
-            staleMs: display.staleMs,
+            staleMs,
             lastSeenEntity: rs.last_seen,
           });
           const r = { ...reading, name: rs.name?.trim() || reading.name };
@@ -3964,160 +3873,43 @@ export class MzcsCard extends LitElement {
                 >${formatAge(r.ageMs!)}</span
               >`
             : nothing;
-          // Steering (item 8): tap a room to steer the zone toward it. The
-          // label comes from the shared steeringRooms builder so it always
-          // matches an option of the generated select (sanitization included).
-          const steerLabel = steerLabels?.get(rs.entity);
-          const isSteering = Boolean(steer?.active && steerLabel != null && steer.label === steerLabel);
-          const devRef = isSteering && Number.isFinite(targetRaw) ? targetRaw : zoneRef;
-          const refTitle = !steer?.active
-            ? nothing
-            : isSteering
-              ? `Deviation from this room's override target (${devRef}°).`
-              : `Deviation from the zone's scheduled setpoint (${devRef}°) - the thermostat itself is being steered right now.`;
-          const sheetOpen =
-            steer && this._steerSheet && this._steerSheet.zone === steer.slug && this._steerSheet.room === rs.entity;
-          // A stale/unreadable sensor refuses to START an override (spec §4) -
-          // visibly: the row stays inert and says why on tap-target hover.
-          // Steering is Fahrenheit-only in v1 (its band helpers are bounded
-          // 50-95 and the automation's clamp floors at 68): a Celsius zone
-          // (setpoint reads below 45, the block editor's own unit heuristic)
-          // must not open a sheet that would arm an override it cannot mean
-          // (0.7.7 review C4).
-          // Item 51: the sheet opens in the install's units; a setpoint that
-          // reads in the OTHER unit (a °C thermostat on an °F install, or the
-          // reverse) still refuses - it would arm an override it cannot mean.
-          const unitOk = setpoint != null && (this._units() === 'C' ? setpoint < 45 : setpoint >= 45);
-          const canOpen = Boolean(steer && steerLabel != null && !isSteering && !r.stale && r.temp != null && unitOk);
-          const openSheet = () => {
-            if (canOpen) this._openSteerSheet(zone, rs.entity, steerLabel!, setpoint);
+          const option = rc?.labels.get(rs.entity);
+          const picked = option !== undefined && option === rc?.selected;
+          const ok = option !== undefined && this._roomOk(reading, ref);
+          const pick = () => {
+            if (ok) this._pickRoom(rc!, option!);
           };
-          const steerChip = isSteering
-            ? html`<span class="steerchip" title="Steering this room to the override target.">
-                  steering${this._steerRemaining(steer?.finishesAt) ? ` · ${this._steerRemaining(steer?.finishesAt)}` : ''}</span
-                ><button
-                  class="steercancel"
-                  title="Cancel this override - the schedule takes the zone back."
-                  @click=${(e: Event) => {
-                    e.stopPropagation();
-                    void this._cancelSteer(zone);
-                  }}
-                >
-                  ✕
-                </button>`
-            : nothing;
-          const row =
-            r.temp == null || devRef == null || r.stale
-              ? html`
-                  <div
-                    class="room ${isSteering ? 'steering' : ''}"
-                    title=${r.stale
-                      ? 'This sensor has not reported recently - the reading below may be out of date, so steering to it is refused.'
-                      : nothing}
-                  >
-                    <span class="rname">${r.name}</span>
-                    <span class="rtemp muted">
-                      ${steerChip}${age}${r.temp == null
-                        ? '—'
-                        : r.stale
-                          ? html`<span class="stalechip">stale</span>${formatRoomTemp(r.temp)}°`
-                          : `${formatRoomTemp(r.temp)}°`}
-                    </span>
-                  </div>
-                `
-              : html`
-                  <div
-                    class="room ${isSteering ? 'steering' : ''} ${canOpen ? 'steerable' : ''}"
-                    @click=${openSheet}
-                  >
-                    <span class="rname">${r.name}</span>
-                    <span>
-                      ${steerChip}${age}<span
-                        class="badge ${deviationColor(Math.round(r.temp - devRef), greenMax, amberMax)}"
-                        title=${refTitle}
-                        >${formatDelta(Math.round(r.temp - devRef))}</span
-                      >
-                      <span class="rtemp">${formatRoomTemp(r.temp)}°</span>
-                    </span>
-                  </div>
-                `;
-          return html`${row}${sheetOpen && steerLabel != null ? this._renderSteerSheet(zone, steerLabel) : nothing}`;
-        })}
-        ${steer?.active && ![...(steerLabels?.values() ?? [])].includes(steer.label)
-          ? html`
-              <!-- QA finding 8: a room renamed/removed mid-override must not
-                   hide the only cancel affordance while the override keeps
-                   driving the thermostat. -->
-              <div class="room steering">
-                <span class="rname">${steer.label}</span>
-                <span>
-                  <span class="steerchip" title="An override is active for a room no longer in this zone's config.">
-                    steering${this._steerRemaining(steer.finishesAt) ? ` · ${this._steerRemaining(steer.finishesAt)}` : ''}</span
-                  ><button
-                    class="steercancel"
-                    title="Cancel this override - the schedule takes the zone back."
-                    @click=${(e: Event) => {
-                      e.stopPropagation();
-                      void this._cancelSteer(zone);
-                    }}
-                  >
-                    ✕
-                  </button>
-                </span>
-              </div>
-            `
-          : nothing}
-      </div>
-    `;
-  }
-
-  private _renderSteerSheet(zone: ZoneConfig, roomLabel: string) {
-    const hass = this.hass;
-    if (!hass) return nothing;
-    const enabledId = zoneEntityId('zone_enabled', this._prefix, slugify(zone.name));
-    const zoneOff = hass.states[enabledId]?.state !== 'on';
-    const preset = resolveEcoPreset(this._config?.features);
-    const standby = preset !== null && hass.states[zone.entity]?.attributes.preset_mode === preset;
-    const notCool = hass.states[zone.entity]?.state !== 'cool';
-    const refusal = zoneOff
-      ? 'Zone scheduling is switched off - the kill switch outranks steering.'
-      : standby
-        ? `The '${preset}' standby preset is active - steering never overrides standby.`
-        : null;
-    return html`
-      <div class="steersheet">
-        <p class="steertitle">Steer this zone until ${roomLabel} reaches:</p>
-        <p class="muted" style="font-size:10px;margin:0 0 4px;">
-          Starts at the zone's setpoint - use − / + only if you want this room warmer or cooler
-          than that.
-        </p>
-        <div class="steerrow">
-          <button class="ctl" @click=${() => (this._steerTemp = Math.max(this._steerBounds().lo, this._steerTemp - 1))}>−</button>
-          <span class="steerval">${this._steerTemp}°</span>
-          <button class="ctl" @click=${() => (this._steerTemp = Math.min(this._steerBounds().hi, this._steerTemp + 1))}>+</button>
-          <span class="steergap"></span>
-          <button class="ctl" @click=${() => (this._steerMins = Math.max(15, this._steerMins - 15))}>−</button>
-          <span class="steerval">${this._steerMins} min</span>
-          <button class="ctl" @click=${() => (this._steerMins = Math.min(480, this._steerMins + 15))}>+</button>
-        </div>
-        <p class="muted" style="font-size:10px;margin:4px 0 0;">
-          The rest of the zone may overshoot while this room catches up - that is the point.
-          It reverts to the schedule when the time is up.${notCool
-            ? ' Note: steering only acts while the zone is on a cooling block.'
-            : ''}
-        </p>
-        ${refusal ? html`<p class="steerrefusal">${refusal}</p>` : nothing}
-        ${this._steerError ? html`<p class="steerrefusal">${this._steerError}</p>` : nothing}
-        <div class="steerrow">
-          <button
-            class="steerstart"
-            ?disabled=${Boolean(refusal)}
-            @click=${() => void this._startSteer(zone, roomLabel)}
+          const chip = picked ? html`<span class="usechip">${inUse === rs.entity ? 'in use' : 'selected'}</span>` : nothing;
+          return html`<div
+            class="room ${picked ? 'picked' : ''} ${ok ? 'pickable' : ''}"
+            role=${ok ? 'button' : nothing}
+            tabindex=${ok ? '0' : nothing}
+            title=${r.stale ? 'This sensor has not reported recently - the reading below may be out of date.' : nothing}
+            @click=${pick}
+            @keydown=${onKey(pick)}
           >
-            Start
-          </button>
-          <button class="steerclose" @click=${() => (this._steerSheet = undefined)}>Close</button>
-        </div>
+            <span class="rname">${r.name}</span>
+            ${r.temp == null || setpoint == null || r.stale
+              ? html`<span class="rtemp muted">
+                  ${chip}${age}${r.temp == null
+                    ? '—'
+                    : r.stale
+                      ? html`<span class="stalechip">stale</span>${formatRoomTemp(r.temp)}°`
+                      : `${formatRoomTemp(r.temp)}°`}
+                </span>`
+              : html`<span>
+                  ${chip}${age}<span class="badge ${deviationColor(Math.round(r.temp - setpoint), greenMax, amberMax)}"
+                    >${formatDelta(Math.round(r.temp - setpoint))}</span
+                  >
+                  <span class="rtemp">${formatRoomTemp(r.temp)}°</span>
+                </span>`}
+          </div>`;
+        })}
+        ${rc
+          ? roomNotes(rc).map((n) => html`<p class="roomnote">${n}</p>`)
+          : this._config?.features?.steering === true
+            ? html`<p class="roomnote">Run Apply in setup to choose rooms here.</p>`
+            : nothing}
       </div>
     `;
   }
@@ -5074,92 +4866,26 @@ export class MzcsCard extends LitElement {
       align-items: center;
       gap: 6px;
     }
-    .room.steerable {
+    .room.pickable {
       cursor: pointer;
     }
-    .room.steering {
-      background: rgba(30, 136, 229, 0.14);
-      border-radius: 8px;
+    .room.picked {
+      box-shadow: inset 0 0 0 1px var(--mzcs-accent);
     }
-    .steerchip {
+    .usechip {
       font-size: 10px;
-      border-radius: 999px;
-      padding: 1px 6px;
+      color: var(--mzcs-accent-bright);
       margin-right: 6px;
-      background: var(--mzcs-accent);
-      color: #16202a;
-      text-transform: uppercase;
-      letter-spacing: 0.03em;
     }
-    .steercancel {
-      background: none;
-      border: none;
+    .roomnote {
+      font-size: 11px;
       color: var(--mzcs-text-dim);
-      cursor: pointer;
-      font-size: 12px;
-      padding: 0 4px;
-    }
-    .steersheet {
-      background: var(--mzcs-surface);
-      border: 1px solid var(--mzcs-border);
-      border-radius: 10px;
-      padding: 10px;
-      margin: 4px 0 8px;
-    }
-    .steertitle {
-      margin: 0 0 6px;
-      font-size: 12px;
-      color: var(--mzcs-text);
-    }
-    .steerrow {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      margin-top: 8px;
-    }
-    .steerval {
-      min-width: 52px;
-      text-align: center;
-      font-weight: 600;
-    }
-    .steergap {
-      flex: 1;
-    }
-    .ctl {
-      width: 28px;
-      height: 28px;
-      border-radius: 50%;
-      border: 1px solid var(--mzcs-border);
-      background: var(--mzcs-chip);
-      color: var(--mzcs-text);
-      cursor: pointer;
-      font-size: 14px;
+      margin: 4px 2px 0;
     }
     .steerrefusal {
       margin: 6px 0 0;
       font-size: 11px;
       color: var(--mzcs-warn);
-    }
-    .steerstart {
-      background: var(--mzcs-accent);
-      color: #16202a;
-      border: none;
-      border-radius: 8px;
-      padding: 6px 16px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .steerstart:disabled {
-      opacity: 0.4;
-      cursor: default;
-    }
-    .steerclose {
-      background: var(--mzcs-chip);
-      color: var(--mzcs-text);
-      border: 1px solid var(--mzcs-border);
-      border-radius: 8px;
-      padding: 6px 12px;
-      cursor: pointer;
     }
     .dprows {
       background: var(--mzcs-surface);

@@ -122,24 +122,24 @@ const PINNED_VARIANTS: Record<string, Record<string, string>> = {
   // Item 51: Celsius moves learning (cdd fallback 24) and, with steering, the steering band.
   'celsius': { engine: '65097179', runtime_learning: '2f8f60e1', fan_timer_zone_one: '65a1805a' },
   // Item 51: Celsius moves learning (cdd fallback 24) and, with steering, the steering band.
-  'celsius-steering-off-peak': { engine: '796636b6', steering: '315ce7c2', runtime_learning: '2f8f60e1', fan_timer_zone_one: '65a1805a' },
+  'celsius-steering-off-peak': { engine: '7534e0c8', room_zone_one: '1d7d8924', room_zone_two: '81510eeb', runtime_learning: '2f8f60e1', fan_timer_zone_one: '65a1805a' },
   // Item 44: a guard entity on one zone moves the engine ONLY; the rest keep
   // their default hashes.
   'guard-entity': { engine: '18849a7d', runtime_learning: '6755da13', fan_timer_zone_one: '65a1805a' },
-  // Item 8: steering re-signs the engine (gate term + for_each key) and signs
-  // the NEW steering automation; the rest keep their default hashes.
+  // Room control: the engine drops zones with room sensors and each of those
+  // zones gets its own automation; the rest keep their default hashes.
   steering: {
-    engine: 'f36429d1',
-    steering: '9d005136',
+    engine: '7d02ae6d',
+    room_zone_one: '4deeed4f',
+    room_zone_two: 'c82e3dce',
     runtime_learning: '6755da13',
     fan_timer_zone_one: '65a1805a',
   },
-  // Item 63: with steering AND off-peak the steering automation reads the
-  // resolved schedule too, so steering+off-peak installs plan a steering
-  // Update as well; the rest keep their default hashes.
+  // With off-peak, the room automations read the resolved (holiday) schedule.
   'steering-off-peak': {
-    engine: '796636b6',
-    steering: '93cb9f1c',
+    engine: '7534e0c8',
+    room_zone_one: 'c525c552',
+    room_zone_two: '85a2a719',
     runtime_learning: '6755da13',
     fan_timer_zone_one: '65a1805a',
   },

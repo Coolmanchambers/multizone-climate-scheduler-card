@@ -14,6 +14,8 @@ export type ZoneClass =
   | 'target_room_select'
   | 'steer_target'
   | 'sensor_schedule'
+  | 'room_state'
+  | 'room_hold'
   | 'applied_block_marker'
   | 'zone_enabled'
   | 'k_factor'
@@ -70,6 +72,10 @@ const ZONE_CLASS_DEFS: Record<ZoneClass, { domain: string; suffix: string }> = {
   target_room_select: { domain: 'input_select', suffix: 'target_room' },
   steer_target: { domain: 'input_number', suffix: 'steer_target' },
   sensor_schedule: { domain: 'schedule', suffix: 'sensor_schedule' },
+  // Room control (zones with room sensors): what the automation remembers,
+  // and the card's +/- hold.
+  room_state: { domain: 'input_text', suffix: 'room_state' },
+  room_hold: { domain: 'input_text', suffix: 'room_hold' },
   applied_block_marker: { domain: 'input_text', suffix: 'applied_block' },
   zone_enabled: { domain: 'input_boolean', suffix: 'enabled' },
   // Retired by engine v2 (see expected_runtime).
@@ -217,7 +223,7 @@ export function automationAlias(prefix: string, key: string, zoneName?: string):
     runtime_alert: `${label}: runtime anomaly alert`,
     runtime_learning: `${label}: runtime learning`,
     watchdog: `${label}: engine watchdog`,
-    steering: `${label}: comfort steering`,
+    room_control: `${label}: ${zoneName ?? '?'} room control`,
   };
   return names[key] ?? `${label}: ${key}`;
 }

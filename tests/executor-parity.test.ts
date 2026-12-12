@@ -9,7 +9,7 @@ import {
   learningAutomation,
   runtimeAlertAutomation,
   fanAutomation,
-  steeringAutomation,
+  roomAutomation,
 } from '../src/lib/automation-payloads';
 import type { ProvisionInput, Plan } from '../src/lib/provisioning';
 import { executePlan, execContextFor } from '../src/provision-exec';
@@ -47,7 +47,11 @@ function executorPayload(uid: string, input: ProvisionInput): Record<string, unk
   const offPeakEntity = resolveOffPeak(input.features)?.entity ?? null;
   if (uid === `${p}_mzcs_engine`)
     return engineAutomation(p, zones, seasons, ecoPreset, offPeakEntity, input.features.steering);
-  if (uid === `${p}_mzcs_steering`) return steeringAutomation(p, zones, seasons, ecoPreset, offPeakEntity, input.units);
+  const roomMatch = uid.match(new RegExp(`^${p}_mzcs_room_(.+)$`));
+  if (roomMatch) {
+    const zone = zones.find((z) => z.slug === roomMatch[1]);
+    return zone?.rooms?.length ? roomAutomation(p, zone, seasons, ecoPreset, offPeakEntity, input.units) : null;
+  }
   if (uid === `${p}_mzcs_watchdog`) return watchdogAutomation(p);
   if (uid === `${p}_mzcs_runtime_learning`) return learningAutomation(p, zones, input.units);
   if (uid === `${p}_mzcs_runtime_alert`) return runtimeAlertAutomation(p, zones);
@@ -182,16 +186,16 @@ describe('the executor mapping above still mirrors its source', () => {
     expect(body).toContain('ctx.offPeakEntity');
   });
 
-  it('passes the steering flag to the engine and maps the steering uid', () => {
+  it('passes the steering flag to the engine and maps the room uid', () => {
     expect(body).toContain('ctx.steering');
-    expect(body).toMatch(/steeringAutomation\(\s*p,\s*ctx\.zones,\s*ctx\.seasons,/);
+    expect(body).toMatch(/roomAutomation\(\s*p,\s*zone,\s*ctx\.seasons,/);
   });
 
-  it('passes the off-peak entity to the steering generator too (item 63)', () => {
+  it('passes the off-peak entity to the room generator too (item 63)', () => {
     // Dropping it is NEW-3 again: the executor would write a steering
     // automation without the holiday resolution while the differ signs one
     // WITH it - a permanent phantom Update on every steering+off-peak install.
-    const steerCall = body.slice(body.indexOf('steeringAutomation('), body.indexOf('watchdogAutomation('));
+    const steerCall = body.slice(body.indexOf('roomAutomation('), body.indexOf('watchdogAutomation('));
     expect(steerCall).toContain('ctx.offPeakEntity');
   });
 
@@ -203,12 +207,12 @@ describe('the executor mapping above still mirrors its source', () => {
   it('passes the zone list to the learning and alert generators, and the units to learning (item 51)', () => {
     expect(body).toMatch(/learningAutomation\(p,\s*ctx\.zones,\s*ctx\.units/);
     expect(body).toMatch(/runtimeAlertAutomation\(p,\s*ctx\.zones\)/);
-    const steerCall = body.slice(body.indexOf('steeringAutomation('), body.indexOf('watchdogAutomation('));
+    const steerCall = body.slice(body.indexOf('roomAutomation('), body.indexOf('watchdogAutomation('));
     expect(steerCall).toContain('ctx.units');
   });
 
   it('covers exactly the six generator kinds, no more and no fewer', () => {
-    const kinds = ['engine', 'watchdog', 'runtime_learning', 'runtime_alert', 'fan_timer', 'steering'];
+    const kinds = ['engine', 'watchdog', 'runtime_learning', 'runtime_alert', 'fan_timer', 'room'];
     for (const k of kinds) expect(body, k).toContain(`_mzcs_${k}`);
     const generatorCalls = body.match(/\b\w+Automation\(/g) ?? [];
     expect(new Set(generatorCalls)).toEqual(
@@ -218,7 +222,7 @@ describe('the executor mapping above still mirrors its source', () => {
         'learningAutomation(',
         'runtimeAlertAutomation(',
         'fanAutomation(',
-        'steeringAutomation(',
+        'roomAutomation(',
       ]),
     );
   });

@@ -612,7 +612,7 @@ export class MzcsCardEditor extends LitElement {
               </p>
             `}
 
-        <h4>Comfort steering</h4>
+        <h4>Room control</h4>
         <label class="checkrow">
           <input
             type="checkbox"
@@ -626,13 +626,13 @@ export class MzcsCardEditor extends LitElement {
               this._emit({ features });
             }}
           />
-          Steer a zone toward a selected room (cool only)
+          Run a zone on a selected room sensor
         </label>
         <p class="muted">
-          Tap a room on the card to drive the zone's thermostat until THAT room reaches a
-          target, for a set time, then revert to the schedule. Needs room sensors on the
-          zone. Turning this on adds per-zone helpers and a steering automation on the next
-          Apply; the dry-run shows them first.
+          Pick a room on the card and the zone's thermostat is adjusted until THAT room reaches
+          the scheduled temperature. Needs room sensors on the zone. Turning this on adds
+          per-zone helpers and a room-control automation on the next Apply; the dry-run shows
+          them first.
         </p>
 
         <h4>Off-peak comfort</h4>

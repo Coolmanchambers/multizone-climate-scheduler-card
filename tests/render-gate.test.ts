@@ -34,6 +34,14 @@ describe('render gate watch list', () => {
     expect(missing, `zone classes read but not watched: ${missing.join(', ')}`).toEqual([]);
   });
 
+  it('watches the classes the room-control reader reads on the card\'s behalf', () => {
+    const src = readFileSync(new URL('../src/lib/room-card.ts', import.meta.url), 'utf8');
+    const read = [...src.matchAll(/zoneEntityId\('([a-z_]+)'/g)].map((m) => m[1]!);
+    expect(read).toContain('room_state');
+    const watched = new Set(declaredClasses('ZONE_WATCH'));
+    expect(read.filter((c) => !watched.has(c))).toEqual([]);
+  });
+
   it('watches every global entity class the card reads', () => {
     // Scoped to MANAGE_TUNABLES: a loose `cls: '...'` scan also matches
     // unrelated maps (the Objects-tab status chips), which would launder a

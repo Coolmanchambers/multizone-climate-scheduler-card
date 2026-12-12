@@ -16,6 +16,7 @@ import {
   type ZoneClass,
   type GlobalClass,
 } from './naming';
+import { roomLimits } from './room-control';
 import { buildWeeklySchedule, type ScheduleBlock, type TimeRange, type DayKey } from './schedule-ranges';
 import { automationSignatures, canonicalString } from './automation-payloads';
 import { HOLIDAY_SOURCES } from './holiday';
@@ -214,18 +215,10 @@ function numberHelpers(units: TemperatureUnits): Array<{ cls: GlobalClass; min: 
   ];
 }
 
+/** Room control's one tunable: how far the command may sit from the target. */
 function steeringNumbers(units: TemperatureUnits): Array<{ cls: GlobalClass; min: number; max: number; step: number; initial: number }> {
-  const c = units === 'C';
-  return [
-    { cls: 'override_minutes', min: 15, max: 240, step: 15, initial: 60 },
-    c
-      ? { cls: 'steer_min_setpoint', min: 10, max: 27, step: 1, initial: 20 }
-      : { cls: 'steer_min_setpoint', min: 50, max: 80, step: 1, initial: 68 },
-    c
-      ? { cls: 'steer_max_setpoint', min: 21, max: 35, step: 1, initial: 29 }
-      : { cls: 'steer_max_setpoint', min: 70, max: 95, step: 1, initial: 85 },
-    c ? { cls: 'steer_max_offset', min: 1, max: 6, step: 1, initial: 3 } : { cls: 'steer_max_offset', min: 1, max: 10, step: 1, initial: 5 },
-  ];
+  const initial = roomLimits(units).maxBias;
+  return [{ cls: 'steer_max_offset', min: 1, max: units === 'C' ? 6 : 10, step: 1, initial }];
 }
 
 /** Item 66: running-detection tunables, seeded with the 0.7.7 literals (100 W, 1°) plus the trend rate. */
@@ -494,29 +487,16 @@ export function buildDesired(input: ProvisionInput): DesiredObject[] {
         spec: { name: `${label} ${z.name} target room`, options: ['Thermostat', ...(z.rooms ?? []).map((r) => r.label)] },
       });
       out.push({
-        id: zoneEntityId('room_override_timer', p, z.slug),
-        kind: 'helper',
-        spec: { name: `${label} ${z.name} room override`, restore: true },
-      });
-      // The override's target temperature (decided with the maintainer
-      // 2026-08-30: CONTRACT §7b reserved no store for it). Written by the
-      // card when an override starts; read by the steering automation on
-      // every recompute; survives an HA restart.
-      // Item 51 (QA reviewer A, M1): the target's bounds follow the units too,
-      // or a Celsius daypart arms an override whose set_value HA refuses.
-      out.push({
-        id: zoneEntityId('steer_target', p, z.slug),
-        kind: 'helper',
-        spec:
-          (input.units ?? 'F') === 'C'
-            ? { name: `${label} ${z.name} steer target`, min: 10, max: 35, step: 1 }
-            : { name: `${label} ${z.name} steer target`, min: 50, max: 95, step: 1 },
-      });
-      out.push({
         id: zoneEntityId('sensor_schedule', p, z.slug),
         kind: 'schedule',
         spec: { name: `${label} ${z.name} sensor schedule` },
       });
+      // Only zones with rooms get a room-control automation, so only they
+      // need its memory and its hold.
+      if (z.rooms?.length) {
+        out.push({ id: zoneEntityId('room_state', p, z.slug), kind: 'helper', spec: { name: `${label} ${z.name} room state`, max: 255 } });
+        out.push({ id: zoneEntityId('room_hold', p, z.slug), kind: 'helper', spec: { name: `${label} ${z.name} room hold`, max: 255 } });
+      }
     }
     for (const s of input.seasons) {
       const set = input.schedules[z.slug]?.[s.key];
@@ -693,10 +673,18 @@ export function buildDesired(input: ProvisionInput): DesiredObject[] {
       });
     }
   }
-  // The steering automation (item 8): a generator exists as of 0.7.5, so it
-  // is desired exactly when the feature is on - a Create for enabling
-  // installs, absent (and therefore never a phantom Create) everywhere else.
-  if (input.features.steering) out.push(auto('steering'));
+  // Room control: one automation per zone with room sensors, desired exactly
+  // when the feature is on - absent (never a phantom Create) everywhere else.
+  if (input.features.steering) {
+    for (const z of input.zones.filter((z) => z.rooms?.length)) {
+      const uid = automationUniqueId(p, `room_${z.slug}`);
+      out.push({
+        id: `automation:${uid}`,
+        kind: 'automation',
+        spec: { alias: automationAlias(p, 'room_control', z.name), sig: sigs[uid] ?? AUTOMATION_REVISION },
+      });
+    }
+  }
 
   // Guard against compound id collisions the reserved-slug check cannot see
   // (e.g. zones 'up'/'up_late' with seasons 'late_summer'/'summer' both

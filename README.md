@@ -152,8 +152,8 @@ power zone.
 
 **Only with a feature enabled:** off-peak holidays add a pause helper, plus -
 per zone - a "holiday source" selector and, per zone and season, a holiday schedule (see
-[Which rows a holiday follows](#which-rows-a-holiday-follows)); comfort steering adds, per zone, a target-room selector, an override timer, a target
-temperature, and a sensor schedule, plus four global tunables and the steering automation.
+[Which rows a holiday follows](#which-rows-a-holiday-follows)); room control adds, per zone, a target-room selector and a sensor schedule, plus one global
+tunable; each zone with room sensors also gets two text helpers and its own automation.
 The dry-run lists every one before anything is written.
 
 </details>
@@ -174,8 +174,7 @@ re-asserts the current block if a transition was ever missed.
   all-Unchanged either way (the two outdoor sensors are simply not created until a weather
   entity exists).
 - **Optional:** temperature sensors per room, for the deviation chips (each room's distance
-  from the zone's setpoint; while comfort steering has the thermostat, from the scheduled
-  setpoint, and the steered room from its own target).
+  from the zone's setpoint; with room control, from the scheduled target).
 
 ---
 
@@ -482,32 +481,35 @@ the sensor under-counts, never over-counts - the fail-safe direction. Other hard
 one this was measured on is exactly what beta testers are for: send the readout with your
 report.
 
-### Comfort steering
+### Room control
 
 A thermostat cools its whole zone from one sensor in one spot. When what you actually care
-about is a different room ("cool the office to 76"), enable `features.steering` and tap that
-room on the card: pick a target and a duration, and the card drives the thermostat until THAT
-room reaches the target - by commanding `thermostat reading - (room reading - target)`, clamped
-to a tunable band and to a max offset from your scheduled setpoint. The rest of the zone may
-overshoot while the room catches up; that is the point, not a bug. When the time is up (or you
-cancel), the schedule takes the zone back automatically.
+about is a different room, enable `features.steering` and tap that room on the card. The
+schedule's targets then apply to **that room**: the card sets the thermostat to
+`target + thermostat reading - room reading`, at most 5 °F (3 °C) away from the target. The
+rest of the zone may overshoot while the room catches up; that is the point, not a bug. Tap
+**Thermostat** to go back.
 
 Worth knowing:
 
-- **Cool-only for now.** Steering acts on cooling blocks; heating support can follow.
-- **The schedule engine steps aside** while an override runs, and re-asserts the block within
-  15 minutes of it ending.
-- **Refusals are visible.** A stale or unavailable room sensor refuses to start an override; a
-  disabled zone or an active standby preset disables Start with the reason shown. Disabling a
-  zone mid-override cancels it - the kill switch outranks everything.
-- **Room by time of day (dayparts).** On the settings Zones tab you can map stretches of the
-  day to rooms ("nights follow the bedroom"). Each row is from → to → room. Leave "to" blank
-  and the daypart runs until the next one starts; set a "to" earlier than its "from" and it
-  runs overnight, so one row covers 19:00 → 06:00. Any stretch with no daypart is normal
-  scheduling, and two dayparts cannot cover the same minute (Save says so and writes nothing).
-  During a daypart the zone steers its scheduled setpoint to that room continuously. A manual
-  override from the main screen always wins until it expires, then the daypart resumes.
-- Tunables (band, max offset, default duration) live on the settings **Tuning** tab.
+- **It works in heat, cool and Heat·Cool, and never changes the mode.** While the thermostat is
+  in a different mode than the schedule, nothing is written and the card says so. A block whose
+  mode is `off` does not turn a room-controlled thermostat off.
+- **One writer per zone.** A zone with room sensors gets its own automation, which applies the
+  schedule too; the schedule engine leaves that zone alone.
+- **+/- holds until the next block**, and so does a change made at the thermostat itself (which
+  also switches the zone back to the thermostat's own sensor). While the zone is paused (guard,
+  Eco, `off` block, mode mismatch), + and - do nothing and the card says why.
+- **A silent sensor is not used.** After 15 minutes of a heating or cooling run, or 65 minutes
+  idle, without a report, the zone falls back to the thermostat and returns when the sensor
+  reports again.
+- **Room by time of day.** On the settings Zones tab you can map stretches of the day to rooms
+  ("nights follow the bedroom"). Each row is from → to → room. Leave "to" blank and it runs
+  until the next one starts; set a "to" earlier than its "from" and it runs overnight. Two
+  rows cannot cover the same minute. A room you tap stays until the next of these stretches
+  begins, or, with none configured, until the next block.
+- **Turning the zone off stops all writes**, as do the guard entity and the standby preset.
+- The largest correction is tunable on the settings **Tuning** tab (never above 5 °F / 3 °C).
 
 ### Removing the card does NOT remove what it created
 
@@ -607,7 +609,7 @@ contents are written to the log first, but the deletion is real.
 ## Day-to-day use
 
 The gear icon opens the settings panel, grouped into tabs: **Zones** (scheduling switches, the
-active season, and steering's room-by-time-of-day schedules), **Tuning** (thresholds and other
+active season, and room control's room-by-time-of-day schedules), **Tuning** (thresholds and other
 live values), **Objects** (everything the card manages), **Setup** (preview and apply),
 **Config** (a read-only view of everything stored in the card's configuration, with directions
 to the card editor), **Theme**, and **Danger** (removal, kept deliberately apart from
@@ -687,7 +689,7 @@ features:
   off_peak_entity: binary_sensor.off_peak_today  # optional: ON = today is off-peak,
                                       # each zone runs the rows its holiday
                                       # setting names (Zones tab)
-  steering: false                     # optional: comfort steering (cool-only)
+  steering: false                     # optional: room control
 display:                              # optional, presentation only
   last_seen: always                   # always | ageing | off
   ageing_minutes: 45
@@ -713,10 +715,10 @@ display:                              # optional, presentation only
 | `features.anomaly_alerts` | bool | `true` | Creates the nightly runtime alert automation (it reads the verdict the nightly close writes). |
 | `features.fan_guard` | string | — | A helper that suppresses fan-off while it is on. |
 | `features.eco_preset` | string \| `false` | `eco` | Standby preset the engine stands down for; `false` disables the gate. |
-| `units` | `F` \| `C` | `F` | Temperature units for the provisioned helpers and templates (deviation thresholds, steering band and target, outdoor and room-temp sensors, the runtime model's temperature scale). The default is °F, as every install before this option was; set `C` on a Celsius install (the settings panel hints when your Home Assistant is metric). Changing it on a provisioned install plans Updates on those helpers, and Home Assistant clamps their current values into the new ranges - re-check the Tuning tab afterwards. |
+| `units` | `F` \| `C` | `F` | Temperature units for the provisioned helpers and templates (deviation thresholds, largest room-control correction, outdoor and room-temp sensors, the runtime model's temperature scale). The default is °F, as every install before this option was; set `C` on a Celsius install (the settings panel hints when your Home Assistant is metric). Changing it on a provisioned install plans Updates on those helpers, and Home Assistant clamps their current values into the new ranges - re-check the Tuning tab afterwards. |
 | `zones[].guard_entity` | string | — | Optional `input_boolean` or `binary_sensor`. While it is **on** the engine stands down for this zone and leaves the thermostat as it is; it resumes at its next trigger once the guard is off. For external writers that are not a thermostat preset - a demand-response bump, a presence flag. |
 | `features.off_peak_entity` | string | — | A `binary_sensor` or `input_boolean` that is **ON when today is off-peak**. While on, each zone runs the rows its holiday setting names, as written. Omit to keep the feature off. See [Off-peak holidays](#off-peak-holidays). (`features.off_peak_offset`, the 0.7.5-0.7.11 comfort-offset seed, is ignored since 0.7.12 and can be deleted from the config.) |
-| `features.steering` | bool | `false` | Comfort steering (cool-only v1): tap a room to drive the zone until THAT room reaches a target, plus an optional room-by-time-of-day schedule. Adds per-zone helpers and a steering automation on the next Apply. See [Comfort steering](#comfort-steering). |
+| `features.steering` | bool | `false` | Room control: tap a room and the scheduled targets apply to it, plus an optional room-by-time-of-day schedule. Adds per-zone helpers and one automation per zone with room sensors on the next Apply. See [Room control](#room-control). |
 | `layout` | `nest` | — | Beta (0.8.0-beta.1). Opt-in round-dial layout modelled on the classic Nest app: zone tiles, a dial, a Mode / Eco / Fan / Schedule / History bar, and a display-only sensor list with report ages. Leave out for the standard layout. |
 | `display.last_seen` | enum | `always` | Age label on room rows that have a `last_seen` companion: `always`, `ageing` (only past the ageing threshold), or `off`. Rows without a companion never show one. |
 | `display.ageing_minutes` | number | `45` | Age at which the label turns amber (and appears, in `ageing` mode). |

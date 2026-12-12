@@ -1,0 +1,231 @@
+// Room control: the card steers a thermostat so the SELECTED ROOM reaches the
+// scheduled target. This module is the reference for the decision the generated
+// per-zone automation makes in Jinja (ROOM_DECIDE in automation-payloads.ts),
+// the card's reader, and the test oracle. Change one, change the other.
+// Pure functions, no Lit/hass imports.
+
+import type { TemperatureUnits } from '../types';
+
+/** When a room sensor counts as silent. The one place these cutoffs live. */
+export const ROOM_OFFLINE: {
+  runningMin: number;
+  /** what the running limit is measured from */
+  runningFrom: 'run-start' | 'last-report';
+  idleMin: number;
+} = {
+  runningMin: 15,
+  runningFrom: 'run-start',
+  idleMin: 65,
+};
+
+/** A drifting bias moves one setpoint step at most this often. */
+export const ROOM_PACE_S = 300;
+/**
+ * One command at a time: until the thermostat reports it, nothing else is sent.
+ * It is retried this many times, then given up as not confirmed.
+ */
+export const ROOM_RETRIES = 1;
+
+/** Plausible room readings, setpoint step and minimum heat-to-cool gap. */
+export function roomLimits(units: TemperatureUnits): { lo: number; hi: number; step: number; gap: number; maxBias: number } {
+  return units === 'C'
+    ? { lo: 4, hi: 43, step: 0.5, gap: 1.5, maxBias: 3 }
+    : { lo: 40, hi: 110, step: 1, gap: 3, maxBias: 5 };
+}
+
+/** The engine-owned state, stored as JSON in the zone's room_state helper. */
+export interface RoomState {
+  /** sensor period key and selected room index it was computed for */
+  p?: string;
+  s?: number;
+  /** epoch s: current thermostat run started / last good report / fallback */
+  run?: number;
+  seen?: number;
+  fb?: number;
+  /** what the command was computed from; empty = write fresh next time */
+  k?: string;
+  b?: number;
+  /** last commanded setpoint(s): [sp] or [low, high] */
+  c?: number[];
+  ok?: number;
+  at?: number;
+  n?: number;
+  /** the other setpoint that is ours: what showed when c was sent, or a given-up command */
+  l?: number[];
+  /** reason shown by the card */
+  x?: string;
+}
+
+export interface RoomHold {
+  h?: number | null;
+  c?: number | null;
+  /** epoch s */
+  until?: number;
+}
+
+export interface RoomInput {
+  now: number;
+  /** thermostat state and attributes */
+  live_mode: string;
+  sp: number | null;
+  lo: number | null;
+  hi: number | null;
+  t: number | null;
+  action: string | null;
+  dmin: number;
+  dmax: number;
+  /** the schedule block in force */
+  blk_mode: string | null;
+  blk_h: number | null;
+  blk_c: number | null;
+  /** the block changed on this run */
+  new: boolean;
+  hold: RoomHold;
+  /** selected room index, -1 = thermostat */
+  sel: number;
+  /** room reading and the epoch s it was last reported (0 = unknown) */
+  r: number | null;
+  seen: number;
+  period: string;
+  max_bias: number;
+  st: RoomState;
+}
+
+export interface RoomDecision {
+  write: boolean;
+  cmd: number[];
+  /** set when someone else changed the thermostat: hold that until next block */
+  hand: RoomHold | null;
+  st: RoomState;
+}
+
+/** A room may be picked only while it reads plausibly and has reported lately. */
+export function roomEligible(temp: number | null, ageMs: number | undefined, units: TemperatureUnits): boolean {
+  const lim = roomLimits(units);
+  return temp !== null && temp >= lim.lo && temp <= lim.hi && ageMs !== undefined && ageMs <= ROOM_OFFLINE.idleMin * 60000;
+}
+
+export function decideRoom(i: RoomInput, units: TemperatureUnits = 'F'): RoomDecision {
+  const lim = roomLimits(units);
+  const s = i.st;
+  const running = i.action === 'heating' || i.action === 'cooling';
+  const run = running ? s.run || i.now : 0;
+  const samePick = s.s === i.sel;
+  const seen = i.seen || (samePick ? (s.seen ?? 0) : 0);
+  let fb = samePick && s.p === i.period ? (s.fb ?? 0) : 0;
+  let ctrl = false;
+  let x = '';
+  if (i.sel >= 0) {
+    const ref = ROOM_OFFLINE.runningFrom === 'run-start' ? Math.max(seen, run) : seen;
+    const silent =
+      !seen || i.now - seen > ROOM_OFFLINE.idleMin * 60 || (running && i.now - ref > ROOM_OFFLINE.runningMin * 60);
+    if (silent) {
+      x = 'silent';
+      fb = fb || i.now;
+    } else if (fb && seen <= fb) {
+      x = 'silent';
+    } else {
+      fb = 0;
+      if (i.r === null) x = 'blip';
+      else if (i.r < lim.lo || i.r > lim.hi) x = 'range';
+      else ctrl = true;
+    }
+  }
+  const base: RoomState = { ...s, p: i.period, s: i.sel, run, seen: i.sel >= 0 ? seen : 0, fb };
+  const none = (st: RoomState): RoomDecision => ({ write: false, cmd: [], hand: null, st });
+
+  const hold = (i.hold.until ?? 0) > i.now ? i.hold : {};
+  const H = hold.h ?? i.blk_h;
+  const C = hold.c ?? i.blk_c;
+  const m = i.blk_mode ?? i.live_mode;
+  const range = m === 'heat_cool';
+  const targets: Array<number | null> = m === 'heat' ? [H] : m === 'cool' ? [C] : range ? [H, C] : [];
+  const live: Array<number | null> = range ? [i.lo, i.hi] : [i.sp];
+  const stop = !targets.length
+    ? 'off'
+    : i.live_mode !== m
+      ? 'mode'
+      : targets.includes(null) || live.includes(null) || (ctrl && i.t === null)
+        ? 'nodata'
+        : range && C! - H! < lim.gap
+          ? 'gap'
+          : '';
+  // k='' marks a stand-down: what was sent before it is never retried after it.
+  // An unreadable thermostat keeps an unreported command, so recovery does not resend it.
+  // A command still pending when the thermostat leaves its mode is forgotten whole.
+  const drop = stop === 'mode' && !s.ok ? { c: [], l: [] } : {};
+  if (stop) return none({ ...base, ...drop, k: stop === 'nodata' && !s.ok ? (s.k ?? '') : '', x: stop });
+  // Stored numbers keep 1 decimal: converted units give long floats.
+  const tidy = (v: number): number => Math.floor(v * 10 + 0.5) / 10;
+  const t = (targets as number[]).map(tidy);
+  // A short unreadable reading keeps the last command standing - unless the
+  // target moved, which is written plain.
+  if (x === 'blip' && !i.new && (s.k ?? '').startsWith(`${m}|${t.join('|')}|`)) return none({ ...base, x });
+
+  const now = live as number[];
+  const round = (v: number): number => Math.floor(v / lim.step + 0.5) * lim.step;
+  const differs = (a: number[], b: number[]): boolean => a.some((v, n) => Math.abs(v - b[n]!) >= lim.step / 2);
+  const key = `${m}|${t.join('|')}|${ctrl ? i.sel : -1}`;
+  const changed = i.new || s.k !== key;
+  const prev = s.c ?? [];
+  const same = (a: number[]): boolean => a.length === now.length && !differs(now, a);
+  const acked = same(prev);
+  // A command sent for another mode is dropped: the answer is computed fresh.
+  const unacked = !s.ok && prev.length > 0 && !acked && (!s.k || s.k.startsWith(`${m}|`));
+  // Neither the last command nor `l`: someone's hand, pending or not.
+  const foreign = prev.length === now.length && !acked && !same(s.l ?? []);
+  if (foreign && (unacked ? !!s.k && !!s.l?.length : s.ok && !changed)) {
+    return {
+      write: false,
+      cmd: [],
+      hand: { h: m === 'cool' ? null : now[0]!, c: m === 'heat' ? null : now[now.length - 1]!, until: 0 },
+      st: { ...base, k: key, c: now.map(tidy), ok: 1, x: 'hand', l: [] },
+    };
+  }
+  if (unacked) {
+    if (i.now - (s.at ?? 0) < ROOM_PACE_S) return none({ ...base, x });
+    // A command the thermostat's bounds no longer allow is computed again instead.
+    if ((s.n ?? 0) < ROOM_RETRIES && s.k && prev.every((v) => v >= i.dmin && v <= i.dmax))
+      return { write: true, cmd: prev, hand: null, st: { ...base, at: i.now, n: (s.n ?? 0) + 1, x } };
+  }
+  // The helper can only lower the cap, never raise it.
+  const cap = Math.min(i.max_bias, lim.maxBias);
+  const low = Math.max(i.dmin - Math.min(...t), -cap);
+  const high = Math.min(i.dmax - Math.max(...t), cap);
+  if (low > high) return none({ ...base, k: '', x: 'limit' });
+  const raw = ctrl ? i.t! - i.r! : 0;
+  const want = Math.max(-cap, Math.min(cap, raw));
+  let b = 0;
+  if (ctrl && changed) b = round(want);
+  else if (ctrl) {
+    b = s.b ?? 0;
+    if (Math.abs(want - b) >= 0.75 * lim.step && i.now - (s.at ?? 0) >= ROOM_PACE_S) b += want > b ? lim.step : -lim.step;
+  }
+  b = tidy(Math.min(high, Math.max(low, b)));
+  const cmd = t.map((v) => {
+    // Snapping must not carry the command past the cap (70.6 + 5 is not 76).
+    let c = round(v + b);
+    if (c - v > cap + 1e-6) c -= lim.step;
+    else if (v - c > cap + 1e-6) c += lim.step;
+    return tidy(Math.min(i.dmax, Math.max(i.dmin, c)));
+  });
+  let n = s.n ?? 0;
+  let at = s.at ?? 0;
+  let ok = 0;
+  let write = false;
+  if (ctrl && Math.abs(raw) > cap) x = 'capped';
+  // Given up on: the same values in the same mode are not sent again, block or no block.
+  if (unacked && n >= ROOM_RETRIES && cmd.length === prev.length && !differs(cmd, prev)) x = 'error';
+  else {
+    n = 0;
+    if (!differs(now, cmd)) ok = 1;
+    else {
+      write = true;
+      at = i.now;
+    }
+  }
+  let l = s.ok || x === 'error' ? (s.l ?? []) : [];
+  if (write) l = now.map(tidy);
+  else if (unacked && x !== 'error') l = prev;
+  return { write, cmd, hand: null, st: { ...base, k: key, b, c: cmd, ok, at, n, x, l } };
+}

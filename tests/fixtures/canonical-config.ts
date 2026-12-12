@@ -31,7 +31,7 @@ import {
   learningAutomation,
   watchdogAutomation,
   runtimeAlertAutomation,
-  steeringAutomation,
+  roomAutomation,
 } from '../../src/lib/automation-payloads';
 import { resolveEcoPreset, resolveOffPeak } from '../../src/types';
 import type { ScheduleBlock } from '../../src/lib/schedule-ranges';
@@ -100,7 +100,7 @@ export interface FixtureOverrides {
 
 /** The steering variant's zones: two zones with room sensors (object and bare
  * string forms), one deliberately without - it must provision the steering
- * objects but stay out of the steer loop. Names are fixture-neutral. */
+ * helpers but stay with the engine. Names are fixture-neutral. */
 export const STEERING_ZONES = [
   {
     entity: 'climate.zone_one',
@@ -187,7 +187,9 @@ function generatedPayloads(input: ProvisionInput): Record<string, Record<string,
   // Mirrors automationSignatures: the steering generator exists in the map
   // exactly when the feature is on.
   if (input.features.steering) {
-    out[`${input.prefix}_mzcs_steering`] = steeringAutomation(input.prefix, refs, input.seasons, preset, offPeak, input.units);
+    for (const z of refs.filter((z) => z.rooms?.length)) {
+      out[`${input.prefix}_mzcs_room_${z.slug}`] = roomAutomation(input.prefix, z, input.seasons, preset, offPeak, input.units);
+    }
   }
   for (const z of refs) {
     out[`${input.prefix}_mzcs_fan_timer_${z.slug}`] = fanAutomation(input.prefix, z, input.features.fan_guard);
@@ -349,7 +351,7 @@ export const VARIANTS: Array<{
     name: 'steering',
     overrides: { zones: STEERING_ZONES, features: { steering: true } },
     affects: ['climate_mzcs_engine'],
-    note: 'Steering adds the override-timer gate term (and for_each key) to the engine, plus the NEW steering automation; the zone without room sensors provisions the objects but stays out of the steer loop.',
+    note: 'Steering takes the zones with room sensors out of the engine loop and gives each its own room-control automation; the zone without sensors stays with the engine.',
   },
   {
     name: 'steering-off-peak',
@@ -358,7 +360,7 @@ export const VARIANTS: Array<{
       features: { steering: true, off_peak_entity: 'binary_sensor.off_peak_today' },
     },
     affects: ['climate_mzcs_engine'],
-    note: 'Item 63: with BOTH features the engine gains the holiday resolution step + the steering gate term, and the steering automation (absent from the default) reads the resolved schedule too. Nothing else moves.',
+    note: 'Item 63: with BOTH features the engine gains the holiday resolution step and drops the sensor zones, and the room automations (absent from the default) read the resolved schedule too. Nothing else moves.',
   },
   {
     name: 'single-zone',

@@ -637,29 +637,21 @@ describe('staleness detection cannot be silently removed (QA NEW-6)', () => {
 describe('item 38: exact gate + ordered calls across the WHOLE matrix', () => {
   const gateFor = (eco: string | false | undefined, offPeak: boolean, steering: boolean, guard = false): string => {
     // Off-peak (item 7) compares the composed `mark` variable so a flip or an
-    // offset tune re-applies; steering (item 8) appends the override-timer
-    // stand-down term; everything else in the gate is unchanged.
+    // offset tune re-applies; everything else in the gate is unchanged.
     // 0.7.7: every config compares the composed `mark` variable, and the
     // gate refuses an unavailable/unknown thermostat (a skipped service call
     // must not be recorded as applied).
     const base = `{{ is_state(repeat.item.enabled, 'on') and blk is not none and states(repeat.item.climate) not in ['unavailable', 'unknown'] and mark != states(repeat.item.marker)`;
-    // Compound steering term (QA finding M5): the engine stands down only
-    // while an override runs ON A COOLING BLOCK - a scheduled transition to
-    // off/heat/heat_cool mid-override is reclaimed immediately - AND only
-    // while the thermostat is already cooling (0.7.7 review): steering never
-    // writes a mode, so an off->cool transition mid-override needs the engine
-    // to apply the block once.
-    const steer = steering
-      ? " and not (is_state(repeat.item.override_timer, 'active') and blk_mode == 'cool' and is_state(repeat.item.climate, 'cool'))"
-      : '';
+    // Room control adds no gate term: sensor zones leave the engine's loop.
+    void steering;
     // Item 44: the guard term, only when a zone has one. (Item 65's hold term
     // left with the marker's |op part in 0.7.12: off-peak installs no longer
     // add a gate term of their own.)
     void offPeak;
     const guardTerm = guard ? " and not (repeat.item.guard is defined and is_state(repeat.item.guard, 'on'))" : '';
-    if (eco === false) return `${base}${steer}${guardTerm} }}`;
+    if (eco === false) return `${base}${guardTerm} }}`;
     const preset = (typeof eco === 'string' ? eco : 'eco').replace(/['\\]/g, '');
-    return `${base} and state_attr(repeat.item.climate, 'preset_mode') != '${preset}'${steer}${guardTerm} }}`;
+    return `${base} and state_attr(repeat.item.climate, 'preset_mode') != '${preset}'${guardTerm} }}`;
   };
 
   const rows = [{ name: 'default', overrides: {} as Record<string, unknown> }, ...VARIANTS];
@@ -672,7 +664,7 @@ describe('item 38: exact gate + ordered calls across the WHOLE matrix', () => {
     );
 
     const pfx = input.prefix;
-    const guard = input.zones.some((z) => z.guard);
+    const guard = input.zones.some((z) => z.guard && !(input.features.steering && z.rooms?.length));
 
     it(`${v.name}: the skip gate is EXACTLY its expected string`, () => {
       const gate = zoneStep(payloads[`${pfx}_mzcs_engine`] as Node, 'Skip when zone disabled');
@@ -696,17 +688,24 @@ describe('item 38: exact gate + ordered calls across the WHOLE matrix', () => {
         expected[`${pfx}_mzcs_runtime_alert`] = ['persistent_notification.create -> (none)'];
       }
       if (input.features.steering) {
-        // Document order: the revert branch's marker clear, then per zone the
-        // daypart pilot's three writes, the kill-switch cancel, and the
-        // steering write.
-        expected[`${pfx}_mzcs_steering`] = [
-          'input_text.set_value -> {{ marker }}',
-          'input_select.select_option -> {{ repeat.item.select }}',
-          'input_number.set_value -> {{ repeat.item.target }}',
-          'timer.start -> {{ repeat.item.timer }}',
-          'timer.cancel -> {{ repeat.item.timer }}',
-          'climate.set_temperature -> {{ repeat.item.climate }}',
-        ];
+        // Document order: forget on switch-off; remember a stand-down; a block change (mode, hold,
+        // marker); the sensor period's room; a hand change (hold, thermostat);
+        // the state; then the write (range or single) and its confirmation.
+        for (const z of input.zones.filter((z) => z.rooms?.length)) {
+          expected[`${pfx}_mzcs_room_${z.slug}`] = [
+            'input_text.set_value -> {{ repeat.item.state }}',
+            'input_text.set_value -> {{ repeat.item.state }}',
+            'input_text.set_value -> {{ repeat.item.hold }}',
+            'input_text.set_value -> {{ repeat.item.marker }}',
+            'input_select.select_option -> {{ repeat.item.select }}',
+            'input_text.set_value -> {{ repeat.item.hold }}',
+            'input_select.select_option -> {{ repeat.item.select }}',
+            'input_text.set_value -> {{ repeat.item.state }}',
+            'climate.set_temperature -> {{ repeat.item.climate }}',
+            'climate.set_temperature -> {{ repeat.item.climate }}',
+            'input_text.set_value -> {{ repeat.item.state }}',
+          ];
+        }
       }
       if (input.features.fan_timer) {
         for (const z of input.zones) {

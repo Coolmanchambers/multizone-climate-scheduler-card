@@ -24,6 +24,8 @@ const KIND_BY_CLASS: Record<ZoneClass | GlobalClass | 'zone_schedule' | 'zone_ho
   fan_timer: 'helper',
   room_override_timer: 'helper',
   target_room_select: 'helper',
+  room_state: 'helper',
+  room_hold: 'helper',
   steer_target: 'helper',
   applied_block_marker: 'helper',
   zone_enabled: 'helper',

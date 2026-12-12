@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { canonicalInput, allPayloads, inventoryFor, VARIANTS, STEERING_ZONES } from './fixtures/canonical-config';
-import { engineAutomation, steeringAutomation, holidayResolutionStep, type ZoneRef } from '../src/lib/automation-payloads';
+import { engineAutomation, holidayResolutionStep, type ZoneRef } from '../src/lib/automation-payloads';
 import { parseEntityId, zoneHolidayScheduleId, zoneScheduleId, HOLIDAY_SUFFIX } from '../src/lib/naming';
 import {
   HOLIDAY_SOURCES,
@@ -297,35 +297,31 @@ describe('item 63: the engine resolves the schedule per zone on off-peak install
   });
 });
 
-describe('item 63: steering reads the SAME resolved schedule', () => {
+describe('item 63: room control reads the SAME resolved schedule', () => {
   const both = { zones: STEERING_ZONES, features: { steering: true, off_peak_entity: 'binary_sensor.off_peak_today' } };
+  const ROOM = 'climate_mzcs_room_zone_one';
 
-  it('without off-peak the steering automation is byte-identical to 0.7.9 (no resolution, inline id)', () => {
-    const st = allPayloads(canonicalInput({ zones: STEERING_ZONES, features: { steering: true } }))['climate_mzcs_steering'] as Node;
+  it('without off-peak there is no resolution step and no holiday id', () => {
+    const st = allPayloads(canonicalInput({ zones: STEERING_ZONES, features: { steering: true } }))[ROOM] as Node;
     expect(walk(st).find((n) => n.alias === RESOLVE_ALIAS)).toBeUndefined();
     expect(JSON.stringify(st)).not.toContain('holiday');
-    expect(steeringAutomation('climate', ZONES, SEASONS, 'eco', null)).toEqual(steeringAutomation('climate', ZONES, SEASONS, 'eco'));
   });
 
-  it('with off-peak the steer loop resolves first and reads blk_mode/blk_cool from `sched`', () => {
-    const st = allPayloads(canonicalInput(both))['climate_mzcs_steering'] as Node;
+  it('with off-peak it resolves first and reads the block from `sched`', () => {
+    const st = allPayloads(canonicalInput(both))[ROOM] as Node;
     const rep = walk(st).find((n) => n.repeat) as Node;
     const seq = (rep.repeat as Node).sequence as Node[];
     expect(seq[0]).toEqual(EXPECTED_RESOLVE);
-    const inputs = seq.find((s) => s.alias === "Resolve this zone's steering inputs") as Node;
-    expect((inputs.variables as Node).blk_mode).toBe("{{ state_attr(sched, 'mode') }}");
-    expect((inputs.variables as Node).blk_cool).toBe("{{ state_attr(sched, 'cool_temp') }}");
-    const rows = (rep.repeat as Node).for_each as Node[];
-    expect(rows.map((r) => r.holiday_source)).toEqual([
-      'input_select.climate_zone_one_holiday_source',
-      'input_select.climate_zone_two_holiday_source',
-    ]);
+    const read = seq.find((s) => s.alias === "Read this zone's active block") as Node;
+    expect((read.variables as Node).blk_mode).toBe("{{ state_attr(sched, 'mode') }}");
+    expect((read.variables as Node).blk_cool).toBe("{{ state_attr(sched, 'cool_temp') }}");
+    expect(((rep.repeat as Node).for_each as Node[])[0]!.holiday_source).toBe('input_select.climate_zone_one_holiday_source');
   });
 
-  it('the engine step and the steering step are the identical object', () => {
+  it('the engine step and the room step are the identical object', () => {
     const p = allPayloads(canonicalInput(both));
     const engStep = zoneSeq(p['climate_mzcs_engine'] as Node).find((s) => s.alias === RESOLVE_ALIAS);
-    const stStep = walk(p['climate_mzcs_steering'] as Node).find((n) => n.alias === RESOLVE_ALIAS);
+    const stStep = walk(p[ROOM] as Node).find((n) => n.alias === RESOLVE_ALIAS);
     expect(engStep).toEqual(stStep);
   });
 

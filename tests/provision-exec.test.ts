@@ -10,6 +10,7 @@ import {
   parseSignature,
   contentHash,
   type ZoneRef,
+  roomAutomation,
 } from '../src/lib/automation-payloads';
 import { buildDesired, plan } from '../src/lib/provisioning';
 import { resolveEcoPreset } from '../src/types';
@@ -1603,5 +1604,351 @@ describe('backlog 55: the executor writes the text cap from the spec', () => {
     const upd = calls.find((c) => c.key === 'input_text/update')!;
     expect(upd.data?.max).toBe(255);
     expect(upd.data?.name).toBe('Climate Upstairs applied block');
+  });
+});
+
+// Review H1: the room writer must never exist beside the old writers.
+describe('room control: the old writers are retired before the new one exists', () => {
+  const signedAs = (body: Record<string, unknown>) => {
+    const plain = { ...body, description: 'x' };
+    return { ...plain, description: `x [mzcs-sig:${contentHash(plain)}]` };
+  };
+  const roomCtx = (log: string[]): ExecContext => ({
+    ...ctx(log),
+    steering: true,
+    zones: [{ ...ZONES[0]!, rooms: [{ label: 'Room A', entity: 'sensor.room_a_temperature' }] }, ZONES[1]!],
+  });
+  const ENGINE = 'climate_mzcs_engine';
+  const LEGACY = 'climate_mzcs_steering';
+  const ROOM = 'climate_mzcs_room_upstairs';
+  const migration = (): Plan => {
+    const p = emptyPlan();
+    p.create.push(create(`automation:${ROOM}`, 'automation'));
+    p.update.push({ op: 'update', id: `automation:${ENGINE}`, kind: 'automation', spec: {}, from: {} });
+    p.delete.push({ op: 'delete', id: `automation:${LEGACY}`, kind: 'automation' });
+    return p;
+  };
+  const writes = (calls: Call[]) =>
+    calls.filter((c) => /^(POST|DELETE) config\/automation/.test(c.key)).map((c) => c.key.replace('config/automation/config/', ''));
+  const seeded = (edit: string[] = [], failOn?: (c: Call) => boolean) => {
+    const f = fakeHass(failOn);
+    for (const uid of [ENGINE, LEGACY]) {
+      const body = signedAs({ id: uid, alias: uid, triggers: [], actions: [] });
+      f.autos.set(uid, edit.includes(uid) ? { ...body, actions: [{ delay: 1 }] } : body);
+    }
+    return f;
+  };
+
+  it('updates the engine and deletes the old steering automation first', async () => {
+    const { hass, calls } = seeded();
+    const res = await executePlan(hass, migration(), roomCtx([]));
+    expect(res.ok).toBe(true);
+    expect(writes(calls)).toEqual([`POST ${ENGINE}`, `DELETE ${LEGACY}`, `POST ${ROOM}`]);
+    expect([res.created, res.updated, res.deleted]).toEqual([1, 1, 1]);
+  });
+
+  for (const uid of [ENGINE, LEGACY]) {
+    it(`changes nothing when ${uid} was customized`, async () => {
+      const { hass, calls } = seeded([uid]);
+      const log: string[] = [];
+      const res = await executePlan(hass, migration(), roomCtx(log));
+      expect(res.ok).toBe(false);
+      expect(writes(calls)).toEqual([]);
+      expect(log.join('\n')).toContain('REFUSED');
+    });
+  }
+
+  it('creates no room automation when the engine cannot be updated', async () => {
+    const { hass, calls } = seeded([], (c) => c.key === `POST config/automation/config/${ENGINE}`);
+    const res = await executePlan(hass, migration(), roomCtx([]));
+    expect(res.ok).toBe(false);
+    expect(writes(calls)).not.toContain(`POST ${ROOM}`);
+  });
+
+  // Review 2, H1: an old engine without its label is planned for ADOPTION, not update.
+  for (const bucket of ['adopt', 'noop'] as const) {
+    it(`rewrites a stale engine that the plan only lists as ${bucket}`, async () => {
+      const { hass, calls } = seeded();
+      const p = migration();
+      p.update = [];
+      p[bucket].push({ op: bucket, id: `automation:${ENGINE}`, kind: 'automation', spec: {} } as never);
+      const res = await executePlan(hass, p, roomCtx([]));
+      expect(res.ok).toBe(true);
+      expect(writes(calls)).toEqual([`POST ${ENGINE}`, `DELETE ${LEGACY}`, `POST ${ROOM}`]);
+    });
+  }
+
+  // Review 2: a failed room create left the zone with neither writer.
+  it('puts the previous engine back when a room automation cannot be created', async () => {
+    const { hass, autos } = seeded([], (c) => c.key === `POST config/automation/config/${ROOM}`);
+    const before = autos.get(ENGINE);
+    const log: string[] = [];
+    const res = await executePlan(hass, migration(), roomCtx(log));
+    expect(res.ok).toBe(false);
+    expect(autos.get(ENGINE)).toEqual(before);
+    expect(autos.has(ROOM)).toBe(false);
+    expect(res.updated).toBe(0);
+    expect(log.join('\n')).toContain(`RESTORED ${ENGINE}`);
+    expect(log.join('\n')).toContain(`snapshot before restore ${ENGINE}: {`);
+  });
+
+  it('removes a room automation that was created before restoring the engine', async () => {
+    const SECOND = 'climate_mzcs_room_downstairs';
+    const { hass, autos, calls } = seeded([], (c) => c.key === `POST config/automation/config/${SECOND}`);
+    const c = roomCtx([]);
+    c.zones = c.zones.map((z) => ({ ...z, rooms: [{ label: 'Room A', entity: 'sensor.room_a_temperature' }] }));
+    const p = migration();
+    p.create.push(create(`automation:${SECOND}`, 'automation'));
+    expect((await executePlan(hass, p, c)).ok).toBe(false);
+    expect(autos.has(ROOM)).toBe(false);
+    expect(writes(calls).slice(-2)).toEqual([`DELETE ${ROOM}`, `POST ${ENGINE}`]);
+  });
+
+  it('changes nothing when a room automation already exists customized', async () => {
+    const { hass, autos, calls } = seeded();
+    autos.set(ROOM, { id: ROOM, alias: ROOM, triggers: [], actions: [] });
+    expect((await executePlan(hass, migration(), roomCtx([]))).ok).toBe(false);
+    expect(writes(calls)).toEqual([]);
+  });
+
+  // Review 3, H1: the room automation is already registered, so nothing is created.
+  for (const bucket of ['adopt', 'noop'] as const) {
+    it(`rewrites a stale engine when a room automation is already there (${bucket})`, async () => {
+      const { hass, calls } = seeded();
+      const p = migration();
+      p.create = [];
+      p.update = [];
+      p[bucket].push({ op: bucket, id: `automation:${ROOM}`, kind: 'automation', spec: {} } as never);
+      expect((await executePlan(hass, p, roomCtx([]))).ok).toBe(true);
+      expect(writes(calls)).toEqual([`POST ${ENGINE}`, `DELETE ${LEGACY}`]);
+    });
+  }
+
+  // Review 3 follow-up: two writers are never allowed, created now or not.
+  const handEdited = (climate: string) => {
+    const f = seeded();
+    const body = f.autos.get(ENGINE)!;
+    f.autos.set(ENGINE, { ...body, actions: [{ action: 'climate.set_temperature', target: { entity_id: climate } }] });
+    const p = migration();
+    p.create = [];
+    p.update = [];
+    p.delete = [];
+    p.noop.push({ op: 'noop', id: `automation:${ROOM}`, kind: 'automation' } as never);
+    f.autos.delete(LEGACY);
+    return { ...f, p };
+  };
+
+  it('refuses a hand-edited engine that still writes a room zone, with nothing new to create', async () => {
+    const { hass, calls, p } = handEdited('climate.upstairs');
+    const log: string[] = [];
+    expect((await executePlan(hass, p, roomCtx(log))).ok).toBe(false);
+    expect(writes(calls)).toEqual([]);
+    expect(log.join('\n')).toContain('REFUSED');
+  });
+
+  // Review 4: it can drive a thermostat by area or label, which no id match sees.
+  it('refuses a hand-edited engine even when it names no room thermostat', async () => {
+    const { hass, calls, p } = handEdited('climate.elsewhere');
+    expect((await executePlan(hass, p, roomCtx([]))).ok).toBe(false);
+    expect(writes(calls)).toEqual([]);
+  });
+
+  // Review 4, NEW-1: the engine was rewritten on the adopt/noop path with no snapshot.
+  it('snapshots and restores the engine when nothing new is created', async () => {
+    const { hass, autos } = seeded([], (c) => c.key === `DELETE config/automation/config/${LEGACY}`);
+    const before = autos.get(ENGINE);
+    const p = migration();
+    p.create = [];
+    p.update = [];
+    p.noop.push({ op: 'noop', id: `automation:${ROOM}`, kind: 'automation' } as never);
+    const log: string[] = [];
+    expect((await executePlan(hass, p, roomCtx(log))).ok).toBe(false);
+    expect(autos.get(ENGINE)).toEqual(before);
+    expect(log.join('\n')).toContain(`snapshot ${ENGINE}`);
+  });
+
+  // Review 5: the reverse handover. The engine took a zone back before its room writer was gone.
+  for (const [how, steering] of [['steering is turned off', false], ['a zone loses its room sensors', true]] as const) {
+    const removal = (): Plan => {
+      const p = migration();
+      p.create = [];
+      p.delete = [{ op: 'delete', id: `automation:${ROOM}`, kind: 'automation' }];
+      return p;
+    };
+    const after = (log: string[]): ExecContext => ({ ...ctx(log), steering, zones: steering ? [ZONES[0]!, ZONES[1]!] : roomCtx([]).zones });
+    const withRoom = (failOn?: (c: Call) => boolean) => {
+      const f = seeded([], failOn);
+      f.autos.set(ROOM, signedAs({ id: ROOM, alias: ROOM, triggers: [], actions: [] }));
+      return f;
+    };
+
+    it(`deletes the room automation before the engine takes the zone back when ${how}`, async () => {
+      const { hass, autos, calls } = withRoom();
+      expect((await executePlan(hass, removal(), after([]))).ok).toBe(true);
+      expect(writes(calls)).toEqual([`DELETE ${ROOM}`, `POST ${ENGINE}`]);
+      expect(JSON.stringify(autos.get(ENGINE))).toContain('"climate.upstairs"');
+    });
+
+    it(`keeps the engine off the zone when that delete fails as ${how}`, async () => {
+      const { hass, autos } = withRoom((c) => c.key === `DELETE config/automation/config/${ROOM}`);
+      const log: string[] = [];
+      expect((await executePlan(hass, removal(), after(log))).ok).toBe(false);
+      expect(autos.has(ROOM)).toBe(true);
+      expect(JSON.stringify(autos.get(ENGINE))).not.toContain('"climate.upstairs"');
+      expect(JSON.stringify(autos.get(ENGINE))).toContain('"climate.downstairs"');
+      expect(log.join('\n')).toContain('LEFTOVER ROOM AUTOMATIONS for upstairs');
+    });
+  }
+
+  // A leftover room automation keeps what it reads, so it never runs half-wired.
+  const HELPERS = [
+    'input_text.climate_upstairs_room_state',
+    'input_text.climate_upstairs_room_hold',
+    'input_select.climate_upstairs_target_room',
+    ...roomCtx([]).seasons.flatMap((s) => [`schedule.climate_upstairs_${s.key}`, `schedule.climate_upstairs_${s.key}_holiday`]),
+  ];
+  // The real config: what is kept is what the writer reads.
+  const writer = () => {
+    const c = roomCtx([]);
+    return roomAutomation(c.prefix, c.zones[0]!, c.seasons, 'eco', 'input_boolean.off_peak_day');
+  };
+  for (const [how, edit, failDelete] of [['the delete fails', false, true], ['it was customized', true, false], ['', false, false]] as const) {
+    const name = how ? `keeps the room helpers when ${how}` : 'deletes the room helpers once the room automation is gone';
+    it(name, async () => {
+      const { hass, autos, calls } = seeded([], (c) => failDelete && c.key === `DELETE config/automation/config/${ROOM}`);
+      const body = writer();
+      autos.set(ROOM, edit ? { ...body, mode: 'single' } : body);
+      // A teardown-shaped plan, helpers listed FIRST.
+      const p = emptyPlan();
+      for (const id of HELPERS) p.delete.push({ op: 'delete', id, kind: id.startsWith('schedule.') ? 'schedule' : 'helper' });
+      p.delete.push({ op: 'delete', id: `automation:${ROOM}`, kind: 'automation' });
+      const log: string[] = [];
+      await executePlan(hass, p, roomCtx(log));
+      const deleted = calls.filter((c) => /^(input_text|input_select|schedule)\/delete$/.test(c.key)).length;
+      expect(deleted).toBe(how ? 0 : HELPERS.length);
+      if (how) expect(log.join('\n')).toContain(`KEEP ${HELPERS[0]} - its room automation still exists`);
+    });
+  }
+
+  // Review 6: neither listed nor registered, so only a config read can find it.
+  // Review 6: a plain install must never lose a zone to a failed room-automation read.
+  const plainUpdate = (): Plan => {
+    const p = migration();
+    p.create = [];
+    p.delete = [];
+    return p;
+  };
+  const probe = `GET config/automation/config/${ROOM}`;
+
+  it('refuses before any write when a room automation cannot be read', async () => {
+    const { hass, calls } = seeded([], (c) => c.key === probe);
+    const log: string[] = [];
+    expect((await executePlan(hass, plainUpdate(), ctx(log))).ok).toBe(false);
+    expect(calls.map((c) => c.key)).toEqual([probe]);
+    expect(log.join('\n')).toContain(`REFUSED: ${ROOM} could not be read`);
+  });
+
+  it('does not read a zone again once preflight found no room automation', async () => {
+    let reads = 0;
+    const { hass, autos } = seeded([], (c) => c.key === probe && ++reads > 1);
+    expect((await executePlan(hass, plainUpdate(), ctx([]))).ok).toBe(true);
+    expect(JSON.stringify(autos.get(ENGINE))).toContain('"climate.upstairs"');
+  });
+
+  it('keeps the engine off a zone whose room automation is only a stored config', async () => {
+    const { hass, autos } = seeded();
+    autos.set(ROOM, writer());
+    const p = migration();
+    p.create = [];
+    p.delete = [];
+    expect((await executePlan(hass, p, { ...roomCtx([]), steering: false })).ok).toBe(false);
+    expect(JSON.stringify(autos.get(ENGINE))).not.toContain('"climate.upstairs"');
+  });
+
+  it('reports failure when the engine update does not land', async () => {
+    const { hass } = seeded([], (c) => c.key === `POST config/automation/config/${ENGINE}`);
+    const p = migration();
+    p.create = [];
+    p.delete = [];
+    expect((await executePlan(hass, p, { ...roomCtx([]), steering: false })).ok).toBe(false);
+  });
+
+  it('keeps the engine off a zone whose room automation the plan does not list', async () => {
+    const { hass, autos } = seeded();
+    autos.set(ROOM, { id: ROOM, alias: ROOM, triggers: [], actions: [] });
+    hass.states['automation.room_writer'] = { entity_id: 'automation.room_writer', state: 'on', attributes: { id: ROOM } } as never;
+    const p = migration();
+    p.create = [];
+    p.delete = [];
+    await executePlan(hass, p, { ...roomCtx([]), steering: false });
+    expect(JSON.stringify(autos.get(ENGINE))).not.toContain('"climate.upstairs"');
+  });
+
+  it('logs that there was no engine before writing one', async () => {
+    const { hass, autos } = seeded();
+    autos.delete(ENGINE);
+    const log: string[] = [];
+    await executePlan(hass, migration(), roomCtx(log));
+    expect(log.join('\n')).toContain(`snapshot ${ENGINE}: no engine before`);
+  });
+
+  it('restores the engine when its own write lands and then reports failure', async () => {
+    const { hass, autos } = seeded();
+    const before = autos.get(ENGINE);
+    const real = hass.callApi!;
+    let failed = false;
+    hass.callApi = async (method, path, data) => {
+      const out = await real(method, path, data);
+      if (!failed && method === 'POST' && path.endsWith(ENGINE)) {
+        failed = true;
+        throw new Error('timed out');
+      }
+      return out;
+    };
+    expect((await executePlan(hass, migration(), roomCtx([]))).ok).toBe(false);
+    expect(autos.get(ENGINE)).toEqual(before);
+    expect(autos.has(ROOM)).toBe(false);
+  });
+
+  it('covers only the zones whose room automation is gone when a removal fails', async () => {
+    const SECOND = 'climate_mzcs_room_downstairs';
+    const { hass, autos } = seeded([], (c) => c.key === `POST config/automation/config/${SECOND}` || c.key === `DELETE config/automation/config/${ROOM}`);
+    const before = autos.get(ENGINE);
+    const log: string[] = [];
+    const c = roomCtx(log);
+    c.zones = c.zones.map((z) => ({ ...z, rooms: [{ label: 'Room A', entity: 'sensor.room_a_temperature' }] }));
+    const p = migration();
+    p.create.push(create(`automation:${SECOND}`, 'automation'));
+    expect((await executePlan(hass, p, c)).ok).toBe(false);
+    // Review 4: the old engine would have been a second writer for the leftover zone.
+    expect(autos.get(ENGINE)).not.toEqual(before);
+    const engine = JSON.stringify(autos.get(ENGINE));
+    expect(engine).not.toContain('"climate.upstairs"');
+    expect(engine).toContain('"climate.downstairs"');
+    expect(log.join('\n')).toContain(`ROLLBACK FAILED for ${ROOM}`);
+    expect(log.join('\n')).toContain('LEFTOVER ROOM AUTOMATIONS for upstairs');
+  });
+
+  it('never deletes a room automation that existed before this Apply', async () => {
+    const SECOND = 'climate_mzcs_room_downstairs';
+    const { hass, autos, calls } = seeded([], (c) => c.key === `POST config/automation/config/${SECOND}`);
+    const body = { id: ROOM, alias: ROOM, triggers: [], actions: [], description: 'x' };
+    autos.set(ROOM, { ...body, description: `x [mzcs-sig:${contentHash(body)}]` });
+    const c = roomCtx([]);
+    c.zones = c.zones.map((z) => ({ ...z, rooms: [{ label: 'Room A', entity: 'sensor.room_a_temperature' }] }));
+    const p = migration();
+    p.create.push(create(`automation:${SECOND}`, 'automation'));
+    expect((await executePlan(hass, p, c)).ok).toBe(false);
+    expect(autos.has(ROOM)).toBe(true);
+    expect(writes(calls)).not.toContain(`DELETE ${ROOM}`);
+    expect(JSON.stringify(autos.get(ENGINE))).not.toContain('"climate.upstairs"');
+  });
+
+  it('refuses when the old automation exists but the plan would leave it', async () => {
+    const { hass, calls } = seeded();
+    const p = migration();
+    p.delete = [];
+    expect((await executePlan(hass, p, roomCtx([]))).ok).toBe(false);
+    expect(writes(calls)).toEqual([]);
   });
 });

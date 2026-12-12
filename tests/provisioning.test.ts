@@ -124,24 +124,26 @@ describe('buildDesired inventory (CONTRACT §5)', () => {
     expect(p.delete.map((a) => a.id)).toContain('input_boolean.climate_owners_office_enabled');
   });
 
-  it('steering feature adds its helpers AND the steering automation (generator landed in 0.7.5)', () => {
+  it('steering feature adds its helpers AND a room automation per zone with sensors', () => {
     const input = baseInput();
+    input.zones[0]!.rooms = [{ label: 'Room A', entity: 'sensor.room_a_temperature' }];
     input.features.steering = true;
     const d = buildDesired(input);
     expect(d.some((x) => x.id === 'input_select.climate_upstairs_target_room')).toBe(true);
     expect(d.some((x) => x.id === 'schedule.climate_upstairs_sensor_schedule')).toBe(true);
-    expect(d.some((x) => x.id === 'input_number.climate_upstairs_steer_target')).toBe(true);
-    expect(d.some((x) => x.id === 'input_number.climate_override_minutes')).toBe(true);
+    expect(d.some((x) => x.id === 'input_text.climate_upstairs_room_state')).toBe(true);
+    expect(d.some((x) => x.id === 'input_text.climate_upstairs_room_hold')).toBe(true);
+    expect(d.filter((x) => x.id.startsWith('automation:climate_mzcs_room_'))).toHaveLength(1);
     // The A2-5 rule still holds in its real form: desiring an automation
     // requires a generator that signs it. One exists now, so it is desired -
     // WITH a real signature, never the revision fallback.
-    const auto = d.find((x) => x.id === 'automation:climate_mzcs_steering');
+    const auto = d.find((x) => x.id === 'automation:climate_mzcs_room_upstairs');
     expect(auto).toBeDefined();
     expect(String((auto!.spec as Record<string, unknown>).sig)).toMatch(/^[0-9a-f]{8}$/);
   });
 
   it('steering stays out of the desired set when the feature is off (A2-5, the half that protects everyone)', () => {
-    expect(buildDesired(baseInput()).some((x) => x.id === 'automation:climate_mzcs_steering')).toBe(false);
+    expect(buildDesired(baseInput()).some((x) => x.id.startsWith('automation:climate_mzcs_room_'))).toBe(false);
   });
 
   it('recommender deferred; learning automation always present', () => {

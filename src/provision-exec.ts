@@ -22,7 +22,7 @@ import {
   learningAutomation,
   watchdogAutomation,
   runtimeAlertAutomation,
-  steeringAutomation,
+  roomAutomation,
   parseSignature,
   contentHash,
   seasonMapExpr,
@@ -551,15 +551,20 @@ function automationPayload(uid: string, ctx: ExecContext): Record<string, unknow
       ctx.offPeakEntity ?? null,
       ctx.steering ?? false,
     );
-  if (uid === `${p}_mzcs_steering`)
-    return steeringAutomation(
-      p,
-      ctx.zones,
-      ctx.seasons,
-      ctx.ecoPreset === undefined ? 'eco' : ctx.ecoPreset,
-      ctx.offPeakEntity ?? null,
-      ctx.units ?? 'F',
-    );
+  const roomMatch = uid.match(new RegExp(`^${p}_mzcs_room_(.+)$`));
+  if (roomMatch) {
+    const zone = ctx.zones.find((z) => z.slug === roomMatch[1]);
+    return zone?.rooms?.length
+      ? roomAutomation(
+          p,
+          zone,
+          ctx.seasons,
+          ctx.ecoPreset === undefined ? 'eco' : ctx.ecoPreset,
+          ctx.offPeakEntity ?? null,
+          ctx.units ?? 'F',
+        )
+      : null;
+  }
   if (uid === `${p}_mzcs_watchdog`) return watchdogAutomation(p);
   if (uid === `${p}_mzcs_runtime_learning`) return learningAutomation(p, ctx.zones, ctx.units ?? 'F');
   if (uid === `${p}_mzcs_runtime_alert`) return runtimeAlertAutomation(p, ctx.zones);
@@ -618,13 +623,15 @@ async function createOne(
       ctx.log(`KEEP ${a.id} - exists in storage but is customized/unsigned; not overwritten`);
       return null;
     }
+    // Joins the rollback list BEFORE the write: it can land and still report failure.
+    register({ kind: 'automation', automationId: uid, registered: true });
     await hass.callApi!('POST', `config/automation/config/${uid}`, payload);
     // Label the automation ENTITY (managed = mzcs label, same as every other
     // kind), resolved through the registry by unique id - the executor's hass
     // snapshot predates the create, and the alias-derived id may belong to a
     // bystander.
     await labelAutomation(hass, uid, String(payload.alias), ctx);
-    return { kind: 'automation', automationId: uid };
+    return { kind: 'automation', automationId: uid, registered: true };
   }
   const { domain, objectId } = splitId(a.id);
   if (['timer', 'input_text', 'input_select', 'input_number', 'input_boolean', 'schedule'].includes(domain)) {
@@ -784,6 +791,8 @@ async function rollback(hass: HassLike, created: CreatedRecord[], ctx: ExecConte
       }
       ctx.log(`Rolled back ${rec.itemId ?? rec.automationId ?? rec.entryId}`);
     } catch {
+      // A create that never landed has nothing to remove.
+      if (rec.kind === 'automation' && (await liveAutomation(hass, rec.automationId!).catch(() => undefined)) === null) continue;
       ctx.log(`ROLLBACK FAILED for ${rec.itemId ?? rec.automationId ?? rec.entryId} - remove manually`);
     }
   }
@@ -838,11 +847,199 @@ export interface ExecResult {
   ok: boolean;
 }
 
+/** A live automation config; null only on a real "not found". */
+async function liveAutomation(hass: HassLike, uid: string): Promise<Record<string, unknown> | null> {
+  try {
+    return (await hass.callApi!('GET', `config/automation/config/${uid}`)) as Record<string, unknown>;
+  } catch (e) {
+    if (isNotFound(e)) return null;
+    throw e;
+  }
+}
+
+/** `ctx` with the engine kept off these zones: their room automations still exist. */
+function engineWithout(ctx: ExecContext, left: string[]): ExecContext {
+  const zones = ctx.zones.map((z) => {
+    if (left.includes(z.slug)) return { ...z, rooms: z.rooms?.length ? z.rooms : [{ label: '', entity: '' }] };
+    return ctx.steering ? z : { ...z, rooms: undefined };
+  });
+  return { ...ctx, steering: true, zones };
+}
+
+/** Why the old writers cannot be retired, or null when they can. */
+async function oldWriterBlocker(hass: HassLike, plan: Plan, rooms: string[], ctx: ExecContext): Promise<string | null> {
+  for (const [uid, retiring] of [
+    [`${ctx.prefix}_mzcs_engine`, false],
+    [`${ctx.prefix}_mzcs_steering`, true],
+    ...rooms.map((r) => [r, false] as const),
+  ] as const) {
+    let cfg: Record<string, unknown> | null;
+    try {
+      cfg = await liveAutomation(hass, uid);
+    } catch (e) {
+      return `${uid} could not be read (${errText(e)})`;
+    }
+    if (!cfg) continue;
+    const stored = parseSignature(cfg.description);
+    // A hand-edited automation may drive a thermostat by area or label: no way to rule it out.
+    if (!(stored && contentHash(cfg) === stored)) return `${uid} was customized and may write a thermostat that room control writes; restore or delete it, then run Apply again`;
+    if (retiring && !plan.delete.some((a) => a.id === `automation:${uid}`)) return `${uid} still exists and this plan does not remove it`;
+  }
+  return null;
+}
+
 export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext): Promise<ExecResult> {
   const result: ExecResult = { created: 0, adopted: 0, updated: 0, deleted: 0, skipped: 0, ok: true };
   const createdRecords: CreatedRecord[] = [];
+  // Room control: the engine as it was, put back if the room automations fail.
+  let engineBefore: Record<string, unknown> | null = null;
+  let rooms: string[] = [];
+  const engineUid = `${ctx.prefix}_mzcs_engine`;
+  let engineCounted = false;
+  const restoreEngine = async (): Promise<void> => {
+    if (!engineBefore) return;
+    try {
+      // Never cover a thermostat whose room automation still exists.
+      const left: string[] = [];
+      for (const z of ctx.zones)
+        if (z.rooms?.length && (await liveAutomation(hass, `${ctx.prefix}_mzcs_room_${z.slug}`).catch(() => true))) left.push(z.slug);
+      const now = await liveAutomation(hass, engineUid).catch(() => 'unreadable');
+      ctx.log(`snapshot before restore ${engineUid}: ${JSON.stringify(now)}`);
+      const body = left.length ? automationPayload(engineUid, engineWithout({ ...ctx, steering: false }, left))! : engineBefore;
+      await hass.callApi!('POST', `config/automation/config/${engineUid}`, body);
+      if (left.length) {
+        ctx.log(
+          `LEFTOVER ROOM AUTOMATIONS for ${left.join(', ')}: they still exist, so ${engineUid} does NOT schedule those zones. ` +
+            `It schedules the others. Run Apply again, or delete those automations.`,
+        );
+      } else {
+        if (engineCounted) result.updated--;
+        ctx.log(`RESTORED ${engineUid} to its previous config; it schedules these zones again. Run Apply again to retry room control.`);
+      }
+    } catch (e) {
+      ctx.log(
+        `RESTORE FAILED for ${engineUid} (${errText(e)}): check it, or zones with room sensors may have NO scheduled writes. ` +
+          `Previous config: ${JSON.stringify(engineBefore)}`,
+      );
+    }
+  };
   let phase = 'create';
+  const isRoom = (a: PlanAction): boolean => a.id.startsWith(`automation:${ctx.prefix}_mzcs_room_`);
+  const uidOf = (slug: string): string => `${ctx.prefix}_mzcs_room_${slug}`;
+  rooms = plan.create.filter(isRoom).map((a) => a.id.slice('automation:'.length));
+  // Any room writer that will exist after this Apply, new or already registered.
+  const roomSide = rooms.length > 0 || [...plan.adopt, ...plan.update, ...plan.noop].some(isRoom);
+  const writesEngine = [...plan.create, ...plan.update].some((a) => a.id === `automation:${engineUid}`);
+  const handsOver = roomSide || writesEngine || plan.delete.some((a) => !isRoom(a));
+  // Preflight, before ANY write: which zones have a room automation. Guessing on a
+  // failed read would leave a zone with two writers, or with none.
+  const writers = new Map<string, Record<string, unknown>>();
+  for (const z of handsOver ? ctx.zones : []) {
+    try {
+      const cfg = await liveAutomation(hass, uidOf(z.slug));
+      if (cfg) writers.set(z.slug, cfg);
+    } catch (e) {
+      ctx.log(`REFUSED: ${uidOf(z.slug)} could not be read (${errText(e)}), so it is unknown who writes that thermostat. Nothing was changed; run Apply again.`);
+      return { ...result, ok: false };
+    }
+  }
   await ensureLabel(hass, ctx);
+  // Room control: a zone must never have two writers, not even during Apply.
+  // The engine and the old steering automation are moved out of the way BEFORE
+  // any room automation exists; if that cannot be done, nothing is created.
+  const refuse = async (why: string): Promise<ExecResult> => {
+    ctx.log(`REFUSED: ${why}. Two writers on one thermostat are never allowed; no room-control automation was created.`);
+    await restoreEngine();
+    return { ...result, ok: false };
+  };
+  if (roomSide) {
+    const blocker = await oldWriterBlocker(hass, plan, rooms, ctx);
+    if (blocker) return refuse(blocker);
+  }
+  // The same rule in reverse: a room automation goes first. Until it is confirmed
+  // gone it keeps its zone (the engine stays off it) and its helpers.
+  if (handsOver) {
+    const slugs = new Set([
+      ...plan.delete.filter(isRoom).map((a) => a.id.slice(`automation:${uidOf('')}`.length)),
+      // Also the unlisted and unregistered ones preflight found.
+      ...[...writers.keys()].filter((slug) => !(ctx.steering && ctx.zones.find((z) => z.slug === slug)?.rooms?.length)),
+    ]);
+    const left: string[] = [];
+    // What the survivors read; `blind` when one cannot be read.
+    let reads = '';
+    let blind = false;
+    for (const slug of slugs) {
+      let cfg: Record<string, unknown> | null | undefined = writers.get(slug);
+      const gone = plan.delete.filter((a) => a.id === `automation:${uidOf(slug)}`);
+      if (gone.length) {
+        const r = await executePlan(hass, { create: [], adopt: [], update: [], delete: gone, noop: [] }, ctx);
+        result.deleted += r.deleted;
+        result.skipped += r.skipped;
+        result.ok &&= r.ok;
+        plan = { ...plan, delete: plan.delete.filter((a) => !gone.includes(a)) };
+        cfg = await liveAutomation(hass, uidOf(slug)).catch(() => undefined);
+      }
+      if (cfg === null) continue; // confirmed gone
+      left.push(slug);
+      if (cfg) reads += JSON.stringify(cfg);
+      else blind = true;
+    }
+    if (left.length) {
+      // Every helper and schedule a survivor reads stays; all of them if one cannot be read.
+      const kept = plan.delete.filter((a) => !a.id.startsWith('automation:') && (blind || new RegExp(`${a.id}(?![a-z0-9_])`).test(reads)));
+      for (const a of kept) ctx.log(`KEEP ${a.id} - its room automation still exists`);
+      result.skipped += kept.length;
+      plan = { ...plan, delete: plan.delete.filter((a) => !kept.includes(a)) };
+      ctx.log(`LEFTOVER ROOM AUTOMATIONS for ${left.join(', ')}: the engine does NOT schedule those zones. Delete them, then run Apply again.`);
+      ctx = engineWithout(ctx, left);
+      result.ok = false;
+    }
+  }
+  if (roomSide) {
+    const engine = `automation:${engineUid}`;
+    const legacy = `automation:${ctx.prefix}_mzcs_steering`;
+    // Whatever bucket the plan put the engine in (update, adopt, noop), the LIVE
+    // one must be the current generation, which leaves these zones out.
+    try {
+      const payload = automationPayload(engineUid, ctx)!;
+      const live = await liveAutomation(hass, engineUid);
+      if (!live || parseSignature(live.description) !== parseSignature(payload.description)) {
+        // Recorded BEFORE the write: it can land and still report failure.
+        if (!live) {
+          ctx.log(`snapshot ${engineUid}: no engine before`);
+          createdRecords.push({ kind: 'automation', automationId: engineUid });
+        } else {
+          engineBefore = live;
+          ctx.log(`snapshot ${engineUid}: ${JSON.stringify(live)}`);
+        }
+        await hass.callApi!('POST', `config/automation/config/${engineUid}`, payload);
+        if (live) {
+          engineCounted = true;
+          result.updated++;
+          ctx.log(`Regenerated ${engine} (room-control zones move to their own automations)`);
+        } else {
+          await labelAutomation(hass, engineUid, String(payload.alias), ctx);
+          result.created++;
+          ctx.log(`Created ${engine}`);
+        }
+      }
+    } catch (e) {
+      return refuse(`${engineUid} could not be updated (${errText(e)})`);
+    }
+    const first: Plan = { create: [], adopt: [], update: [], delete: plan.delete.filter((a) => a.id === legacy), noop: [] };
+    if (first.delete.length) {
+      const r = await executePlan(hass, first, ctx);
+      result.deleted += r.deleted;
+      result.skipped += r.skipped;
+      if (!r.ok || r.deleted !== first.delete.length) return refuse('the old steering automation could not be removed');
+    }
+    plan = {
+      ...plan,
+      create: plan.create.filter((a) => a.id !== engine),
+      update: plan.update.filter((a) => a.id !== engine),
+      delete: plan.delete.filter((a) => a.id !== legacy),
+    };
+  }
   try {
     for (const a of plan.create) {
       const rec = await createOne(hass, a, ctx, (r) => createdRecords.push(r));
@@ -851,6 +1048,8 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext):
         result.created++;
         ctx.log(`Created ${a.id}`);
         if (!a.id.startsWith('automation:')) await labelEntity(hass, a.id);
+      } else if (rooms.includes(a.id.slice('automation:'.length))) {
+        throw new Error(`${a.id} was not created`);
       } else {
         result.skipped++;
       }
@@ -893,10 +1092,12 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext):
           result.skipped++;
           ctx.log(`KEEP ${a.id} - no generator for this automation`);
         } else {
+          let posting = false;
           try {
             const existing = (await hass.callApi('GET', `config/automation/config/${uid}`)) as Record<string, unknown>;
             const stored = parseSignature(existing?.description);
             if (stored && contentHash(existing) === stored) {
+              posting = true;
               await hass.callApi('POST', `config/automation/config/${uid}`, payload);
               result.updated++;
               ctx.log(`Regenerated ${a.id} (config changed; automation was untouched)`);
@@ -906,7 +1107,8 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext):
             }
           } catch {
             result.skipped++;
-            ctx.log(`KEEP ${a.id} - could not read its config to verify`);
+            if (posting && uid === engineUid) result.ok = false;
+            ctx.log(`KEEP ${a.id} - could not read or write its config`);
           }
         }
       } else if ((a.kind === 'template_sensor' || a.kind === 'stats_sensor') && hass.callWS) {
@@ -1099,6 +1301,7 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext):
         `Already-applied updates/deletes from this run are NOT reverted; see the log above for what landed.`,
     );
     await rollback(hass, createdRecords, ctx);
+    await restoreEngine();
   }
   return result;
 }

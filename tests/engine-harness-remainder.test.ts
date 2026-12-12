@@ -92,15 +92,15 @@ describe('item 38: every repeat.for_each carries EXACTLY the rows the naming con
     it(`${r.name}: the engine loops over every configured zone with its own marker, switch and thermostat`, () => {
       const rows = forEachOf(`${p}_mzcs_engine`);
       expect(rows).toHaveLength(1);
+      const owned = input.features.steering ? refs.filter((z) => !z.rooms?.length) : refs;
       expect(rows[0]).toEqual(
-        refs.map((z) => ({
+        owned.map((z) => ({
           zone: z.slug,
           climate: z.climate,
           marker: zoneEntityId('applied_block_marker', p, z.slug),
           enabled: zoneEntityId('zone_enabled', p, z.slug),
           // Item 63: off-peak installs carry the zone's holiday-source select.
           ...(input.features.off_peak_entity ? { holiday_source: zoneEntityId('holiday_source', p, z.slug) } : {}),
-          ...(input.features.steering ? { override_timer: zoneEntityId('room_override_timer', p, z.slug) } : {}),
           // Item 44: only a zone WITH a guard carries the key.
           ...(z.guard ? { guard: z.guard } : {}),
         })),
@@ -134,33 +134,40 @@ describe('item 38: every repeat.for_each carries EXACTLY the rows the naming con
     }
 
     if (input.features.steering) {
-      it(`${r.name}: steering loops ONLY over zones with room sensors, with per-zone maps`, () => {
-        const rows = forEachOf(`${p}_mzcs_steering`);
-        expect(rows).toHaveLength(1);
-        const steerable = refs.filter((z) => (z.rooms ?? []).length > 0);
-        expect(steerable.length).toBeGreaterThan(0);
-        expect(steerable.length).toBeLessThan(refs.length); // the fixture keeps one zone sensorless
-        expect(rows[0]).toEqual(
-          steerable.map((z) => ({
-            zone: z.slug,
-            climate: z.climate,
-            timer: zoneEntityId('room_override_timer', p, z.slug),
-            select: zoneEntityId('target_room_select', p, z.slug),
-            target: zoneEntityId('steer_target', p, z.slug),
-            enabled: zoneEntityId('zone_enabled', p, z.slug),
-            sensor_schedule: zoneEntityId('sensor_schedule', p, z.slug),
-            ...(input.features.off_peak_entity ? { holiday_source: zoneEntityId('holiday_source', p, z.slug) } : {}),
-            rooms: Object.fromEntries(z.rooms!.map((x) => [x.label, x.entity])),
-            labels: Object.fromEntries(z.rooms!.map((x) => [x.entity, x.label])),
-            seens: Object.fromEntries(z.rooms!.filter((x) => x.seen).map((x) => [x.entity, x.seen])),
-          })),
+      it(`${r.name}: each sensor zone, and only those, gets a one-row room loop with its own helpers`, () => {
+        const sensorZones = refs.filter((z) => (z.rooms ?? []).length > 0);
+        expect(sensorZones.length).toBeGreaterThan(0);
+        expect(sensorZones.length).toBeLessThan(refs.length); // the fixture keeps one zone sensorless
+        expect(Object.keys(payloads).filter((u) => u.startsWith(`${p}_mzcs_room_`))).toEqual(
+          sensorZones.map((z) => `${p}_mzcs_room_${z.slug}`),
         );
+        for (const z of sensorZones) {
+          expect(forEachOf(`${p}_mzcs_room_${z.slug}`)).toEqual([
+            [
+              {
+                zone: z.slug,
+                climate: z.climate,
+                marker: zoneEntityId('applied_block_marker', p, z.slug),
+                enabled: zoneEntityId('zone_enabled', p, z.slug),
+                state: zoneEntityId('room_state', p, z.slug),
+                hold: zoneEntityId('room_hold', p, z.slug),
+                select: zoneEntityId('target_room_select', p, z.slug),
+                periods: zoneEntityId('sensor_schedule', p, z.slug),
+                rooms: z.rooms!.map((x) => x.entity),
+                names: z.rooms!.map((x) => x.label),
+                seens: Object.fromEntries(z.rooms!.filter((x) => x.seen).map((x) => [x.entity, x.seen])),
+                ...(input.features.off_peak_entity ? { holiday_source: zoneEntityId('holiday_source', p, z.slug) } : {}),
+                ...(z.guard ? { guard: z.guard } : {}),
+              },
+            ],
+          ]);
+        }
       });
     }
 
     it(`${r.name}: no other automation loops at all`, () => {
       for (const uid of Object.keys(payloads)) {
-        if (/_(engine|runtime_learning|runtime_alert|steering)$/.test(uid)) continue;
+        if (/_(engine|runtime_learning|runtime_alert|room_[a-z0-9_]+)$/.test(uid)) continue;
         expect(forEachOf(uid), uid).toEqual([]);
       }
     });
@@ -177,9 +184,6 @@ describe('item 38: every choose branch order is pinned (choose is first-match, s
     const payloads = allPayloads(input) as Record<string, Node>;
     const preset = presetOf(input);
     const presetClause = preset === null ? '' : ` and state_attr(repeat.item.climate, 'preset_mode') != '${preset}'`;
-    // Item 51: the pilot's sanity bounds are the steer_target helper's, per units.
-    const band = input.units === 'C' ? { lo: 10, hi: 35 } : { lo: 50, hi: 95 };
-
     const choosesOf = (uid: string) =>
       walk(payloads[uid]!)
         .filter((n) => Array.isArray(n.choose))
@@ -200,23 +204,12 @@ describe('item 38: every choose branch order is pinned (choose is first-match, s
     });
 
     if (input.features.steering) {
-      it(`${r.name}: steering's three chooses - revert-vs-steer, the daypart pilot, the kill-switch cancel`, () => {
-        const chooses = choosesOf(`${p}_mzcs_steering`);
-        expect(chooses).toHaveLength(3);
-        expect(chooses[0]!.conditions).toEqual([["{{ trigger.platform == 'event' }}"]]);
-        expect(Array.isArray(chooses[0]!.default) && (chooses[0]!.default as unknown[]).length).toBe(2);
-        expect(chooses[1]).toEqual({
-          conditions: [
-            [
-              `{{ dp_label is not none and is_state(repeat.item.timer, 'idle') and is_state(repeat.item.enabled, 'on') and blk_mode == 'cool' and blk_cool is not none and blk_cool | float(0) >= ${band.lo} and blk_cool | float(0) <= ${band.hi} and dp_fresh${presetClause} }}`,
-            ],
-          ],
-          default: [],
-        });
-        expect(chooses[2]).toEqual({
-          conditions: [["{{ is_state(repeat.item.timer, 'active') and not is_state(repeat.item.enabled, 'on') }}"]],
-          default: [],
-        });
+      it(`${r.name}: a room automation's single choose is range-or-single write`, () => {
+        for (const z of zoneRefs(input).filter((z) => z.rooms?.length)) {
+          const chooses = choosesOf(`${p}_mzcs_room_${z.slug}`);
+          expect(chooses).toHaveLength(1);
+          expect(chooses[0]!.conditions).toEqual([['{{ out.cmd | length == 2 }}']]);
+        }
       });
     }
 
@@ -238,7 +231,7 @@ describe('item 38: every choose branch order is pinned (choose is first-match, s
 
     it(`${r.name}: no other automation branches`, () => {
       for (const uid of Object.keys(payloads)) {
-        if (/_(engine|steering|fan_timer_[a-z0-9_]+)$/.test(uid)) continue;
+        if (/_(engine|room_[a-z0-9_]+|fan_timer_[a-z0-9_]+)$/.test(uid)) continue;
         expect(choosesOf(uid), uid).toEqual([]);
       }
     });
@@ -362,31 +355,15 @@ describe('item 38: every service call sends EXACTLY its expected data, in order'
     }
 
     if (input.features.steering) {
-      it(`${r.name}: steering's six writes carry exactly the reviewed data`, () => {
-        expect(callsOf(`${p}_mzcs_steering`)).toEqual([
-          { action: 'input_text.set_value', target: { entity_id: '{{ marker }}' }, data: { value: '' } },
-          { action: 'input_select.select_option', target: { entity_id: '{{ repeat.item.select }}' }, data: { option: '{{ dp_label }}' } },
-          { action: 'input_number.set_value', target: { entity_id: '{{ repeat.item.target }}' }, data: { value: '{{ blk_cool | float }}' } },
-          {
-            action: 'timer.start',
-            target: { entity_id: '{{ repeat.item.timer }}' },
-            data: {
-              duration:
-                "{{ [ ((state_attr(repeat.item.sensor_schedule, 'next_event') - now()).total_seconds() | int) if state_attr(repeat.item.sensor_schedule, 'next_event') is not none else 1800, 300 ] | max }}",
-            },
-          },
-          { action: 'timer.cancel', target: { entity_id: '{{ repeat.item.timer }}' }, data: undefined },
-          { action: 'climate.set_temperature', target: { entity_id: '{{ repeat.item.climate }}' }, data: { temperature: '{{ commanded }}' } },
-        ]);
-        const cmd = walk(payloads[`${p}_mzcs_steering`]!).find((n) => (n.variables as Node | undefined)?.commanded)!;
-        const fb = input.units === 'C' ? { smin: 20, smax: 29, moff: 3 } : { smin: 68, smax: 85, moff: 5 };
-        expect(cmd.variables).toEqual({
-          smin: `{{ states('${globalEntityId('steer_min_setpoint', p)}') | float(${fb.smin}) }}`,
-          smax: `{{ states('${globalEntityId('steer_max_setpoint', p)}') | float(${fb.smax}) }}`,
-          moff: `{{ states('${globalEntityId('steer_max_offset', p)}') | float(${fb.moff}) }}`,
-          commanded:
-            '{{ [ [ [ [ (t_thermo | float) - (t_room - t_target), (blk_cool | float) - moff ] | max, (blk_cool | float) + moff ] | min, smin ] | max, smax ] | min | round(1) }}',
-        });
+      it(`${r.name}: a room automation's climate writes carry exactly the reviewed data`, () => {
+        for (const z of zoneRefs(input).filter((z) => z.rooms?.length)) {
+          const writes = callsOf(`${p}_mzcs_room_${z.slug}`).filter((w) => String(w.action).startsWith('climate.'));
+          const target = { entity_id: '{{ repeat.item.climate }}' };
+          expect(writes).toEqual([
+            { action: 'climate.set_temperature', target, data: { target_temp_low: '{{ out.cmd[0] }}', target_temp_high: '{{ out.cmd[1] }}' } },
+            { action: 'climate.set_temperature', target, data: { temperature: '{{ out.cmd[0] }}' } },
+          ]);
+        }
       });
     }
   }

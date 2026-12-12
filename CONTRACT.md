@@ -139,12 +139,10 @@ never collide in HA's name→object_id slugification (S12c incident rule).
 - `input_number.climate_season_confirm_days` (3), `input_number.climate_season_dwell_days` (14)
   [reserved: recommender]
 - `input_number.climate_dev_green_max` (2), `input_number.climate_dev_amber_max` (4)
-  (**units, item 51:** every degree-valued helper - these two, the steering band
-  and each zone's `steer_target` - takes its range, seed and unit from the
+  (**units, item 51:** every degree-valued helper - these two and `steer_max_offset` - takes its range, seed and unit from the
   install's units: `units:` in the config, default F (never Home Assistant's unit system on
   its own - a metric HA driving °F thermostats exists, and an Update that re-ranges a live
-  helper clamps its value); Celsius: green 1/1-6, amber 2/1-8, steer min
-  20/10-27, max 29/21-35, offset 3/1-6, target 10-35; the outdoor and
+  helper clamps its value); Celsius: green 1/1-6, amber 2/1-8, offset 3/1-6; the outdoor and
   room-temp sensors are written in that unit and the runtime model scales its feature around 24 C (per 5 C) instead of 75 F (per 10 F)
   instead of 75)
 - `input_number.climate_runtime_alert_margin` (20 since 0.7.17, was 35: now a relative floor
@@ -189,15 +187,15 @@ never collide in HA's name→object_id slugification (S12c incident rule).
   name alone, so a season switch or a same-named block with different setpoints applies at the
   next trigger while a manual thermostat change still holds until the next block. The gate
   also refuses an `unavailable`/`unknown` thermostat (a skipped service call is not "applied"),
-  and with steering on it keeps a zone whose thermostat is not yet cooling. Both changed the
+  and (until room control) with steering on it kept a zone whose thermostat was not yet cooling. Both changed the
   engine signature deliberately in 0.7.7: every install plans one engine Update (and one
   runtime-learning Update, see below).
   **Single-target writes (release after 0.7.9, item 62):** the mode is set first, only when the
   thermostat is not already in it (then the engine waits up to 15 s for it to report the mode),
   and the temperature goes in its own call - a combined call made a SmartThings/Samsung
   mini-split restore its remembered setpoint. **Skip-gate term list, in order:** enabled, block
-  present, thermostat available, marker differs, standby preset, [steering: override timer on a
-  cooling block], [`zones[].guard_entity` configured anywhere: the zone's guard is on -
+  present, thermostat available, marker differs, standby preset, [room control removes its zones from the loop
+  instead of adding a term], [`zones[].guard_entity` configured anywhere: the zone's guard is on -
   item 44]. (The off-peak hold term of 0.7.10, item 65, left with the marker's `|op` part in
   0.7.12.) Every emitted variant is pinned as an exact string.
 - "Climate: <Zone> fan timer finished" (per zone; stands down while the configured fan-guard
@@ -248,7 +246,7 @@ seasons:
 season_switch: manual        # manual (semi | full reserved for the post-v1 recommender)
 # units: C                    # optional (item 51): F (default) | C - degree-valued helper
 #                             # ranges/seeds/units, outdoor + room-temp sensor units, learning
-#                             # fallback, steering band and target
+#                             # fallback, largest room-control correction
 # features.run_trend_minutes: 15   # optional (item 66): the room-trend window (creation meta)
 weather_entity: weather.forecast_home   # optional; enables runtime learning and the anomaly alert
 features: { fan_timer: [15, 30, 60], anomaly_alerts: true, fan_guard: input_boolean.hvac_fan_guard }
@@ -257,7 +255,7 @@ features: { fan_timer: [15, 30, 60], anomaly_alerts: true, fan_guard: input_bool
 # features.off_peak_entity: binary_sensor.off_peak_today   # optional (0.7.5, §5): ON = today
 #                               # is off-peak; each zone runs its holiday-source rows (§7d)
 #                               # (features.off_peak_offset: ignored since 0.7.12)
-# features.steering: true       # optional (0.7.5, §7b): comfort steering objects + automation
+# features.steering: true       # optional (§7b): room control objects + automations
 # display: { last_seen: always, ageing_minutes: 45, stale_hours: 3 }   # optional, presentation
 #                               # only - never reaches the engine or any provisioned object
 ```
@@ -280,47 +278,72 @@ is retained privately.
 
 Nothing in the card, the contract, or the tests depends on those values.
 
-## 7b. Comfort steering - **SHIPPED 0.7.5 (v1: cool-only; temporary override + dayparts)**
+## 7b. Room control (replaces 0.7.5 comfort steering)
 
-Enabled via `features.steering: true` (absent/false = off, and the generated engine stays
-byte-identical to a non-steering install). The steering automation generator landed in 0.7.5,
-so the automation is desired exactly when the feature is on (the A2-5 phantom-Create rule holds
-in its real form: desire only what a generator signs).
+Enabled via `features.steering: true` (absent/false = off, and the generated output stays
+byte-identical to an install without it). The key keeps its old name.
 
-HA cannot select some thermostats' internal sensor (vendor API limit); the steering automation
-reproduces it via **setpoint compensation**: commanded setpoint =
-`thermostat_reading - (room_reading - target)`, clamped to the steering band and to
-±`steer_max_offset` of the scheduled block's cool setpoint (band wins), throttled to half-degree
-writes, cool-only in v1. The ENGINE skips a zone while its override timer is `active`; on
-timer end or cancel the steering automation clears the applied-block marker FIRST, so the
-engine re-asserts the schedule on its next trigger. Refusals (stale >3h / unreadable room,
-missing target, non-cool block, standby preset) skip the write; a zone disabled mid-override
-gets its timer cancelled - the kill switch outranks steering. **Dayparts** reuse the same
-mechanism: a "pilot" in the steering automation starts the identical override (target = the
-scheduled setpoint, duration = to the daypart's end) whenever the sensor schedule maps the
-current daypart to a room and NO timer is running - so a manual override always wins until it
-expires.
+The scheduled targets apply to the selected room. Command = target + thermostat reading -
+room reading, the difference clamped to `steer_max_offset` and never above 5 F / 3 C, then
+rounded to the setpoint step and clamped to the thermostat's range. A drifting difference
+moves one step at most every 5 minutes. The mode is **never** written.
 
 **Per zone:** `input_select.climate_<zone>_target_room` ("Thermostat" + one option per
-configured room sensor, label = configured name else entity id),
-`timer.climate_<zone>_room_override` (restore: true),
-`input_number.climate_<zone>_steer_target` (50-95 step 1; the override's target temperature -
-added 0.7.5 by maintainer decision 2026-08-30, the original reservation had nowhere to hold it).
-**Global tunables:** `input_number.climate_override_minutes` (60),
-`input_number.climate_steer_min_setpoint` (68), `input_number.climate_steer_max_setpoint` (85),
-`input_number.climate_steer_max_offset` (5).
-**Sensor schedule:** per zone, `schedule.climate_<zone>_sensor_schedule` - blocks identical
-across all 7 days, block data `{sensor: <entity_id> | "thermostat"}`; ranges need not cover the
-whole day (an uncovered stretch is normal scheduling), and a daypart that runs past midnight is
-stored as two ranges (`from`-24:00 and 00:00-`to`); an empty schedule means the pilot is inert.
-Edited on the settings Zones tab (from / to / target per row; a blank "to" runs to the next
-row's start, the last to midnight).
-**Automation:** `climate_mzcs_steering` ("Climate: comfort steering") - the revert branch, the
-per-zone steer loop and the daypart pilot described above; created only under
-`features.steering`.
-**Card UX:** tap a room row → sheet (target temp + duration, defaults = current setpoint +
-`override_minutes`) → Start; active room shows a highlighted row, countdown chip and cancel;
-stale/unreadable rooms refuse to start, visibly.
+configured room sensor) and `schedule.climate_<zone>_sensor_schedule` (block data
+`{sensor: <entity_id> | "thermostat"}`, blocks identical across all 7 days).
+**Per zone with room sensors:** `input_text.climate_<zone>_room_state` (automation memory,
+JSON; `x` is the reason shown on the card), `input_text.climate_<zone>_room_hold` (JSON
+`{h, c, until}`), and the automation `climate_mzcs_room_<zone>`.
+**Global:** `input_number.climate_steer_max_offset`.
+
+**Ownership:** the room automation is the zone's only thermostat writer; the engine omits
+that zone from its loop. It writes nothing while the zone is disabled, guarded, offline, in
+the standby preset, without a block, in a different mode than the block, in an `off` block,
+with a Heat·Cool gap under 3 F / 1.5 C, or when the target is out of the thermostat's reach.
+Enable, guard and preset are read again immediately before each write.
+
+**Sensor rules:** silent = no report for 15 minutes into a heating or cooling run, or 65
+minutes otherwise; a reading outside 40-110 F (4-43 C) is ignored. Both fall back to the
+plain target. A briefly unreadable sensor keeps the last command unless the target changed.
+
+**One command at a time:** nothing else is sent until the thermostat reports the last command.
+It is retried once after 5 minutes; 5 minutes later it is given up as not confirmed. A target,
+room or fallback change waits for that, then the current answer is written. A command for a mode
+the zone has left is dropped, never retried, and the current answer is computed at once. A
+given-up command (same values, same mode) is not sent again, also not by a new block; switching
+the zone off and on forgets it, so the current answer is written once, however fast the toggle.
+A pending command outside the thermostat's current limits is computed again, not retried. An
+unreadable or unavailable thermostat keeps the unreported command, so recovery does not send it
+again. The command never differs from the target by more than the cap, after rounding to the
+setpoint step. Stored numbers keep 1 decimal.
+
+**Hands:** a setpoint that is neither the last command sent nor what showed when it was sent
+becomes a hold until the next block and selects "Thermostat", also while a command is pending.
+With nothing pending, only the last command sent counts as its own: arriving late, even after it
+was given up, it is its confirmation.
+
+**Card:** +/- on an enabled room-controlled zone never writes the thermostat. It stores a
+hold, or, while the zone is stood down, does nothing and the card says why.
+
+**Migration:** whenever a room automation will exist after Apply (created, adopted or already
+there), Apply first writes the current engine (whatever the preview listed it as) and deletes
+`climate_mzcs_steering`. **Two writers are never allowed:** Apply refuses, with the reason, if
+the engine, the old steering automation or a room automation to be created is customized, or if
+the engine or the old steering automation cannot be read. A customized engine is refused whether
+or not it names a room-controlled thermostat, because it can drive one by area or label. The
+engine is logged in full before it is rewritten. If a room automation then cannot be created, the
+automations this Apply created are removed and the previous engine is put back. If one cannot be
+removed, the engine is written to cover only the zones whose room automation is gone, and the
+leftover is logged.
+
+**Preflight:** before writing anything, Apply reads each zone's room automation. A read that fails
+(other than "not found") refuses the whole Apply.
+
+**Handing a zone back:** removing its room sensors, or turning steering off, deletes the room
+automation FIRST. The engine schedules that zone again only once the automation is confirmed
+gone; if it is customized or the delete fails, the engine is written without the zone, the zone's
+helpers and schedules that the automation reads are kept, both are logged, and Apply reports
+failure.
 
 ## 7d. Off-peak holiday source - **SHIPPED in the release after 0.7.9 (item 63)**
 
@@ -337,7 +360,7 @@ real schedule entity. The **card** derives it for every choice but Custom (Weekd
 day-for-day mirror; Weekend rows = Saturday on all seven days; a named day = that day on all
 seven) and re-syncs it after every Save of the season schedule, after Apply, when the select
 changes, and as a drift check when the Zones tab opens (strict read, write only on
-difference, Custom never touched). The **engine** (and the steering automation, so a daypart
+difference, Custom never touched). The **engine** (and each room automation, so it
 on a holiday targets the holiday block) resolves the schedule per zone in one shared step:
 `op_day` (day entity on and not paused), `hol_id`, `hol` (op_day and select not default and
 the holiday schedule has a block), `sched` (holiday id when `hol`, else the season id). The

@@ -4,6 +4,24 @@ All notable changes to the Multi-Zone Climate Scheduler Card are documented here
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+Affects installs with `features.steering: true` only. Installs without it generate the same
+output as before.
+
+### Changed
+- Comfort steering is replaced by **room control**. Pick a room (on the card, or by time of day) and the schedule's targets apply to that room: the card moves the thermostat's setpoint by the difference between the thermostat and the room, at most 5 °F (3 °C). It works in heat, cool and Heat·Cool, has no timer and no separate target, and never changes the thermostat's mode. While the thermostat is in a different mode than the schedule, nothing is written and the card says so.
+- One automation per zone with room sensors (`<prefix>_mzcs_room_<zone>`) is that zone's only thermostat writer; the schedule engine leaves those zones out. A block whose mode is `off` therefore no longer turns such a thermostat off.
+- +/- on an enabled room-controlled zone holds the new target until the next block, and never writes the thermostat directly; while the zone is paused it does nothing and says why. A change made at the thermostat also holds.
+- One command at a time: a change waits until the thermostat reports the last command, or about 10 minutes.
+- The room is used only while its sensor reports (silent 15 minutes into a heating or cooling run, or 65 minutes idle, falls back to the thermostat).
+
+### Removed
+- The `<prefix>_mzcs_steering` automation, the override timer and steering target per zone, and the override duration and steering band helpers. The next Apply plans their removal; hand-edited or user-owned objects are kept. New per zone with rooms: `room_state` and `room_hold` text helpers.
+
+### Upgrading
+- Re-run Apply. It updates the engine and deletes the old steering automation before it creates any room automation. If the engine or the old room-control automation was edited by hand, Apply refuses and says why, so two automations never write one thermostat. If a room automation cannot be created, the previous engine is put back.
+
 ## [0.8.0-beta.3] - 2026-12-12
 
 Beta. Opt-in `layout: nest` only.

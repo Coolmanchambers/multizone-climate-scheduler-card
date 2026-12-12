@@ -103,13 +103,7 @@ describe('C2/C3: runtime drawer freshness and zone isolation', () => {
   });
 });
 
-describe('C4/C7: steering unit gate, block-name bound, setConfig resets', () => {
-  it('a zone whose setpoint reads in the OTHER unit cannot open the steering sheet (item 51 lifted the F-only rule)', () => {
-    const rooms = bodyOf('private _renderRooms');
-    expect(rooms).toContain("const unitOk = setpoint != null && (this._units() === 'C' ? setpoint < 45 : setpoint >= 45);");
-    expect(rooms).toMatch(/const canOpen = Boolean\([^)]*&& unitOk\);/);
-  });
-
+describe('C4/C7: block-name bound, setConfig resets', () => {
   it('0.7.10 QA reviewer C: the day drill-in cuts over the server window, past/today by the day CLOSE, + bound per units, leaving Custom asks, units clears (M1/m2/m3/m1)', () => {
     const openDay = bodyOf('private async _openDay');
     expect(openDay).toContain('const winStart = dayOpen;');
@@ -118,21 +112,10 @@ describe('C4/C7: steering unit gate, block-name bound, setConfig resets', () => 
     const runtime = bodyOf('private _renderRuntime');
     expect(runtime).toContain('closeOf(d) <= nowMs && d.coverage');
     expect(runtime).not.toContain("d.day < today.getTime()");
-    expect(CARD_SRC).toContain('Math.min(this._steerBounds().hi, this._steerTemp + 1)');
-    expect(CARD_SRC).not.toContain('Math.min(95, this._steerTemp + 1)');
-    // 0.7.14 (maintainer): while an override runs, the thermostat's live
-    // setpoint is the pilot's commanded number, so the sheet seeds from the
-    // SCHEDULED block instead of the live setpoint.
-    const open = bodyOf('private _openSteerSheet');
-    expect(open).toContain("const steering = this._steeringFor(zone)?.active === true;");
-    expect(open).toContain('const seed = steering ? (this._scheduledSetpoint(zone) ?? defTemp) : defTemp;');
-    expect(open).toContain('seed != null ? Math.round(seed) : b.dflt');
     // 0.7.16: the card no longer re-derives the engine's rule here - both
     // "which rows are in force" and "what would it write" come from the ONE
     // shared resolver, which has behavioural tests of its own
     // (tests/schedule-in-force.test.ts). Wiring only, pinned.
-    const sched = bodyOf('private _scheduledSetpoint');
-    expect(sched).toContain('return this._inForce(zone).setpoint;');
     const inUse = bodyOf('private _holidayInUse');
     expect(inUse).toContain('return this._inForce(zone).holidayRows;');
     const inForce = bodyOf('private _inForce');
@@ -143,21 +126,15 @@ describe('C4/C7: steering unit gate, block-name bound, setConfig resets', () => 
     expect(inForce).toContain('zoneHolidayScheduleId(this._prefix, slug, season)]?.attributes');
     expect(inForce).toContain('zoneScheduleId(this._prefix, slug, season)]?.attributes');
     expect(inUse).not.toContain('currentBlockAt');
-    // 0.7.15 (maintainer): the deviation chips measure against the scheduled
-    // setpoint while the zone is being steered (the steered room against its
-    // own target), never against the pilot's commanded number.
-    // 0.7.16: NO fallback to the live setpoint while steering - that is the
-    // pilot's commanded number, and 0.7.15 fell back to it and then labelled
-    // it "the zone's scheduled setpoint". With no honest reference the row
-    // renders without a delta badge.
-    const rooms = bodyOf('private _renderRooms');
-    expect(rooms).toContain('const zoneRef = steer?.active ? this._scheduledSetpoint(zone) : setpoint;');
-    expect(rooms).not.toContain('scheduled ?? setpoint');
-    expect(rooms).toContain('r.temp == null || devRef == null || r.stale');
-    expect(rooms).toContain('const devRef = isSteering && Number.isFinite(targetRaw) ? targetRaw : zoneRef;');
-    expect(rooms).toContain('deviationColor(Math.round(r.temp - devRef), greenMax, amberMax)');
-    expect(rooms).toContain('formatDelta(Math.round(r.temp - devRef))');
-    expect(rooms).not.toContain('Math.round(r.temp - setpoint)');
+    // Under room control the number the card shows - and measures the rooms
+    // against - is the TARGET, never the compensated command the thermostat got
+    // (tests/room-card.test.ts covers the values; wiring pinned here).
+    expect(bodyOf('protected render')).toContain('shownSummary(climateSummary(this.hass, zone.entity), this._roomControl(zone))');
+    expect(bodyOf('protected render')).toContain('this._renderRooms(zone, s.setpoint)');
+    expect(bodyOf('private _renderRooms')).toContain('deviationColor(Math.round(r.temp - setpoint), greenMax, amberMax)');
+    // ...and +/- on a room-controlled zone never writes the thermostat.
+    expect(bodyOf('private _nudge')).toContain("if (rc?.enabled) return rc.holds ? this._hold(");
+    expect(bodyOf('private _nestNudge')).toContain("if (rc?.enabled) return rc.holds ? this._hold(");
     const setSource = bodyOf('private async _setHolidaySource');
     expect(setSource).toContain('!this._confirmLeaveCustom(zone, source)');
     const editor = readFileSync(new URL('../src/editor.ts', import.meta.url), 'utf8');

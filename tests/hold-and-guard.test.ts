@@ -122,8 +122,8 @@ describe('item 65, retired with the offset (0.7.12): no install carries a hold t
     expect((step.variables as Node).mark).toBe("{{ season ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat }}");
   });
 
-  it('the steering term still precedes the guard term (ordered list) with off-peak configured too', () => {
-    const both = allPayloads(
+  it('a guarded zone with room sensors takes its guard with it to the room automation', () => {
+    const all = allPayloads(
       canonicalInput({
         zones: [
           { entity: 'climate.zone_one', name: 'Zone One', room_sensors: ['sensor.room_a_temperature'], guard_entity: 'input_boolean.zone_one_guard' },
@@ -132,12 +132,9 @@ describe('item 65, retired with the offset (0.7.12): no install carries a hold t
         ],
         features: { steering: true, off_peak_entity: 'binary_sensor.off_peak_today' },
       }),
-    )['climate_mzcs_engine'] as Node;
-    const t = gateOf(both);
-    const steerAt = t.indexOf('override_timer');
-    const guardAt = t.indexOf('repeat.item.guard');
-    expect(steerAt).toBeGreaterThan(0);
-    expect(guardAt).toBeGreaterThan(steerAt);
+    );
+    expect(gateOf(all['climate_mzcs_engine'] as Node)).not.toContain('repeat.item.guard');
+    expect(JSON.stringify(all['climate_mzcs_room_zone_one'])).toContain("'guard' if is_state(repeat.item.guard, 'on')");
   });
 });
 

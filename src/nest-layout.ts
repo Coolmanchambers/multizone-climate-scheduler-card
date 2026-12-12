@@ -7,7 +7,6 @@ import type { ZoneConfig } from './types';
 import type { DailyRuntimeDay } from './lib/segments';
 import type { HassLike } from './ha-types';
 import {
-  climateSummary,
   entityExists,
   fanTimerActive,
   hvacModes,
@@ -62,6 +61,12 @@ export interface NestCtx {
   state: NestState;
   /** entity id of the room sensor the zone is using ('' = the thermostat) */
   usingEntity: string;
+  /** the zone's numbers as shown: the target, not the command, under room control */
+  summary: (zone: ZoneConfig) => ClimateSummary;
+  /** pick a room ('' = the thermostat); absent = the list is display-only */
+  pick?: (key: string) => void;
+  canPick: Set<string>;
+  roomNotes: string[];
   rooms: (zone: ZoneConfig) => NestRoom[];
   ecoOn: (zone: ZoneConfig) => boolean;
   set: (patch: Partial<NestState>) => void;
@@ -170,7 +175,7 @@ function homeView(ctx: NestCtx): TemplateResult {
       <div class="n-top"><span></span><button class="n-icon" aria-label="Setup" @click=${ctx.openSetup}>⚙</button></div>
       <div class="n-tiles">
         ${ctx.zones.map((z, i) => {
-          const s = climateSummary(ctx.hass, z.entity);
+          const s = ctx.summary(z);
           const t = tileModel(s, ctx.ecoOn(z));
           return html`<button class="n-tile" @click=${() => { ctx.selectZone(i); ctx.set({ view: 'zone', sel: '', page: '', sheet: '' }); }}>
             <span class="n-c ${t.kind} ${t.active}">${t.text}</span>
@@ -184,7 +189,7 @@ function homeView(ctx: NestCtx): TemplateResult {
 
 function zoneView(ctx: NestCtx): TemplateResult {
   const zone = ctx.zones[ctx.zoneIndex]!;
-  const s = climateSummary(ctx.hass, zone.entity);
+  const s = ctx.summary(zone);
   const eco = ctx.ecoOn(zone);
   const thermoName = zone.name;
   const rows = sensorRows(
@@ -203,29 +208,33 @@ function zoneView(ctx: NestCtx): TemplateResult {
       </div>
       ${dial(ctx, zone, s, eco, rows)}
       <div class="n-using">${using}</div>
-      ${sensorList(rows)}
+      ${sensorList(ctx, rows)}
       ${bar(ctx, zone)}
     </div>
   `;
 }
 
 /**
- * Display-only sensor list: reading, age chip, a dot on the one in use. Taps do
- * nothing on purpose (a control that does not control is the bug to avoid);
- * the room the Nest uses is chosen in Google Home until room control is built.
+ * Sensor list: reading, age chip, a dot on the one in use. Under room control a
+ * row picks that room; otherwise taps do nothing on purpose (a control that does
+ * not control is the bug to avoid).
  */
-function sensorList(rows: SensorRow[]): TemplateResult | typeof nothing {
+function sensorList(ctx: NestCtx, rows: SensorRow[]): TemplateResult | typeof nothing {
   if (rows.length < 2) return nothing;
+  const cells = (r: SensorRow) => html`
+    <span class="t"><span class="n">${r.name}</span>${r.stale && r.ageMs !== undefined ? html`<span class="d">No reading for ${quietFor(r.ageMs)}</span>` : nothing}</span>
+    ${r.chip ? html`<span class="n-age ${r.chip.level}">${r.chip.label}</span>` : nothing}
+    <span class="v">${r.temp != null ? `${Math.round(r.temp)}°` : '–'}</span>
+    <span class="n-radio ${r.inUse ? 'on' : ''}" aria-label=${r.inUse ? 'In use' : ''}></span>`;
   return html`<div class="n-sect">TEMPERATURE SENSORS</div>
     <div class="n-sensors">
-      ${rows.map((r) => html`<div class="n-row ${r.stale ? 'stale' : ''}">
-        <span class="t"><span class="n">${r.name}</span>${r.stale && r.ageMs !== undefined ? html`<span class="d">No reading for ${quietFor(r.ageMs)}</span>` : nothing}</span>
-        ${r.chip ? html`<span class="n-age ${r.chip.level}">${r.chip.label}</span>` : nothing}
-        <span class="v">${r.temp != null ? `${Math.round(r.temp)}°` : '–'}</span>
-        <span class="n-radio ${r.inUse ? 'on' : ''}" aria-label=${r.inUse ? 'In use' : ''}></span>
-      </div>`)}
+      ${rows.map((r) =>
+        ctx.pick
+          ? html`<button class="n-row ${r.stale ? 'stale' : ''}" ?disabled=${!ctx.canPick.has(r.key)} @click=${() => ctx.pick!(r.key)}>${cells(r)}</button>`
+          : html`<div class="n-row ${r.stale ? 'stale' : ''}">${cells(r)}</div>`,
+      )}
     </div>
-    <div class="n-note">Choose in Google Home</div>`;
+    ${ctx.roomNotes.map((n) => html`<div class="n-note">${n}</div>`)}`;
 }
 
 const ICON = {
@@ -371,6 +380,9 @@ export const nestStyles = css`
   .n-sect { font-size: 12.5px; letter-spacing: 0.5px; opacity: 0.6; text-align: center; margin: 18px 0 8px; }
   .n-row { display: flex; align-items: center; gap: 12px; padding: 13px 16px; border-top: 1px solid #ffffff1c; }
   .n-row:last-child { border-bottom: 1px solid #ffffff1c; }
+  .n-root button.n-row { width: 100%; padding: 13px 16px; border-top: 1px solid #ffffff1c; text-align: left; }
+  .n-root button.n-row:last-child { border-bottom: 1px solid #ffffff1c; }
+  .n-root button.n-row:disabled { cursor: default; }
   .n-row .t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
   .n-row .n { font-size: 17px; }
   .n-row .d { font-size: 13px; color: #f0b429; }

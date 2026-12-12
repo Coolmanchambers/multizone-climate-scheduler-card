@@ -83,28 +83,26 @@
     }
   },
   {
-    "id": "timer.climate_zone_one_room_override",
-    "kind": "helper",
-    "spec": {
-      "name": "Climate Zone One room override",
-      "restore": true
-    }
-  },
-  {
-    "id": "input_number.climate_zone_one_steer_target",
-    "kind": "helper",
-    "spec": {
-      "name": "Climate Zone One steer target",
-      "min": 10,
-      "max": 35,
-      "step": 1
-    }
-  },
-  {
     "id": "schedule.climate_zone_one_sensor_schedule",
     "kind": "schedule",
     "spec": {
       "name": "Climate Zone One sensor schedule"
+    }
+  },
+  {
+    "id": "input_text.climate_zone_one_room_state",
+    "kind": "helper",
+    "spec": {
+      "name": "Climate Zone One room state",
+      "max": 255
+    }
+  },
+  {
+    "id": "input_text.climate_zone_one_room_hold",
+    "kind": "helper",
+    "spec": {
+      "name": "Climate Zone One room hold",
+      "max": 255
     }
   },
   {
@@ -1197,28 +1195,26 @@
     }
   },
   {
-    "id": "timer.climate_zone_two_room_override",
-    "kind": "helper",
-    "spec": {
-      "name": "Climate Zone Two room override",
-      "restore": true
-    }
-  },
-  {
-    "id": "input_number.climate_zone_two_steer_target",
-    "kind": "helper",
-    "spec": {
-      "name": "Climate Zone Two steer target",
-      "min": 10,
-      "max": 35,
-      "step": 1
-    }
-  },
-  {
     "id": "schedule.climate_zone_two_sensor_schedule",
     "kind": "schedule",
     "spec": {
       "name": "Climate Zone Two sensor schedule"
+    }
+  },
+  {
+    "id": "input_text.climate_zone_two_room_state",
+    "kind": "helper",
+    "spec": {
+      "name": "Climate Zone Two room state",
+      "max": 255
+    }
+  },
+  {
+    "id": "input_text.climate_zone_two_room_hold",
+    "kind": "helper",
+    "spec": {
+      "name": "Climate Zone Two room hold",
+      "max": 255
     }
   },
   {
@@ -2307,24 +2303,6 @@
       "options": [
         "Thermostat"
       ]
-    }
-  },
-  {
-    "id": "timer.climate_zone_three_room_override",
-    "kind": "helper",
-    "spec": {
-      "name": "Climate Zone Three room override",
-      "restore": true
-    }
-  },
-  {
-    "id": "input_number.climate_zone_three_steer_target",
-    "kind": "helper",
-    "spec": {
-      "name": "Climate Zone Three steer target",
-      "min": 10,
-      "max": 35,
-      "step": 1
     }
   },
   {
@@ -3459,45 +3437,6 @@
     }
   },
   {
-    "id": "input_number.climate_override_minutes",
-    "kind": "helper",
-    "spec": {
-      "name": "Climate override minutes",
-      "min": 15,
-      "max": 240,
-      "step": 15
-    },
-    "meta": {
-      "seed": 60
-    }
-  },
-  {
-    "id": "input_number.climate_steer_min_setpoint",
-    "kind": "helper",
-    "spec": {
-      "name": "Climate steer min setpoint",
-      "min": 10,
-      "max": 27,
-      "step": 1
-    },
-    "meta": {
-      "seed": 20
-    }
-  },
-  {
-    "id": "input_number.climate_steer_max_setpoint",
-    "kind": "helper",
-    "spec": {
-      "name": "Climate steer max setpoint",
-      "min": 21,
-      "max": 35,
-      "step": 1
-    },
-    "meta": {
-      "seed": 29
-    }
-  },
-  {
     "id": "input_number.climate_steer_max_offset",
     "kind": "helper",
     "spec": {
@@ -3560,7 +3499,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Climate: schedule engine",
-      "sig": "796636b6"
+      "sig": "7534e0c8"
     }
   },
   {
@@ -3612,11 +3551,19 @@
     }
   },
   {
-    "id": "automation:climate_mzcs_steering",
+    "id": "automation:climate_mzcs_room_zone_one",
     "kind": "automation",
     "spec": {
-      "alias": "Climate: comfort steering",
-      "sig": "315ce7c2"
+      "alias": "Climate: Zone One room control",
+      "sig": "1d7d8924"
+    }
+  },
+  {
+    "id": "automation:climate_mzcs_room_zone_two",
+    "kind": "automation",
+    "spec": {
+      "alias": "Climate: Zone Two room control",
+      "sig": "81510eeb"
     }
   }
 ]

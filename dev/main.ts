@@ -40,7 +40,7 @@ const config: MzcsCardConfig = {
   ],
   // Item 7: off-peak comfort, fixtured ON so the chip, the adjusted next-block
   // line and the pause-for-today flow are drivable in the harness.
-  // Item 8: steering ON so the room-row sheet and override flow are drivable.
+  // Room control ON so picking a room and the +/- hold are drivable.
   features: { off_peak_entity: 'binary_sensor.off_peak_today', steering: true },
 };
 
@@ -64,36 +64,26 @@ for (const [id, ms] of [
     attributes: { device_class: 'timestamp', friendly_name: id },
   });
 }
-// Item 8 fixtures: Upstairs steering objects as a post-Apply install leaves
-// them - timer idle, select at Thermostat, tunables seeded. The zone enable is
-// ON so the sheet's kill-switch refusal can be toggled from the console.
+// Room-control fixtures: Upstairs as a post-Apply install leaves it, on a
+// Summer cool block with Bedroom 3 selected and the automation compensating.
 hass.set('input_boolean.climate_upstairs_enabled', {
   state: 'on',
   attributes: { friendly_name: 'Climate Upstairs enabled' },
 });
-hass.set('timer.climate_upstairs_room_override', {
-  state: 'idle',
-  attributes: { friendly_name: 'Climate Upstairs room override' },
+hass.set('input_text.climate_upstairs_room_state', {
+  state: JSON.stringify({ k: 'cool|78|0', b: -2, c: [76], ok: 1, x: '' }),
+  attributes: { friendly_name: 'Climate Upstairs room state' },
 });
+hass.set('input_text.climate_upstairs_room_hold', { state: '', attributes: { friendly_name: 'Climate Upstairs room hold' } });
+hass.set('climate.upstairs_thermostat', { attributes: { temperature: 76 } });
 hass.set('input_select.climate_upstairs_target_room', {
-  state: 'Thermostat',
+  state: 'Bedroom 3',
   attributes: {
     friendly_name: 'Climate Upstairs target room',
     options: ['Thermostat', 'Bedroom 3', 'Bedroom 1', 'sensor.bedroom_2_temperature', 'sensor.landing_temperature', 'sensor.dead_sensor_temperature'],
   },
 });
-hass.set('input_number.climate_upstairs_steer_target', {
-  state: '76',
-  attributes: { friendly_name: 'Climate Upstairs steer target', min: 50, max: 95, step: 1 },
-});
-for (const [id, v] of [
-  ['input_number.climate_override_minutes', '60'],
-  ['input_number.climate_steer_min_setpoint', '68'],
-  ['input_number.climate_steer_max_setpoint', '85'],
-  ['input_number.climate_steer_max_offset', '5'],
-] as const) {
-  hass.set(id, { state: v, attributes: { friendly_name: id } });
-}
+hass.set('input_number.climate_steer_max_offset', { state: '5', attributes: { friendly_name: 'Room control max correction' } });
 // Item 8 stage 4: the upstairs sensor schedule (daypart editor + pilot), empty
 // until saved from the Zones tab.
 hass.set('schedule.climate_upstairs_sensor_schedule', {
