@@ -337,14 +337,14 @@ export const nestStyles = css`
   .n-home { background: linear-gradient(#141c2b, #27344a 60%, #34435a); display: flex; flex-direction: column; align-items: center; padding: 12px 16px 36px; }
   .n-top { width: 100%; display: flex; justify-content: space-between; align-items: center; height: 40px; }
   .n-icon { font-size: 24px; line-height: 1; min-width: 40px; height: 40px; }
-  .n-tiles { display: flex; flex-wrap: wrap; justify-content: center; gap: 26px 30px; margin-top: 40px; }
-  .n-tile { display: flex; flex-direction: column; align-items: center; gap: 10px; font-size: 14px; }
-  .n-c { width: 84px; height: 84px; border-radius: 50%; background: linear-gradient(#4b525c, #262b33); box-shadow: 0 2px 6px #0006; display: grid; place-items: center; font-size: 30px; font-weight: 500; transition: background 0.4s; }
-  .n-c.pair { font-size: 19px; }
+  .n-tiles { display: flex; flex-wrap: wrap; justify-content: center; gap: 36px 0; margin-top: 48px; width: 100%; max-width: 340px; }
+  .n-tile { flex: 0 0 50%; display: flex; flex-direction: column; align-items: center; gap: 12px; font-size: 16px; }
+  .n-c { width: 124px; height: 124px; border-radius: 50%; background: linear-gradient(#4b525c, #262b33); box-shadow: 0 2px 6px #0006; display: grid; place-items: center; font-size: 44px; font-weight: 500; transition: background 0.4s; }
+  .n-c.pair { font-size: 26px; }
   .n-c.heat { background: linear-gradient(#f58220, #d95f00); }
   .n-c.cool { background: linear-gradient(#2d7bff, #0a4fd0); }
-  .n-c.eco { color: #6fe04a; font-size: 17px; }
-  .n-c.off, .n-c.unavailable { font-size: 17px; color: #aab; }
+  .n-c.eco { color: #6fe04a; font-size: 24px; }
+  .n-c.off, .n-c.unavailable { font-size: 24px; color: #aab; }
   .n-name { display: inline-flex; align-items: center; gap: 6px; }
   .n-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
   .n-dot.heat { background: #f58220; }

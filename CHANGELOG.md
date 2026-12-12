@@ -4,6 +4,13 @@ All notable changes to the Multi-Zone Climate Scheduler Card are documented here
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.8.0-beta.2] - 2026-12-12
+
+Beta. Opt-in `layout: nest` only.
+
+### Changed
+- Nest layout home screen: zone tiles sit two per row (an odd last tile centred) and are larger.
+
 ## [0.8.0-beta.1] - 2026-12-12
 
 Beta. Opt-in only: nothing changes unless you add `layout: nest` to the card config.
