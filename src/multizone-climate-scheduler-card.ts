@@ -5,6 +5,8 @@ import { buildDiagnostics } from './lib/diagnostics';
 import type { MzcsCardConfig, ZoneConfig } from './types';
 import { resolveEcoPreset, resolveOffPeak, normalizeRoomSensors, normalizeCardConfig, resolveDisplay, resolveUnits, hassIsMetric } from './types';
 import { formatAge, ageVisible, ageing } from './lib/last-seen';
+import { renderNest, nestStyles, type NestState } from './nest-layout';
+import { isNestLayout } from './lib/nest-view';
 import type { HassLike } from './ha-types';
 import { execContextFor } from './provision-exec';
 import { planIdShape } from './lib/provisioning';
@@ -271,6 +273,7 @@ export class MzcsCard extends LitElement {
   @property({ attribute: false }) public hass?: HassLike;
   @state() private _config?: MzcsCardConfig;
   @state() private _zoneIndex = 0;
+  @state() private _nest: NestState = { view: 'home', sel: '', sheet: '', page: '', fanDur: 15 };
   @state() private _ctrlOpen = false;
   @state() private _setupOpen = false;
   @state() private _schedOpen = false;
@@ -1842,6 +1845,7 @@ export class MzcsCard extends LitElement {
     if (this._setupOpen) {
       return html`<ha-card><div class="wrap">${this._renderSetup()}</div></ha-card>`;
     }
+    if (isNestLayout(this._config)) return this._renderNestLayout();
     const s = climateSummary(this.hass, zone.entity);
     const fanOn = fanTimerActive(
       this.hass,
@@ -1930,7 +1934,10 @@ export class MzcsCard extends LitElement {
             >
               −
             </button>
-            <span class="set">${s.setpoint ?? '–'}</span>
+            <span class="set"
+              >${s.setpoint ??
+              (range ? `${zattrs.target_temp_low} · ${zattrs.target_temp_high}` : '–')}</span
+            >
             <button
               class="nudge"
               aria-label="Raise setpoint"
@@ -1946,6 +1953,115 @@ export class MzcsCard extends LitElement {
         </div>
       </ha-card>
     `;
+  }
+
+  /** `layout: nest`: gather what the renderer needs; it draws, this reads and writes. */
+  private _renderNestLayout() {
+    const hass = this.hass!;
+    const cfg = this._config!;
+    const zones = cfg.zones.filter((z) => z.entity?.startsWith('climate.'));
+    const zone = this._zone()!;
+    const preset = resolveEcoPreset(cfg.features);
+    const display = resolveDisplay(cfg.display);
+    const steer = this._steeringFor(zone);
+    const labels = steer?.active ? this._steerLabels(zone) : undefined;
+    let usingEntity = '';
+    if (steer?.active && labels) {
+      for (const [entity, label] of labels) if (label === steer.label) usingEntity = entity;
+    }
+    return renderNest({
+      hass,
+      zones,
+      zoneIndex: Math.max(0, zones.indexOf(zone)),
+      state: this._nest,
+      usingEntity,
+      ecoOn: (z) => preset !== null && ecoActive(hass, z.entity, preset),
+      rooms: (z) => {
+        const sensors = normalizeRoomSensors(z.room_sensors);
+        const ref = reportReference(hass, [
+          z.entity,
+          ...sensors.map((x) => x.entity),
+          ...sensors.flatMap((x) => (x.last_seen ? [x.last_seen] : [])),
+        ]);
+        return sensors.map((rs) => {
+          const r = roomReading(hass, rs.entity, ref, { staleMs: display.staleMs, lastSeenEntity: rs.last_seen });
+          return { key: rs.entity, name: rs.name?.trim() || r.name, temp: r.temp, ageMs: r.ageMs };
+        });
+      },
+      set: (patch) => (this._nest = { ...this._nest, ...patch }),
+      selectZone: (i) => {
+        const z = zones[i];
+        const at = z ? cfg.zones.indexOf(z) : -1;
+        if (at >= 0 && at !== this._zoneIndex) {
+          this._zoneIndex = at;
+          // Day-detail caches are zone-specific (same rule as the tab handler).
+          this._rtDayCache.clear();
+          this._rtDaysOpen = new Set();
+          this._rtDayErr = new Map();
+          this._rtDayLoading = new Set();
+        }
+      },
+      openSetup: () => {
+        this._setupOpen = true;
+        if (this._setupTab === 'zones') void this._syncAllHolidays('Drift check');
+      },
+      nudge: (d) => this._nestNudge(d),
+      prefix: this._prefix,
+      ecoPreset: preset,
+      fanDurations: cfg.features?.fan_timer ?? [],
+      renderSchedule: (z) => this._renderSchedule(z),
+      hasHistory: (z) => entityExists(hass, zoneEntityId('runtime_today', this._prefix, slugify(z.name))),
+      history: (z) => this._nestHistory(z),
+      isDayOpen: (d) => this._rtDaysOpen.has(d),
+      toggleDay: (z, d) => void this._openDay(z, d),
+      renderDayDetail: (d) => this._renderDayDetail(d),
+      openSchedule: (z) => {
+        this._schedOpen = true;
+        if (!this._schedWeek) void this._loadWeek(z);
+      },
+    });
+  }
+
+  /** Runtime days for the Energy History page; same recorder read and cache keys as the Runtime row. */
+  private _nestHistory(zone: ZoneConfig) {
+    const hass = this.hass;
+    if (!hass) return undefined;
+    const runningId = zoneEntityId('running_sensor', this._prefix, slugify(zone.name));
+    const localDay = new Date();
+    localDay.setHours(0, 0, 0, 0);
+    const dayKey = localDay.getTime();
+    if (this._rtLoadedFor !== runningId || this._rtLoadedDay !== dayKey) {
+      if (this._rtLoadedDay !== undefined && this._rtLoadedDay !== dayKey) this._rtDayCache.delete(this._rtLoadedDay);
+      this._rtLoadedFor = runningId;
+      this._rtLoadedDay = dayKey;
+      this._rtDays = undefined;
+      queueMicrotask(() =>
+        void fetchDailyRuntimeFromHistory(hass, runningId, 10).then((d) => {
+          if (this._rtLoadedFor === runningId) this._rtDays = d;
+        }),
+      );
+    }
+    const d = this._rtDays;
+    if (!d) return undefined;
+    return d.ok ? { rows: d.rows } : { rows: [], error: d.error };
+  }
+
+  /** Dial chevrons: one target in single modes, the picked one in Heat-Cool. */
+  private _nestNudge(delta: number): void {
+    const zone = this._zone();
+    if (!zone || !this.hass) return;
+    const s = climateSummary(this.hass, zone.entity);
+    if (s.setpoint != null) return this._nudge(delta);
+    const sel = this._nest.sel;
+    if (!sel || s.targetLow == null || s.targetHigh == null) return;
+    const low = sel === 'low' ? s.targetLow + delta : s.targetLow;
+    const high = sel === 'high' ? s.targetHigh + delta : s.targetHigh;
+    if (high - low < 2) return;
+    void this.hass.callService('climate', 'set_temperature', {
+      entity_id: zone.entity,
+      target_temp_low: low,
+      target_temp_high: high,
+    });
   }
 
   private _renderRuntime(zone: ZoneConfig) {
@@ -3882,7 +3998,7 @@ export class MzcsCard extends LitElement {
     `;
   }
 
-  static styles = css`
+  static styles = [nestStyles, css`
     :host {
       --mzcs-accent: #1e88e5;
       --mzcs-accent-bright: #42a5f5;
@@ -3982,7 +4098,8 @@ export class MzcsCard extends LitElement {
     .set {
       font-size: 24px;
       font-weight: 500;
-      width: 36px;
+      min-width: 36px;
+      white-space: nowrap;
       text-align: center;
       flex: none;
     }
@@ -5085,7 +5202,7 @@ export class MzcsCard extends LitElement {
       padding: 4px 6px;
       font-size: 12px;
     }
-  `;
+  `];
 }
 
 declare global {

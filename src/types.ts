@@ -195,6 +195,11 @@ export interface MzcsCardConfig {
    */
   units?: TemperatureUnits;
   zones: ZoneConfig[];
+  /**
+   * `nest`: the round-dial look (opt-in). Absent or any other value = the
+   * default layout, byte-for-byte as before.
+   */
+  layout?: 'nest';
   seasons?: SeasonConfig[];
   season_switch?: SeasonSwitchMode;
   weather_entity?: string;

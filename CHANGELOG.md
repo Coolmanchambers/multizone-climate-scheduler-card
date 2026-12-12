@@ -4,6 +4,25 @@ All notable changes to the Multi-Zone Climate Scheduler Card are documented here
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.8.0-beta.1] - 2026-12-12
+
+Beta. Opt-in only: nothing changes unless you add `layout: nest` to the card config.
+
+### Added
+- **`layout: nest`**, a round-dial layout modelled on the classic Nest app: a home screen of zone
+  tiles, a zone screen with a dial (target ticks, the current temperature on the ring), a bottom
+  bar with Mode, Eco, Fan, Schedule and History, a temperature sensor list with report-age chips
+  (amber from 30 minutes, greyed from 60), and an Energy History page built from the existing
+  runtime history. The sensor list is display-only. Schedule opens the existing schedule view.
+  The provisioning engine and every generated object are unchanged.
+
+### Fixed
+- A zone in Heat·Cool showed a dash as its number; it now shows both targets.
+
+### Rolling back
+- The beta adds one config key, `layout`. Remove it before downgrading if you want the old
+  layout back; older bundles ignore the key.
+
 ## [0.7.17] - 2026-09-26
 
 ### Changed

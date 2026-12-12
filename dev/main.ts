@@ -44,6 +44,9 @@ const config: MzcsCardConfig = {
   features: { off_peak_entity: 'binary_sensor.off_peak_today', steering: true },
 };
 
+// `#layout=nest` opens the round-dial layout (opt-in; the default stays as is).
+if (new URLSearchParams(location.hash.slice(1)).get('layout') === 'nest') config.layout = 'nest';
+
 const hass = new MockHass();
 // Item 36 companions, seeded relative to the real clock so the harness shows
 // stable ages: fresh (3m), ageing (2h), and a device dead for a day whose temp
@@ -169,6 +172,7 @@ for (const [id, v] of [
 ] as const) {
   hass.set(id, { state: v, attributes: { friendly_name: id } });
 }
+(window as unknown as { mockHass: MockHass }).mockHass = hass;
 const card = document.createElement('multizone-climate-scheduler-card') as HTMLElement & {
   hass: import('../src/ha-types').HassLike;
   setConfig(c: MzcsCardConfig): void;
