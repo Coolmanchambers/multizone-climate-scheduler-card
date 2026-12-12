@@ -72,9 +72,8 @@ export interface NestCtx {
   /** thermostat preset the Eco button toggles; null = Eco disabled in config */
   ecoPreset: string | null;
   fanDurations: number[];
-  /** the existing schedule view, drawn inside the Schedule page */
+  /** the bubble schedule, drawn inside the Schedule page */
   renderSchedule: (zone: ZoneConfig) => unknown;
-  openSchedule: (zone: ZoneConfig) => void;
   /** runtime days from the recorder (the card loads them); undefined while loading */
   history: (zone: ZoneConfig) => { rows: DailyRuntimeDay[]; error?: string } | undefined;
   hasHistory: (zone: ZoneConfig) => boolean;
@@ -247,7 +246,7 @@ function bar(ctx: NestCtx, zone: ZoneConfig): TemplateResult {
     <button @click=${open('mode')}>${ICON.mode}MODE</button>
     <button class=${eco ? (ecoActive(ctx.hass, zone.entity, ctx.ecoPreset!) ? 'on' : '') : 'hide'} @click=${open('eco')}>${ICON.eco}ECO</button>
     <button class=${fk === 'none' ? 'hide' : left > 0 ? 'on' : ''} @click=${open('fan')}>${ICON.fan}FAN</button>
-    <button @click=${() => { ctx.openSchedule(zone); ctx.set({ page: 'schedule' }); }}>${ICON.sched}SCHEDULE</button>
+    <button @click=${() => ctx.set({ page: 'schedule' })}>${ICON.sched}SCHEDULE</button>
     ${ctx.hasHistory(zone) ? html`<button @click=${() => ctx.set({ page: 'history' })}>${ICON.hist}HISTORY</button>` : nothing}
   </div>`;
 }
@@ -319,7 +318,7 @@ function pageView(ctx: NestCtx, zone: ZoneConfig): TemplateResult {
   const title = ctx.state.page === 'schedule' ? 'Schedule' : 'Energy History';
   return html`<div class="n-page">
     <div class="n-phead"><button class="n-icon" aria-label="Back" @click=${() => ctx.set({ page: '' })}>‹</button><h2>${zone.name} · ${title}</h2></div>
-    <div class="n-pbody">${ctx.state.page === 'schedule' ? ctx.renderSchedule(zone) : historyList(ctx, zone)}</div>
+    <div class="n-pbody ${ctx.state.page}">${ctx.state.page === 'schedule' ? ctx.renderSchedule(zone) : historyList(ctx, zone)}</div>
   </div>`;
 }
 
@@ -403,6 +402,15 @@ export const nestStyles = css`
   .n-phead { display: flex; align-items: center; height: 52px; padding: 0 8px; background: #73757a; }
   .n-phead h2 { flex: 1; text-align: center; font-size: 18px; font-weight: 400; margin: 0 40px 0 0; }
   .n-pbody { padding: 12px; }
+  .n-pbody.schedule { padding: 0; }
+  .n-pad { padding: 12px; }
+  .n-sched { background: #f1f1ef; color: #444; }
+  .n-stitle { margin: 0; padding: 8px 16px; background: #e0e0df; font-size: 13px; font-weight: 600; text-align: center; }
+  .n-starget { display: flex; justify-content: center; gap: 8px; padding: 8px 12px 0; }
+  .n-root .n-starget button { padding: 6px 12px; border-radius: 16px; border: 1px solid #bbb; font-size: 13px; color: #333; }
+  .n-root .n-starget button.on { background: #1a66e8; border-color: #1a66e8; color: #fff; }
+  .n-swarn { margin: 0; padding: 8px 16px; font-size: 12px; color: #666; line-height: 1.4; }
+  .n-swarn.err { color: #c0203a; font-weight: 600; }
   .n-month { background: #ffffff14; text-align: center; font-size: 13px; font-weight: 600; padding: 6px; margin: 0 -12px; }
   .n-hrow { display: flex; align-items: center; min-height: 54px; width: 100%; text-align: left; border-bottom: 1px solid #ffffff1c; }
   .n-hrow .dl { width: 74px; flex: none; font-size: 14px; }

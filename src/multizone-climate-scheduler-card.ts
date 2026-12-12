@@ -7,6 +7,8 @@ import { resolveEcoPreset, resolveOffPeak, normalizeRoomSensors, normalizeCardCo
 import { formatAge, ageVisible, ageing } from './lib/last-seen';
 import { renderNest, nestStyles, type NestState } from './nest-layout';
 import { isNestLayout } from './lib/nest-view';
+import { renderNestSchedule, nestScheduleStyles, NEW_NEST_SCHED, type NestSchedState } from './nest-schedule';
+import { copyToOtherDays, scheduleTitle, tempLimits } from './lib/nest-schedule';
 import type { HassLike } from './ha-types';
 import { execContextFor } from './provision-exec';
 import { planIdShape } from './lib/provisioning';
@@ -1726,6 +1728,7 @@ export class MzcsCard extends LitElement {
     super.disconnectedCallback();
     if (this._tick) clearInterval(this._tick);
     this._tick = undefined;
+    this._nsFlush();
   }
 
   private _applyTheme(): void {
@@ -1988,7 +1991,10 @@ export class MzcsCard extends LitElement {
           return { key: rs.entity, name: rs.name?.trim() || r.name, temp: r.temp, ageMs: r.ageMs };
         });
       },
-      set: (patch) => (this._nest = { ...this._nest, ...patch }),
+      set: (patch) => {
+        if (patch.page !== undefined && patch.page !== 'schedule') this._nsClose();
+        this._nest = { ...this._nest, ...patch };
+      },
       selectZone: (i) => {
         const z = zones[i];
         const at = z ? cfg.zones.indexOf(z) : -1;
@@ -2009,17 +2015,115 @@ export class MzcsCard extends LitElement {
       prefix: this._prefix,
       ecoPreset: preset,
       fanDurations: cfg.features?.fan_timer ?? [],
-      renderSchedule: (z) => this._renderSchedule(z),
+      renderSchedule: (z) => this._renderNestSchedule(z),
       hasHistory: (z) => entityExists(hass, zoneEntityId('runtime_today', this._prefix, slugify(z.name))),
       history: (z) => this._nestHistory(z),
       isDayOpen: (d) => this._rtDaysOpen.has(d),
       toggleDay: (z, d) => void this._openDay(z, d),
       renderDayDetail: (d) => this._renderDayDetail(d),
-      openSchedule: (z) => {
-        this._schedOpen = true;
-        if (!this._schedWeek) void this._loadWeek(z);
-      },
     });
+  }
+
+  /** `layout: nest` bubble schedule: the same season (or holiday) rows the default drawer edits. */
+  private _renderNestSchedule(zone: ZoneConfig) {
+    const hass = this.hass!;
+    const schedId = this._scheduleEntityId(zone);
+    if (!schedId || !entityExists(hass, schedId)) return html`<p class="n-note">No schedule for this zone yet.</p>`;
+    if (this._schedLoadedFor !== schedId) {
+      this._nsFlush(); // still pinned to the schedule it was edited on
+      this._ns = NEW_NEST_SCHED;
+      this._schedLoadedFor = schedId;
+      this._schedWeek = undefined;
+      this._clearSchedEdit();
+      queueMicrotask(() => void this._loadWeek(zone));
+    }
+    const week = this._schedWeek;
+    if (!week) return html`<p class="n-note">${this._schedError ?? 'Loading…'}</p>`;
+    // Off periods from HA's own editor: the existing read-only view, so they survive.
+    if (weekHasGaps(week)) return html`<div class="n-pad">${this._renderScheduleBody(zone)}</div>`;
+
+    const day = (d: DayKey): ScheduleBlock[] =>
+      (this._nsPending?.schedId === schedId ? this._nsPending.days.get(d) : undefined) ??
+      rangesToDayBlocks((this._schedWeek?.[d] ?? []) as TimeRange[]);
+    const season = hass.states[globalEntityId('season_select', this._prefix)]?.state ?? '';
+    const holiday = this._holidayEditable(zone);
+    const source = this._holidaySource(zone);
+    const target = (t: 'season' | 'holiday', text: string) => html`<button
+      class=${this._schedTarget === t ? 'on' : ''}
+      @click=${() => {
+        this._nsClose();
+        this._switchSchedTarget(t);
+      }}
+    >${text}</button>`;
+    return html`<div class="n-sched">
+      <p class="n-stitle">
+        ${scheduleTitle(ALL_DAYS.flatMap(day))} · ${season}${holiday && this._schedTarget === 'holiday' ? ' · holiday rows' : ''}
+      </p>
+      ${holiday ? html`<div class="n-starget">${target('season', 'Season rows')}${target('holiday', 'Off-peak holiday rows')}</div>` : nothing}
+      ${source && (holiday || this._offPeakState()?.active) ? html`<p class="n-swarn">${this._holidayExplain(zone, source)}</p>` : nothing}
+      ${this._schedError ? html`<p class="n-swarn err">Not saved: ${this._schedError}</p>` : nothing}
+      ${renderNestSchedule({
+        day,
+        today: ALL_DAYS[(new Date().getDay() + 6) % 7]!,
+        state: () => this._ns,
+        lim: tempLimits(hass.states[zone.entity]?.attributes, this._units()),
+        set: (patch) => (this._ns = { ...this._ns, ...patch }),
+        edit: (d, blocks, now) => this._nsEdit(d, blocks, now),
+        copyDay: (from) => {
+          const name = from.charAt(0).toUpperCase() + from.slice(1);
+          if (!window.confirm(`Copy ${name} to every day? This replaces the other six days.`)) return;
+          for (const [d, blocks] of copyToOtherDays(from, day(from))) this._nsEdit(d, blocks);
+          this._nsFlush();
+        },
+      })}
+    </div>`;
+  }
+
+  /** Keep a day's edit on screen and save it after a pause, or at once. */
+  private _nsEdit(day: DayKey, blocks: ScheduleBlock[], now = false): void {
+    const schedId = this._schedLoadedFor;
+    if (!schedId) return;
+    if (this._nsPending?.schedId !== schedId) this._nsPending = { schedId, days: new Map() };
+    this._nsPending.days.set(day, blocks);
+    this._schedError = undefined;
+    this.requestUpdate();
+    clearTimeout(this._nsTimer);
+    if (now) this._nsFlush();
+    else this._nsTimer = setTimeout(() => this._nsFlush(), 700);
+  }
+
+  /** Write the pending days. Saves run one after another so none reads a stale week. */
+  private _nsFlush(): void {
+    clearTimeout(this._nsTimer);
+    const pending = this._nsPending;
+    const fallback = this._schedWeek;
+    if (!pending || pending.days.size === 0 || !fallback || this._schedLoadedFor !== pending.schedId) return;
+    const { schedId, days } = pending;
+    const batch = [...days];
+    const name = this._schedName;
+    this._nsChain = this._nsChain.then(async () => {
+      // A newer edit of the same day has its own save coming.
+      const live = batch.filter(([d, blocks]) => days.get(d) === blocks);
+      if (live.length === 0) return;
+      const done = () => {
+        for (const [d, blocks] of live) if (days.get(d) === blocks) days.delete(d);
+      };
+      try {
+        const week = await this._commitSchedule(schedId, live.map(([d, blocks]) => [[d], blocks]), fallback, name);
+        if (this._schedLoadedFor === schedId) this._schedWeek = week;
+        done();
+        await this._syncHolidayFor(schedId);
+      } catch (e) {
+        done(); // show what is really stored, with the reason
+        this._schedError = errorText(e);
+      }
+      this.requestUpdate();
+    });
+  }
+
+  private _nsClose(): void {
+    this._nsFlush();
+    this._ns = NEW_NEST_SCHED;
   }
 
   /** Runtime days for the Energy History page; same recorder read and cache keys as the Runtime row. */
@@ -2721,21 +2825,12 @@ export class MzcsCard extends LitElement {
     const det = this._activeDet(this._schedWeek);
     this._schedBusy = true;
     try {
-      // Fresh-base merge (QA-R C1-2): refetch the week so days edited
-      // concurrently elsewhere (native HA editor, another device) survive -
-      // only the sets drafted HERE are replaced.
-      const freshCfg = await fetchScheduleConfig(this.hass, schedId);
-      let week = ((freshCfg?.week as Week | undefined) ?? this._schedWeek) as Week;
+      const sets: Array<[DayKey[], ScheduleBlock[]]> = [];
       for (const [setKey, blocks] of this._schedDrafts) {
         const days = det.sets[setKey];
-        if (days) week = replaceSetBlocks(week, days, blocks);
+        if (days) sets.push([days, blocks]);
       }
-      await updateScheduleWeek(
-        this.hass,
-        schedId,
-        week as unknown as Record<string, unknown>,
-        freshCfg?.name ?? this._schedName,
-      );
+      const week = await this._commitSchedule(schedId, sets, this._schedWeek, this._schedName);
       if (this._schedLoadedFor === schedId) {
         this._schedWeek = week;
         this._clearSchedEdit();
@@ -2748,6 +2843,29 @@ export class MzcsCard extends LitElement {
     } finally {
       this._schedBusy = false;
     }
+  }
+
+  /**
+   * Fresh-base merge (QA-R C1-2): refetch the week so days edited concurrently
+   * elsewhere (native HA editor, another device) survive - only the sets passed
+   * here are replaced.
+   */
+  private async _commitSchedule(
+    schedId: string,
+    sets: Array<[DayKey[], ScheduleBlock[]]>,
+    fallback: Week,
+    fallbackName: string,
+  ): Promise<Week> {
+    const freshCfg = await fetchScheduleConfig(this.hass!, schedId);
+    let week = (freshCfg?.week as Week | undefined) ?? fallback;
+    for (const [days, blocks] of sets) week = replaceSetBlocks(week, days, blocks);
+    await updateScheduleWeek(
+      this.hass!,
+      schedId,
+      week as unknown as Record<string, unknown>,
+      freshCfg?.name ?? fallbackName,
+    );
+    return week;
   }
 
   /** Item 63: re-derive the holiday twin of ONE season schedule after a Save. */
@@ -2790,6 +2908,12 @@ export class MzcsCard extends LitElement {
   }
 
   private _schedLoadedFor?: string;
+
+  @state() private _ns: NestSchedState = NEW_NEST_SCHED;
+  /** Unsaved bubble edits, pinned to the schedule they were made on. */
+  private _nsPending?: { schedId: string; days: Map<DayKey, ScheduleBlock[]> };
+  private _nsTimer?: ReturnType<typeof setTimeout>;
+  private _nsChain: Promise<void> = Promise.resolve();
 
   /**
    * Live off-peak status (item 7), or null when the feature is not configured.
@@ -3998,7 +4122,7 @@ export class MzcsCard extends LitElement {
     `;
   }
 
-  static styles = [nestStyles, css`
+  static styles = [nestStyles, nestScheduleStyles, css`
     :host {
       --mzcs-accent: #1e88e5;
       --mzcs-accent-bright: #42a5f5;

@@ -4,6 +4,14 @@ All notable changes to the Multi-Zone Climate Scheduler Card are documented here
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.8.0-beta.3] - 2026-12-12
+
+Beta. Opt-in `layout: nest` only.
+
+### Added
+- Nest layout Schedule page: a light week view of bubbles. Tap a bubble to open it as a pill in place: drag sideways for time (15-minute steps), up/down for temperature, or use the arrows and the panel below. Heat·Cool bubbles hold a heat and a cool number, kept at least 3 °F (2 °C) apart. Add, Remove and Copy day to every day (with a confirm). Changes save to the same schedule helpers as the standard view, and an enabled zone applies an edit to the block in force at once.
+- Known limit: the last bubble of a day also covers that day's early hours (no carry from the day before yet).
+
 ## [0.8.0-beta.2] - 2026-12-12
 
 Beta. Opt-in `layout: nest` only.
