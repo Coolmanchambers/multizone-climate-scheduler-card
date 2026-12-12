@@ -1848,6 +1848,29 @@ describe('room control: the old writers are retired before the new one exists', 
     expect(log.join('\n')).toContain(`REFUSED: ${ROOM} could not be read`);
   });
 
+  // Sol preflight review: the text "not found" outvoted an explicit 503.
+  const answering = (answer: unknown) => {
+    const f = seeded();
+    const base = f.hass.callApi!;
+    f.hass.callApi = async (method, path, data) => {
+      if (`${method} ${path}` === probe) throw answer;
+      return base(method, path, data);
+    };
+    return f;
+  };
+
+  it('refuses when the read fails with a status other than 404, whatever its text says', async () => {
+    const { hass, calls } = answering({ status_code: 503, body: { message: 'Upstream host not found' } });
+    expect((await executePlan(hass, plainUpdate(), ctx([]))).ok).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
+  it('reads a plain 404 as no room automation', async () => {
+    const { hass, autos } = answering({ status_code: 404, body: { message: 'Resource not found' } });
+    expect((await executePlan(hass, plainUpdate(), ctx([]))).ok).toBe(true);
+    expect(JSON.stringify(autos.get(ENGINE))).toContain('"climate.upstairs"');
+  });
+
   it('does not read a zone again once preflight found no room automation', async () => {
     let reads = 0;
     const { hass, autos } = seeded([], (c) => c.key === probe && ++reads > 1);

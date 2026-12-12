@@ -148,10 +148,12 @@ function errText(e: unknown): string {
   return String(e);
 }
 
-/** True only for a definite does-not-exist response (REST 404 / "not found"). */
+/** True only for a definite does-not-exist response: status 404, or "not found" when there is no status. */
 function isNotFound(e: unknown): boolean {
   const status = (e as { status_code?: number; status?: number } | null | undefined);
-  if (status && (status.status_code === 404 || status.status === 404)) return true;
+  // A stated status wins: a 503 whose text says "not found" is not absence.
+  const code = status?.status_code ?? status?.status;
+  if (code != null) return Number(code) === 404;
   return /\b404\b|not.found/i.test(errText(e));
 }
 

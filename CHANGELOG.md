@@ -4,10 +4,10 @@ All notable changes to the Multi-Zone Climate Scheduler Card are documented here
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.8.0-beta.4] - 2026-12-12
 
-Affects installs with `features.steering: true` only. Installs without it generate the same
-output as before.
+Beta. Room-sensor control. It affects installs with `features.steering: true` only; installs
+without it generate the same output as before.
 
 ### Changed
 - Comfort steering is replaced by **room control**. Pick a room (on the card, or by time of day) and the schedule's targets apply to that room: the card moves the thermostat's setpoint by the difference between the thermostat and the room, at most 5 °F (3 °C). It works in heat, cool and Heat·Cool, has no timer and no separate target, and never changes the thermostat's mode. While the thermostat is in a different mode than the schedule, nothing is written and the card says so.
@@ -15,12 +15,44 @@ output as before.
 - +/- on an enabled room-controlled zone holds the new target until the next block, and never writes the thermostat directly; while the zone is paused it does nothing and says why. A change made at the thermostat also holds.
 - One command at a time: a change waits until the thermostat reports the last command, or about 10 minutes.
 - The room is used only while its sensor reports (silent 15 minutes into a heating or cooling run, or 65 minutes idle, falls back to the thermostat).
+- Switching a zone off and on again sends the current target once, even if the thermostat never confirmed the last one.
 
 ### Removed
-- The `<prefix>_mzcs_steering` automation, the override timer and steering target per zone, and the override duration and steering band helpers. The next Apply plans their removal; hand-edited or user-owned objects are kept. New per zone with rooms: `room_state` and `room_hold` text helpers.
+- The `<prefix>_mzcs_steering` automation, the override timer and steering target per zone, and the override duration and steering band helpers. The next Apply plans their removal; hand-edited or user-owned objects are kept.
 
 ### Upgrading
-- Re-run Apply. It updates the engine and deletes the old steering automation before it creates any room automation. If the engine or the old room-control automation was edited by hand, Apply refuses and says why, so two automations never write one thermostat. If a room automation cannot be created, the previous engine is put back.
+Press Preview before Apply. On an install with room steering it plans:
+
+| Plan | What |
+|---|---|
+| Update | the schedule engine |
+| Create | per zone with room sensors: one room-control automation, a `room_state` and a `room_hold` text helper |
+| Delete | the `<prefix>_mzcs_steering` automation |
+| Delete | per zone: the override timer and the steering target |
+| Delete | the override duration, lowest setpoint and highest setpoint helpers |
+
+- Apply updates the engine and deletes the old steering automation before it creates any room automation. If the engine or the old steering automation was edited by hand, Apply refuses and says why, so two automations never write one thermostat. If a room automation cannot be created, the previous engine is put back.
+- Apply first reads whether each zone already has a room automation. If Home Assistant cannot answer, nothing is changed; run it again.
+- Removing a zone's room sensors, or turning steering off, deletes its room automation before the engine takes the zone back. If that delete fails, the engine stays off the zone, the zone's helpers are kept, and Apply reports it.
+
+### Config
+No key is new or renamed. `features.steering` keeps its name and now turns on room control;
+`room_sensors` is unchanged.
+
+### Rolling back
+There is no config key to remove. There is one thing to do **before** you downgrade, or two
+automations can write the same thermostat: beta.3 puts the zone back in the schedule engine
+and creates its steering automation before it deletes the room automation, and keeps the room
+automation if it was edited or the delete fails.
+
+1. Switch the zone off on the card.
+2. In Home Assistant, Settings > Automations, delete "Climate: <zone> room control" (your prefix in place of "Climate") for every zone that has one.
+3. In HACS, redownload 0.8.0-beta.3 and hard-refresh the dashboard.
+4. Press Preview, then Apply. It recreates the steering automation and its timer, target and settings helpers (settings start at their defaults) and puts the zone back in the engine.
+5. Set the thermostat by hand if it still shows an adjusted temperature; the engine writes again at the next block.
+6. Switch the zone on.
+
+The `room_state` and `room_hold` helpers stay behind unused. Delete them by hand if you want.
 
 ## [0.8.0-beta.3] - 2026-12-12
 
