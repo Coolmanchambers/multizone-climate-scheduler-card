@@ -890,7 +890,8 @@ async function oldWriterBlocker(hass: HassLike, plan: Plan, rooms: string[], ctx
   return null;
 }
 
-export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext): Promise<ExecResult> {
+/** `roomDelete`: the guarded room-automation delete below, which must not hand over again. */
+export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, roomDelete = false): Promise<ExecResult> {
   const result: ExecResult = { created: 0, adopted: 0, updated: 0, deleted: 0, skipped: 0, ok: true };
   const createdRecords: CreatedRecord[] = [];
   // Room control: the engine as it was, put back if the room automations fail.
@@ -932,7 +933,8 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext):
   // Any room writer that will exist after this Apply, new or already registered.
   const roomSide = rooms.length > 0 || [...plan.adopt, ...plan.update, ...plan.noop].some(isRoom);
   const writesEngine = [...plan.create, ...plan.update].some((a) => a.id === `automation:${engineUid}`);
-  const handsOver = roomSide || writesEngine || plan.delete.some((a) => !isRoom(a));
+  // Room deletes too: an Apply that only deletes room automations still hands zones back.
+  const handsOver = roomSide || writesEngine || (roomDelete ? plan.delete.some((a) => !isRoom(a)) : plan.delete.length > 0);
   // Preflight, before ANY write: which zones have a room automation. Guessing on a
   // failed read would leave a zone with two writers, or with none.
   const writers = new Map<string, Record<string, unknown>>();
@@ -974,7 +976,7 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext):
       let cfg: Record<string, unknown> | null | undefined = writers.get(slug);
       const gone = plan.delete.filter((a) => a.id === `automation:${uidOf(slug)}`);
       if (gone.length) {
-        const r = await executePlan(hass, { create: [], adopt: [], update: [], delete: gone, noop: [] }, ctx);
+        const r = await executePlan(hass, { create: [], adopt: [], update: [], delete: gone, noop: [] }, ctx, true);
         result.deleted += r.deleted;
         result.skipped += r.skipped;
         result.ok &&= r.ok;
@@ -992,7 +994,11 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext):
       for (const a of kept) ctx.log(`KEEP ${a.id} - its room automation still exists`);
       result.skipped += kept.length;
       plan = { ...plan, delete: plan.delete.filter((a) => !kept.includes(a)) };
-      ctx.log(`LEFTOVER ROOM AUTOMATIONS for ${left.join(', ')}: the engine does NOT schedule those zones. Delete them, then run Apply again.`);
+      ctx.log(
+        roomSide || writesEngine
+          ? `LEFTOVER ROOM AUTOMATIONS for ${left.join(', ')}: the engine does NOT schedule those zones. Delete them, then run Apply again.`
+          : `LEFTOVER ROOM AUTOMATIONS for ${left.join(', ')}: this Apply does not rewrite the engine, so the engine AND the room automation may both be writing those zones. Delete them, then run Apply again.`,
+      );
       ctx = engineWithout(ctx, left);
       result.ok = false;
     }

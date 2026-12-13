@@ -236,7 +236,7 @@ import {
 } from './lib/provisioning';
 import { defaultSchedules } from './lib/default-schedules';
 import { roomControl, roomInUse, roomNotes, shownSummary, holdValue, THERMOSTAT, type RoomControl } from './lib/room-card';
-import { roomEligible } from './lib/room-control';
+import { roomEligible, roomLimits } from './lib/room-control';
 import { NEST_STALE_MIN } from './lib/nest-view';
 import { configSummary, type SummaryGroup } from './lib/config-summary';
 import { fetchExisting } from './registry-read';
@@ -2205,7 +2205,7 @@ export class MzcsCard extends LitElement {
     const low = sel === 'low' ? s.targetLow + delta : s.targetLow;
     const high = sel === 'high' ? s.targetHigh + delta : s.targetHigh;
     if (rc?.enabled) return rc.holds ? this._hold(zone, rc, sel === 'low' ? 'h' : 'c', sel === 'low' ? low : high) : undefined;
-    if (high - low < 2) return;
+    if (high - low < roomLimits(this._units()).gap) return;
     void this.hass.callService('climate', 'set_temperature', {
       entity_id: zone.entity,
       target_temp_low: low,
@@ -3662,8 +3662,9 @@ export class MzcsCard extends LitElement {
         let loT = celsius ? 5 : 45;
         let hiT = celsius ? 35 : 95;
         if (cur.mode === 'heat_cool') {
-          if (field === 'cool_temp' && cur.heat_temp != null) loT = cur.heat_temp + 2;
-          if (field === 'heat_temp' && cur.cool_temp != null) hiT = cur.cool_temp - 2;
+          const gap = roomLimits(celsius ? 'C' : 'F').gap;
+          if (field === 'cool_temp' && cur.heat_temp != null) loT = cur.heat_temp + gap;
+          if (field === 'heat_temp' && cur.cool_temp != null) hiT = cur.cool_temp - gap;
         }
         cur[field] = Math.max(loT, Math.min(hiT, v));
       });

@@ -137,24 +137,24 @@ export function decideRoom(i: RoomInput, units: TemperatureUnits = 'F'): RoomDec
   const hold = (i.hold.until ?? 0) > i.now ? i.hold : {};
   const H = hold.h ?? i.blk_h;
   const C = hold.c ?? i.blk_c;
-  const m = i.blk_mode ?? i.live_mode;
+  // The thermostat's own mode decides which block temperatures apply; the mode is never written.
+  const m = i.live_mode;
   const range = m === 'heat_cool';
-  const targets: Array<number | null> = m === 'heat' ? [H] : m === 'cool' ? [C] : range ? [H, C] : [];
+  const targets: Array<number | null> = i.blk_mode === 'off' ? [] : m === 'heat' ? [H] : m === 'cool' ? [C] : range ? [H, C] : [];
   const live: Array<number | null> = range ? [i.lo, i.hi] : [i.sp];
   const stop = !targets.length
     ? 'off'
-    : i.live_mode !== m
-      ? 'mode'
-      : targets.includes(null) || live.includes(null) || (ctrl && i.t === null)
-        ? 'nodata'
-        : range && C! - H! < lim.gap
-          ? 'gap'
-          : '';
+    : targets.includes(null) || live.includes(null) || (ctrl && i.t === null)
+      ? 'nodata'
+      : range && C! - H! < lim.gap
+        ? 'gap'
+        : '';
   // k='' marks a stand-down: what was sent before it is never retried after it.
   // An unreadable thermostat keeps an unreported command, so recovery does not resend it.
   // A command still pending when the thermostat leaves its mode is forgotten whole.
-  const drop = stop === 'mode' && !s.ok ? { c: [], l: [] } : {};
-  if (stop) return none({ ...base, ...drop, k: stop === 'nodata' && !s.ok ? (s.k ?? '') : '', x: stop });
+  const left = !s.ok && !!s.k && !s.k.startsWith(`${m}|`);
+  const drop = left ? { c: [], l: [] } : {};
+  if (stop) return none({ ...base, ...drop, k: stop === 'nodata' && !s.ok && !left ? (s.k ?? '') : '', x: stop });
   // Stored numbers keep 1 decimal: converted units give long floats.
   const tidy = (v: number): number => Math.floor(v * 10 + 0.5) / 10;
   const t = (targets as number[]).map(tidy);

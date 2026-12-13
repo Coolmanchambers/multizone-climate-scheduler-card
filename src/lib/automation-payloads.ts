@@ -597,14 +597,15 @@ export function roomDecisionTemplate(units: TemperatureUnits = 'F'): string {
     "{% set hold = inp.hold if inp.hold.get('until', 0) > inp.now else {} %}",
     "{% set heat = hold.get('h') if hold.get('h') is not none else inp.blk_h %}",
     "{% set cool = hold.get('c') if hold.get('c') is not none else inp.blk_c %}",
-    '{% set m = inp.blk_mode if inp.blk_mode is not none else inp.live_mode %}',
-    "{% set t = [heat] if m == 'heat' else ([cool] if m == 'cool' else ([heat, cool] if m == 'heat_cool' else [])) %}",
+    '{% set m = inp.live_mode %}',
+    "{% set t = [] if inp.blk_mode == 'off' else ([heat] if m == 'heat' else ([cool] if m == 'cool' else ([heat, cool] if m == 'heat_cool' else []))) %}",
     "{% set live = [inp.lo, inp.hi] if m == 'heat_cool' else [inp.sp] %}",
-    "{% set stop = 'off' if not t else ('mode' if inp.live_mode != m else ('nodata' if none in t or none in live or (ctrl and inp.t is none) else " +
-      `('gap' if m == 'heat_cool' and cool - heat < ${lim.gap} else ''))) %}`,
+    "{% set stop = 'off' if not t else ('nodata' if none in t or none in live or (ctrl and inp.t is none) else " +
+      `('gap' if m == 'heat_cool' and cool - heat < ${lim.gap} else '')) %}`,
+    "{% set left = not s.get('ok') and s.get('k') and not s.get('k').startswith(m ~ '|') %}",
     '{% set tk = namespace(n=[], s=[]) %}',
     `{% for v in t if v is not none %}{% set w = ${tidy('v')} %}{% set tk.n = tk.n + [w] %}{% set tk.s = tk.s + ['%g' % w] %}{% endfor %}`,
-    "{% if stop %}{% set sb = dict(base, c=[], l=[]) if stop == 'mode' and not s.get('ok') else base %}{{ dict(write=false, cmd=[], hand=none, st=dict(sb, k=(s.get('k', '') if stop == 'nodata' and not s.get('ok') else ''), x=stop)) }}",
+    "{% if stop %}{% set sb = dict(base, c=[], l=[]) if left else base %}{{ dict(write=false, cmd=[], hand=none, st=dict(sb, k=(s.get('k', '') if stop == 'nodata' and not s.get('ok') and not left else ''), x=stop)) }}",
     // A short unreadable reading keeps the last command standing - unless the target moved.
     "{% elif x == 'blip' and not inp.new and (s.get('k') or '').startswith(m ~ '|' ~ (tk.s | join('|')) ~ '|') %}{{ dict(write=false, cmd=[], hand=none, st=dict(base, x=x)) }}",
     '{% else %}{% set t = tk.n %}',
@@ -728,6 +729,8 @@ export function roomAutomation(
         entity_id: [
           zone.climate,
           ...rooms.map((r) => r.entity),
+          // The temperature can update before its last_seen companion from the same report.
+          ...new Set(Object.values(row.seens).filter((e) => !row.rooms.includes(e))),
           row.select,
           row.hold,
           row.periods,
@@ -827,7 +830,8 @@ export function roomAutomation(
                 {
                   alias: 'Read the sensor period',
                   variables: {
-                    dp_entity: "{{ state_attr(repeat.item.periods, 'sensor') }}",
+                    // Not state_attr(): `sensor` exists only inside a slot, and Spook flags a named read of it.
+                    dp_entity: "{{ states[repeat.item.periods].attributes.get('sensor') if states[repeat.item.periods] is not none else none }}",
                     dp_idx: '{{ repeat.item.rooms.index(dp_entity) if dp_entity in repeat.item.rooms else -1 }}',
                     period:
                       "{{ ((as_timestamp(state_attr(repeat.item.periods, 'next_event')) | int) ~ '|' ~ dp_idx) if state_attr(repeat.item.periods, 'next_event') is not none else 'none' }}",
@@ -873,7 +877,8 @@ export function roomAutomation(
                       `live_mode=states(${climate}), sp=${attr('temperature')}, lo=${attr('target_temp_low')}, hi=${attr('target_temp_high')}, ` +
                       `t=${attr('current_temperature')}, action=${attr('hvac_action')}, ` +
                       `dmin=${attr('min_temp')} | float(${lim.lo}), dmax=${attr('max_temp')} | float(${lim.hi}), ` +
-                      'blk_mode=blk_mode, blk_h=blk_heat, blk_c=blk_cool if blk_cool is not none or blk_mode == \'heat\' else blk_heat, new=new_block, ' +
+                      // No borrowing: a missing temperature stays missing, so nothing is written (never invented).
+                      'blk_mode=blk_mode, blk_h=blk_heat, blk_c=blk_cool, new=new_block, ' +
                       `hold=(states(repeat.item.hold) | from_json(default={})) if states(repeat.item.hold)[:1] == '{' else {}, ` +
                       'sel=idx, r=r, seen=seen, period=period, ' +
                       `max_bias=states('${globalEntityId('steer_max_offset', prefix)}') | float(${lim.maxBias}), st=st) }}`,

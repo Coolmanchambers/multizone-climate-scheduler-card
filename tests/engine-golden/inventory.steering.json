@@ -2008,7 +2008,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Climate: Zone One room control",
-      "sig": "4deeed4f"
+      "sig": "f9d54c35"
     }
   },
   {
@@ -2016,7 +2016,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Climate: Zone Two room control",
-      "sig": "c82e3dce"
+      "sig": "b4893422"
     }
   }
 ]

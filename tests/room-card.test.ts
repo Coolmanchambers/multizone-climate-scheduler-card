@@ -76,7 +76,7 @@ describe('when +/- stores a hold instead of writing the thermostat', () => {
 
   it('writes directly when the zone is off or the automation is standing down on purpose', () => {
     expect(read(hass({ k: 'heat|70|0' }, '', 'off')).holds).toBe(false);
-    for (const x of ['mode', 'off', 'eco', 'guard', 'noblock']) expect(read(hass({ k: '', x })).holds, x).toBe(false);
+    for (const x of ['off', 'eco', 'guard', 'noblock']) expect(read(hass({ k: '', x })).holds, x).toBe(false);
   });
 
   // Review 2, H4: 'guard' with an empty key still wrote the thermostat.
@@ -102,8 +102,8 @@ describe('when +/- stores a hold instead of writing the thermostat', () => {
     expect(JSON.parse(holdValue(rc, 'h', 71, NOW + 60, 'F')!)).toEqual({ h: 71, c: null, until: NOW + 60 });
   });
 
-  it('says why a mode mismatch or an unreachable target writes nothing', () => {
-    expect(roomNotes(read(hass({ k: '', x: 'mode' })))[0]).toContain('different mode');
+  it('says why a missing block temperature or an unreachable target writes nothing', () => {
+    expect(roomNotes(read(hass({ k: '', x: 'nodata' })))[0]).toContain("no temperature for the thermostat's mode");
     expect(roomNotes(read(hass({ k: '', x: 'limit' })))[0]).toContain('can reach');
   });
 });

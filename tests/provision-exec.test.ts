@@ -1800,6 +1800,52 @@ describe('room control: the old writers are retired before the new one exists', 
     });
   }
 
+  // beta.5 item 3: an Apply whose only change is a room delete; the engine is already
+  // current (noop), so it schedules the zone the moment the room automation is gone.
+  describe('a delete-only Apply still runs the room preflight', () => {
+    const deleteOnly = (): Plan => {
+      const p = emptyPlan();
+      p.noop.push({ op: 'noop', id: `automation:${ENGINE}`, kind: 'automation' } as never);
+      p.delete.push({ op: 'delete', id: `automation:${ROOM}`, kind: 'automation' });
+      return p;
+    };
+    const withRoom = (failOn?: (c: Call) => boolean) => {
+      const f = seeded([], failOn);
+      f.autos.set(ROOM, signedAs({ id: ROOM, alias: ROOM, triggers: [], actions: [] }));
+      return f;
+    };
+    const reads = (calls: Call[]) => calls.filter((c) => c.key.startsWith('GET config/automation/config/climate_mzcs_room_')).length;
+
+    it('reads every room automation before the delete, and confirms it gone', async () => {
+      const { hass, autos, calls } = withRoom();
+      const res = await executePlan(hass, deleteOnly(), ctx([]));
+      expect(res.ok).toBe(true);
+      // Preflight reads every zone first; the delete reads its target, then confirms it gone.
+      expect(calls.slice(0, ZONES.length).map((c) => c.key)).toEqual(ZONES.map((z) => `GET config/automation/config/climate_mzcs_room_${z.slug}`));
+      expect(reads(calls)).toBe(ZONES.length + 2);
+      expect(writes(calls)).toEqual([`DELETE ${ROOM}`]);
+      expect(autos.has(ROOM)).toBe(false);
+      expect(res.deleted).toBe(1);
+    });
+
+    it('refuses before any write when a room automation cannot be read', async () => {
+      const { hass, calls } = withRoom((c) => c.key === probe);
+      const log: string[] = [];
+      expect((await executePlan(hass, deleteOnly(), ctx(log))).ok).toBe(false);
+      expect(writes(calls)).toEqual([]);
+      expect(log.join('\n')).toContain(`REFUSED: ${ROOM} could not be read`);
+    });
+
+    it('a failed delete is reported, saying the engine and the room automation may both be writing', async () => {
+      const { hass, autos } = withRoom((c) => c.key === `DELETE config/automation/config/${ROOM}`);
+      const log: string[] = [];
+      expect((await executePlan(hass, deleteOnly(), ctx(log))).ok).toBe(false);
+      expect(autos.has(ROOM)).toBe(true);
+      expect(log.join('\n')).toContain('LEFTOVER ROOM AUTOMATIONS for upstairs');
+      expect(log.join('\n')).toContain('the engine AND the room automation may both be writing');
+    });
+  });
+
   // A leftover room automation keeps what it reads, so it never runs half-wired.
   const HELPERS = [
     'input_text.climate_upstairs_room_state',

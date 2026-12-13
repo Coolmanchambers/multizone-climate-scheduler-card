@@ -71,7 +71,7 @@ export function roomControl(hass: HassLike, prefix: string, zone: ZoneConfig, no
     ? parts.slice(1, -1).map(Number)
     : (range ? [attrs.target_temp_low, attrs.target_temp_high] : [attrs.temperature]).map(Number);
   // Direct writes only where the automation is deliberately standing down.
-  const holds = enabled && ['heat', 'cool', 'heat_cool'].includes(mode) && !['mode', 'off', 'eco', 'guard', 'noblock'].includes(st.x ?? '');
+  const holds = enabled && ['heat', 'cool', 'heat_cool'].includes(mode) && !['off', 'eco', 'guard', 'noblock'].includes(st.x ?? '');
   return {
     selectId,
     holdId,
@@ -124,16 +124,15 @@ export function roomNotes(rc: RoomControl): string[] {
   const room = rc.selected;
   const x = rc.st.x;
   if (x === 'gap') out.push('Heat and cool targets are too close together to apply.');
-  if (x === 'mode') out.push('The thermostat is in a different mode than the schedule, so it is not being adjusted.');
+  if (x === 'nodata') out.push("Nothing to write: the schedule block has no temperature for the thermostat's mode, or the thermostat's setpoint is unreadable.");
   if (x === 'limit') out.push('The target is outside what the thermostat can reach.');
   // +/- does nothing on an enabled zone while it is stood down, so say why.
   if (rc.enabled && !rc.holds) {
     const why: Record<string, string> = {
-      off: 'The schedule block is off',
+      off: 'The schedule block or the thermostat is off',
       eco: 'Eco is on',
       guard: 'The guard entity is on',
       noblock: 'No schedule block is in force',
-      mode: '',
     };
     const reason = why[x ?? ''] ?? 'The thermostat is not in a mode that takes a target';
     if (reason) out.push(`${reason}, so + and - are unavailable.`);

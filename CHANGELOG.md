@@ -4,6 +4,20 @@ All notable changes to the Multi-Zone Climate Scheduler Card are documented here
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- Room control follows the thermostat's own mode instead of standing down when it differs from the block: Heat applies the block's heat temperature, Cool its cool temperature, Heat·Cool both, Off nothing. It still never writes the mode. A block with no temperature for that mode, or an `off` block, writes nothing, and the card says why. A missing cool temperature is no longer filled in from the block's heat temperature.
+- The room automation also runs when a room's `last_seen` entity updates, so a sensor that comes back is used at once.
+- The sensor schedule is read without naming its `sensor` attribute, which Spook flagged on an empty sensor schedule.
+- One heat-to-cool gap everywhere: 3 °F or 1.5 °C. The dial and the schedule drawer allowed 2 °F; the Nest-style editor allowed 2 °C. Blocks already saved closer than that stay as they are.
+
+### Fixed
+- An Apply whose only change is removing room automations now runs the same checks as any other handover: it reads every zone's room automation first, refuses on a failed read, and reports a room automation it could not remove.
+
+### Upgrading
+Installs with `features.steering: true` plan exactly one Update per zone with room sensors (its room automation). Other installs plan nothing.
+
 ## [0.8.0-beta.4] - 2026-12-12
 
 Beta. Room-sensor control. It affects installs with `features.steering: true` only; installs

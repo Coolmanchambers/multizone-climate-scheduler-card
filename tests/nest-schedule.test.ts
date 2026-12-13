@@ -65,7 +65,7 @@ describe('the Heat-Cool pair', () => {
   });
 
   it('uses Celsius bounds when the thermostat gives none', () => {
-    expect(tempLimits({}, 'C')).toEqual({ lo: 5, hi: 35, gap: 2 });
+    expect(tempLimits({}, 'C')).toEqual({ lo: 5, hi: 35, gap: 1.5 });
     expect(tempLimits(undefined, 'F')).toEqual({ lo: 45, hi: 95, gap: 3 });
   });
 });

@@ -853,3 +853,54 @@ describe('engine v2: the nightly close template is pinned exactly and agrees wit
     expect(w).toContain('from_json(default={})');
   });
 });
+
+/** beta.5 items 1, 4, 5: the room automation follows the thermostat's mode, reads the sensor period
+ * without a named attribute, and wakes on every last_seen companion. Exact strings, every steering variant. */
+describe('room control automation (beta.5)', () => {
+  const find = (n: unknown, key: string): unknown => {
+    if (!n || typeof n !== 'object') return undefined;
+    if (key in (n as Record<string, unknown>)) return (n as Record<string, unknown>)[key];
+    for (const v of Object.values(n as Record<string, unknown>)) {
+      const hit = find(v, key);
+      if (hit !== undefined) return hit;
+    }
+    return undefined;
+  };
+  for (const v of VARIANTS.filter((v) => (v.overrides as { features?: { steering?: boolean } }).features?.steering)) {
+    const input = canonicalInput(v.overrides);
+    const payloads = allPayloads(input) as Record<string, Record<string, unknown>>;
+    for (const z of input.zones.filter((z) => z.rooms?.length)) {
+      const room = payloads[`${input.prefix}_mzcs_room_${z.slug}`]!;
+      it(`${v.name} ${z.slug}: the decision follows the live mode and an off block`, () => {
+        const decide = find(room, 'out') as string;
+        expect(decide).toContain('{% set m = inp.live_mode %}');
+        expect(decide).toContain(
+          "{% set t = [] if inp.blk_mode == 'off' else ([heat] if m == 'heat' else ([cool] if m == 'cool' else ([heat, cool] if m == 'heat_cool' else []))) %}",
+        );
+        expect(decide).not.toContain("'mode'");
+      });
+      it(`${v.name} ${z.slug}: block temperatures are passed as they are, never borrowed`, () => {
+        const inp = find(room, 'inp') as string;
+        expect(inp).toContain('blk_mode=blk_mode, blk_h=blk_heat, blk_c=blk_cool, new=new_block, ');
+        expect(inp).not.toContain('else blk_heat');
+      });
+      it(`${v.name} ${z.slug}: the sensor period is read without state_attr`, () => {
+        expect(find(room, 'dp_entity')).toBe(
+          "{{ states[repeat.item.periods].attributes.get('sensor') if states[repeat.item.periods] is not none else none }}",
+        );
+        expect(JSON.stringify(room)).not.toContain("state_attr(repeat.item.periods, 'sensor')");
+      });
+      it(`${v.name} ${z.slug}: every last_seen companion is a trigger`, () => {
+        const ids = ((room.triggers as Array<{ entity_id?: string[] }>)[0]!.entity_id ?? []) as string[];
+        const seens = (z.rooms ?? []).map((r) => r.seen).filter(Boolean) as string[];
+        for (const s of seens) expect(ids).toContain(s);
+        expect(new Set(ids).size).toBe(ids.length);
+      });
+    }
+  }
+  it('the canonical fixture really has a last_seen companion to test', () => {
+    const v = VARIANTS.find((v) => v.name === 'steering')!;
+    const room = allPayloads(canonicalInput(v.overrides))['climate_mzcs_room_zone_one'] as { triggers: Array<{ entity_id: string[] }> };
+    expect(room.triggers[0]!.entity_id).toContain('sensor.room_a_last_seen');
+  });
+});

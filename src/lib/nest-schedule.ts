@@ -3,6 +3,7 @@
 
 import { ALL_DAYS, type DayKey, type ScheduleBlock } from './schedule-ranges';
 import { timeToMin, minToTime } from './schedule-view';
+import { roomLimits } from './room-control';
 
 export type TempField = 'cool_temp' | 'heat_temp';
 
@@ -26,7 +27,7 @@ export function blockFields(b: ScheduleBlock): TempField[] {
 export function tempLimits(attrs: Record<string, unknown> | undefined, units: 'F' | 'C'): TempLimits {
   const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
   const c = units === 'C';
-  return { lo: num(attrs?.min_temp, c ? 5 : 45), hi: num(attrs?.max_temp, c ? 35 : 95), gap: c ? 2 : 3 };
+  return { lo: num(attrs?.min_temp, c ? 5 : 45), hi: num(attrs?.max_temp, c ? 35 : 95), gap: roomLimits(units).gap };
 }
 
 export function snapTime(min: number): number {
