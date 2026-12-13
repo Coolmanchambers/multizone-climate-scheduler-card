@@ -492,14 +492,15 @@ rest of the zone may overshoot while the room catches up; that is the point, not
 
 Worth knowing:
 
-- **It works in heat, cool and Heat·Cool, and never changes the mode.** While the thermostat is
-  in a different mode than the schedule, nothing is written and the card says so. A block whose
-  mode is `off` does not turn a room-controlled thermostat off.
+- **It works in heat, cool and Heat·Cool, and never changes the mode.** It follows the mode the
+  thermostat is in: Heat applies the block's heat temperature, Cool its cool temperature,
+  Heat·Cool both, Off nothing. A block with no temperature for that mode writes nothing, and the
+  card says so. A block whose mode is `off` writes nothing and does not turn the thermostat off.
 - **One writer per zone.** A zone with room sensors gets its own automation, which applies the
   schedule too; the schedule engine leaves that zone alone.
 - **+/- holds until the next block**, and so does a change made at the thermostat itself (which
   also switches the zone back to the thermostat's own sensor). While the zone is paused (guard,
-  Eco, `off` block, mode mismatch), + and - do nothing and the card says why.
+  Eco, `off` block, thermostat off), + and - do nothing and the card says why.
 - **A silent sensor is not used.** After 15 minutes of a heating or cooling run, or 65 minutes
   idle, without a report, the zone falls back to the thermostat and returns when the sensor
   reports again.
@@ -537,7 +538,7 @@ that automation.
 ### heat·cool blocks need both temperatures
 
 A heat·cool block sets a target *range*. Both the cool and heat values must be present, and the
-card keeps a minimum gap between them.
+card keeps a minimum gap between them: 3 °F (1.5 °C).
 
 ### Learning takes time, and needs a weather entity
 

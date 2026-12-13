@@ -4,7 +4,10 @@ All notable changes to the Multi-Zone Climate Scheduler Card are documented here
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.8.0-beta.5] - 2026-12-13
+
+Beta. Room-control fixes from the beta.4 trial, and +/- taps that no longer get lost.
+Only installs with `features.steering: true` get changed automations.
 
 ### Changed
 - Room control follows the thermostat's own mode instead of standing down when it differs from the block: Heat applies the block's heat temperature, Cool its cool temperature, Heat·Cool both, Off nothing. It still never writes the mode. A block with no temperature for that mode, or an `off` block, writes nothing, and the card says why. A missing cool temperature is no longer filled in from the block's heat temperature.
@@ -13,10 +16,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 - One heat-to-cool gap everywhere: 3 °F or 1.5 °C. The dial and the schedule drawer allowed 2 °F; the Nest-style editor allowed 2 °C. Blocks already saved closer than that stay as they are.
 
 ### Fixed
+- +/- taps were lost on a thermostat the card sets directly (a zone without room control, or with card control off). Each tap counted from the setpoint the thermostat last reported, and a cloud thermostat such as a Nest reports a change seconds later, so taps in between sent the same number again. Each tap now shows at once and counts from the last tap; the card sends the value once the taps pause for a second. A value the thermostat never reports is dropped after 30 seconds.
 - An Apply whose only change is removing room automations now runs the same checks as any other handover: it reads every zone's room automation first, refuses on a failed read, and reports a room automation it could not remove.
 
 ### Upgrading
-Installs with `features.steering: true` plan exactly one Update per zone with room sensors (its room automation). Other installs plan nothing.
+Press Preview before Apply. Installs with `features.steering: true` plan exactly one Update per
+zone with room sensors (its room-control automation) and nothing else. Other installs plan nothing.
+
+### Config
+No key is new, renamed or changed in shape.
+
+### Rolling back
+In HACS, redownload 0.8.0-beta.4 and hard-refresh the dashboard. Press Preview, then Apply: it plans
+one Update per zone with room sensors, back to the beta.4 room-control automation. Nothing else
+changes, and no config key needs removing.
 
 ## [0.8.0-beta.4] - 2026-12-12
 

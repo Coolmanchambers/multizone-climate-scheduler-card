@@ -42,6 +42,8 @@ import {
   fetchDayHistory,
   scanCompetingWriters,
 } from './ha-adapter';
+import type { ClimateSummary } from './ha-adapter';
+import { PENDING_MS, SEND_DELAY_MS, pendingLive, withPending, type PendingSet } from './lib/pending-setpoint';
 import type { Finding, ScanResult } from './lib/competing-writers';
 import {
   formatHoursQuarter,
@@ -420,11 +422,54 @@ export class MzcsCard extends LitElement {
     return roomControl(this.hass, this._prefix, zone);
   }
 
+  /** What the hero and dial show and +/- counts from: the target under room control, else any tap not yet reported. */
+  private _summary(zone: ZoneConfig): ClimateSummary {
+    const rc = this._roomControl(zone);
+    const s = shownSummary(climateSummary(this.hass!, zone.entity), rc);
+    return rc?.enabled ? s : withPending(s, this._setPending, zone.entity, Date.now());
+  }
+
+  /** Show a tap at once; send once the taps pause. */
+  private _queueSet(entity: string, mode: string, t: Pick<PendingSet, 'setpoint' | 'targetLow' | 'targetHigh'>): void {
+    // Another thermostat's tap still waiting goes out first.
+    if (this._setPending && !this._setPending.sent && this._setPending.entity !== entity) this._sendSet();
+    this._setPending = { entity, mode, ...t, at: Date.now() };
+    this.requestUpdate();
+    clearTimeout(this._setTimer);
+    this._setTimer = setTimeout(() => this._sendSet(), SEND_DELAY_MS);
+  }
+
+  /** Send the tap waiting for a pause, if any. Sent even when the thermostat shows it: an earlier send may still land. */
+  private _sendSet(): void {
+    clearTimeout(this._setTimer);
+    const p = this._setPending;
+    if (!p || p.sent || !this.hass) return;
+    const zone = this._config?.zones.find((z) => z.entity === p.entity);
+    // Not when room control took the zone meanwhile (it is the only writer), or the thermostat changed mode.
+    if (!zone || this._roomControl(zone)?.enabled || climateSummary(this.hass, p.entity).mode !== p.mode) {
+      this._setPending = null;
+      this.requestUpdate();
+      return;
+    }
+    const sent: PendingSet = { ...p, at: Date.now(), sent: true };
+    this._setPending = sent;
+    setTimeout(() => this.requestUpdate(), PENDING_MS + 100);
+    const call =
+      p.setpoint != null
+        ? setTemperature(this.hass, p.entity, p.setpoint)
+        : this.hass.callService('climate', 'set_temperature', { entity_id: p.entity, target_temp_low: p.targetLow, target_temp_high: p.targetHigh });
+    void call.catch(() => {
+      if (this._setPending !== sent) return;
+      this._setPending = null;
+      this.requestUpdate();
+    });
+  }
+
   private _nudge(delta: number): void {
     const zone = this._zone();
     if (!zone || !this.hass) return;
     const rc = this._roomControl(zone);
-    const s = shownSummary(climateSummary(this.hass, zone.entity), rc);
+    const s = this._summary(zone);
     if (s.setpoint == null) return;
     const attrs = this.hass.states[zone.entity]?.attributes;
     const target = clampSetpoint(
@@ -437,7 +482,7 @@ export class MzcsCard extends LitElement {
     // Room control: the automation owns the thermostat, so +/- moves the TARGET
     // or, while it is stood down, does nothing (the room notes say why).
     if (rc?.enabled) return rc.holds ? this._hold(zone, rc, rc.mode === 'heat' ? 'h' : 'c', target) : undefined;
-    void setTemperature(this.hass, zone.entity, target);
+    this._queueSet(zone.entity, s.mode, { setpoint: target, targetLow: null, targetHigh: null });
   }
 
   /** Store a hold that lasts until the schedule's next change. */
@@ -1765,6 +1810,7 @@ export class MzcsCard extends LitElement {
     if (this._tick) clearInterval(this._tick);
     this._tick = undefined;
     this._nsFlush();
+    this._sendSet();
   }
 
   private _applyTheme(): void {
@@ -1841,6 +1887,9 @@ export class MzcsCard extends LitElement {
    * next-block line and runtime figures are time-derived.
    */
   protected willUpdate(changed: Map<string, unknown>): void {
+    // A sent tap is done once reported, on a mode change, or after its wait.
+    const p = this._setPending;
+    if (p?.sent && this.hass && !pendingLive(climateSummary(this.hass, p.entity), p, p.entity, Date.now())) this._setPending = null;
     // The drawer's week was read once per zone/season and never again, so an
     // edit made in HA's native schedule editor or on another device (a
     // supported second editing surface, CONTRACT §4) never showed here until
@@ -1886,7 +1935,7 @@ export class MzcsCard extends LitElement {
     }
     if (isNestLayout(this._config)) return this._renderNestLayout();
     // Under room control the number shown is the target, not what the thermostat was told.
-    const s = shownSummary(climateSummary(this.hass, zone.entity), this._roomControl(zone));
+    const s = this._summary(zone);
     const fanOn = fanTimerActive(
       this.hass,
       zoneEntityId('fan_timer', this._prefix, slugify(zone.name)),
@@ -2019,7 +2068,7 @@ export class MzcsCard extends LitElement {
       zoneIndex: Math.max(0, zones.indexOf(zone)),
       state: this._nest,
       usingEntity: roomInUse(rc),
-      summary: (z) => shownSummary(climateSummary(hass, z.entity), this._roomControl(z)),
+      summary: (z) => this._summary(z),
       canPick,
       ...(rc ? { pick: (key: string) => this._pickRoom(rc, key === '' ? THERMOSTAT : rc.labels.get(key)!) } : {}),
       roomNotes: rc
@@ -2035,6 +2084,8 @@ export class MzcsCard extends LitElement {
         });
       },
       set: (patch) => {
+        // A tap still waiting goes out before a mode, Eco or fan change.
+        if (patch.sheet) this._sendSet();
         if (patch.page !== undefined && patch.page !== 'schedule') this._nsClose();
         this._nest = { ...this._nest, ...patch };
       },
@@ -2198,7 +2249,7 @@ export class MzcsCard extends LitElement {
     const zone = this._zone();
     if (!zone || !this.hass) return;
     const rc = this._roomControl(zone);
-    const s = shownSummary(climateSummary(this.hass, zone.entity), rc);
+    const s = this._summary(zone);
     if (s.setpoint != null) return this._nudge(delta);
     const sel = this._nest.sel;
     if (!sel || s.targetLow == null || s.targetHigh == null) return;
@@ -2206,11 +2257,7 @@ export class MzcsCard extends LitElement {
     const high = sel === 'high' ? s.targetHigh + delta : s.targetHigh;
     if (rc?.enabled) return rc.holds ? this._hold(zone, rc, sel === 'low' ? 'h' : 'c', sel === 'low' ? low : high) : undefined;
     if (high - low < roomLimits(this._units()).gap) return;
-    void this.hass.callService('climate', 'set_temperature', {
-      entity_id: zone.entity,
-      target_temp_low: low,
-      target_temp_high: high,
-    });
+    this._queueSet(zone.entity, s.mode, { setpoint: null, targetLow: low, targetHigh: high });
   }
 
   private _renderRuntime(zone: ZoneConfig) {
@@ -2958,6 +3005,9 @@ export class MzcsCard extends LitElement {
   /** Unsaved bubble edits, pinned to the schedule they were made on. */
   private _nsPending?: { schedId: string; days: Map<DayKey, ScheduleBlock[]> };
   private _nsTimer?: ReturnType<typeof setTimeout>;
+  /** The last +/- tap on a directly written thermostat, until the thermostat reports it. */
+  private _setPending: PendingSet | null = null;
+  private _setTimer?: ReturnType<typeof setTimeout>;
   private _nsChain: Promise<void> = Promise.resolve();
 
   /**
@@ -3774,7 +3824,10 @@ export class MzcsCard extends LitElement {
                   (m) => html`
                     <button
                       class=${cur === m ? 'chip mode-on' : 'chip'}
-                      @click=${() => void setHvacMode(hass, entity, m)}
+                      @click=${() => {
+                        this._sendSet();
+                        void setHvacMode(hass, entity, m);
+                      }}
                     >
                       ${modeLabel(m)}
                     </button>
