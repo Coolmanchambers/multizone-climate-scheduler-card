@@ -359,7 +359,7 @@ The engine can only read a schedule entity's current block, so the choice is rea
 real schedule entity. The **card** derives it for every choice but Custom (Weekday rows = a
 day-for-day mirror; Weekend rows = Saturday on all seven days; a named day = that day on all
 seven) and re-syncs it after every Save of the season schedule, after Apply, when the select
-changes, and as a drift check when the Zones tab opens (strict read, write only on
+changes, and as a drift check when the gear settings open (strict read, write only on
 difference, Custom never touched). The **engine** (and each room automation, so it
 on a holiday targets the holiday block) resolves the schedule per zone in one shared step:
 `op_day` (day entity on and not paused), `hol_id`, `hol` (op_day and select not default and
@@ -387,17 +387,17 @@ released by that one re-apply, like any block transition.
 
 Pausing off-peak for the day means "treat today as a normal day": every zone goes back to its
 normal rows until midnight; the chip confirms before pausing. The season-change reminder
-on the Zones tab is per browser (localStorage), by decision. Switching a zone away from
+in the gear settings is per browser (localStorage), by decision. Switching a zone away from
 `Custom` rewrites its holiday rows from the season rows (the card confirms first). Removing
 `features.off_peak_entity` un-desires the holiday schedules like every other off-peak object:
 the next Apply deletes them, Custom rows included, snapshot-logged first (§8).
 
 ## 7c. Kill switch (PRODUCT REQUIREMENT - final build)
 
-Per zone: `input_boolean.{prefix}_{zone}_enabled` (class `zone_enabled`) + a "Scheduling · all
-zones" master row on Manage. **Off = the engine stands down for that zone and the thermostat's
-own app governs.** This is the user's escape hatch during setup,
-testing, or any issue - one tap returns full control to their existing apps.
+Per zone: `input_boolean.{prefix}_{zone}_enabled` (class `zone_enabled`) + a "Card control · all
+zones" master row in the gear settings. **Off = the engine stands down for that zone and nothing is written to its thermostat.** The
+thermostat holds its last setting (or follows its own app schedule, if one is still set there).
+This is the user's escape hatch during setup, testing, or any issue.
 
 Invariants the wizard and engine MUST uphold:
 1. **Every configured zone always has its toggle** - the wizard creates it with the zone and

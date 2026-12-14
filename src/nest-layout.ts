@@ -59,8 +59,8 @@ export interface NestCtx {
   zones: ZoneConfig[];
   zoneIndex: number;
   state: NestState;
-  /** entity id of the room sensor the zone is using ('' = the thermostat) */
-  usingEntity: string;
+  /** entity id of the room sensor a zone is using ('' = the thermostat) */
+  using: (zone: ZoneConfig) => string;
   /** the zone's numbers as shown: the target, not the command, under room control */
   summary: (zone: ZoneConfig) => ClimateSummary;
   /** pick a room ('' = the thermostat); absent = the list is display-only */
@@ -176,10 +176,11 @@ function homeView(ctx: NestCtx): TemplateResult {
       <div class="n-tiles">
         ${ctx.zones.map((z, i) => {
           const s = ctx.summary(z);
-          const t = tileModel(s, ctx.ecoOn(z));
+          const inUse = sensorRows({ name: z.name, temp: s.inside }, ctx.rooms(z), ctx.using(z)).find((r) => r.inUse);
+          const t = tileModel(s, ctx.ecoOn(z), inUse?.temp ?? s.inside);
           return html`<button class="n-tile" @click=${() => { ctx.selectZone(i); ctx.set({ view: 'zone', sel: '', page: '', sheet: '' }); }}>
-            <span class="n-c ${t.kind} ${t.active}">${t.text}</span>
-            <span class="n-name">${z.name}${t.active ? html`<i class="n-dot ${t.active}"></i>` : nothing}</span>
+            <span class="n-c ${t.kind} ${t.active}"><span class="n-now">${t.now}</span><span class="n-set">${t.set}</span></span>
+            <span class="n-name">${z.name}${t.active ? html`<i class="n-act ${t.active}">${t.active === 'heat' ? 'Heating' : 'Cooling'}</i>` : nothing}</span>
           </button>`;
         })}
       </div>
@@ -195,7 +196,7 @@ function zoneView(ctx: NestCtx): TemplateResult {
   const rows = sensorRows(
     { name: thermoName, temp: s.inside },
     ctx.rooms(zone),
-    ctx.usingEntity,
+    ctx.using(zone),
   );
   const using = usingLine(rows);
   const tint = s.action === 'heating' ? 'heat' : s.action === 'cooling' ? 'cool' : '';
@@ -347,16 +348,17 @@ export const nestStyles = css`
   .n-icon { font-size: 24px; line-height: 1; min-width: 40px; height: 40px; }
   .n-tiles { display: flex; flex-wrap: wrap; justify-content: center; gap: 36px 0; margin-top: 48px; width: 100%; max-width: 340px; }
   .n-tile { flex: 0 0 50%; display: flex; flex-direction: column; align-items: center; gap: 12px; font-size: 16px; }
-  .n-c { width: 124px; height: 124px; border-radius: 50%; background: linear-gradient(#4b525c, #262b33); box-shadow: 0 2px 6px #0006; display: grid; place-items: center; font-size: 44px; font-weight: 500; transition: background 0.4s; }
-  .n-c.pair { font-size: 26px; }
-  .n-c.heat { background: linear-gradient(#f58220, #d95f00); }
-  .n-c.cool { background: linear-gradient(#2d7bff, #0a4fd0); }
-  .n-c.eco { color: #6fe04a; font-size: 24px; }
-  .n-c.off, .n-c.unavailable { font-size: 24px; color: #aab; }
+  .n-c { width: 124px; height: 124px; box-sizing: border-box; border: 4px solid transparent; border-radius: 50%; background: linear-gradient(#4b525c, #262b33); background-origin: border-box; box-shadow: 0 2px 6px #0006; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; transition: border-color 0.4s; }
+  .n-c.heat { border-color: #f58220; }
+  .n-c.cool { border-color: #2d7bff; }
+  .n-now { font-size: 40px; font-weight: 500; line-height: 1.1; }
+  .n-set { font-size: 13px; color: #c3c8d1; min-height: 16px; }
+  .n-c.eco .n-set { color: #6fe04a; }
+  .n-c.unavailable { color: #aab; }
   .n-name { display: inline-flex; align-items: center; gap: 6px; }
-  .n-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-  .n-dot.heat { background: #f58220; }
-  .n-dot.cool { background: #2d7bff; }
+  .n-act { font-style: normal; font-size: 12px; }
+  .n-act.heat { color: #f2a46b; }
+  .n-act.cool { color: #7fb0ff; }
   .n-zone { background: #39414b; }
   .n-zone.heat { background: #e8720f; }
   .n-zone.cool { background: #0b61dd; }
@@ -416,6 +418,8 @@ export const nestStyles = css`
   .n-pbody { padding: 12px; }
   .n-pbody.schedule { padding: 0; }
   .n-pad { padding: 12px; }
+  .n-root .reminder button.chip, .n-root .n-pad button.chip { padding: 6px 12px; border-radius: 14px; background: var(--mzcs-chip); border: 0.5px solid var(--mzcs-border); color: var(--mzcs-text-dim); font-size: 12px; }
+  .n-root .n-pad button.chip.mode-on { background: var(--mzcs-accent); border-color: var(--mzcs-accent); color: #fff; }
   .n-sched { background: #f1f1ef; color: #444; }
   .n-stitle { margin: 0; padding: 8px 16px; background: #e0e0df; font-size: 13px; font-weight: 600; text-align: center; }
   .n-starget { display: flex; justify-content: center; gap: 8px; padding: 8px 12px 0; }

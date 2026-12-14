@@ -126,7 +126,7 @@ export function configSummary(raw: MzcsCardConfig): SummaryGroup[] {
     {
       label: 'Off-peak holidays',
       value: offPeak ? offPeak.entity : 'Off',
-      ...(offPeak ? { detail: 'which rows each zone follows is on the Zones tab' } : {}),
+      ...(offPeak ? { detail: 'which rows each zone follows is in the gear settings' } : {}),
     },
     { label: 'Comfort steering', value: onOff(f.steering === true) },
     {

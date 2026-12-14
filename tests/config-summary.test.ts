@@ -115,9 +115,9 @@ describe('content rules', () => {
     );
   });
 
-  it('points off-peak at the Zones tab, where the per-zone holiday source lives (0.7.12: no offset seed to explain)', () => {
+  it('points off-peak at the gear settings, where the per-zone holiday source lives (0.7.12: no offset seed to explain)', () => {
     expect(flat(FULL)).toContain('Off-peak holidays');
-    expect(flat(FULL)).toContain('Zones tab');
+    expect(flat(FULL)).toContain('in the gear settings');
     expect(flat(FULL)).not.toContain('offset');
   });
 

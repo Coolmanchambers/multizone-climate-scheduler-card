@@ -91,13 +91,13 @@ or you want the card to control equipment directly (it never does — automation
 
 | Change-set preview | Managed objects |
 |---|---|
-| <img src="docs/preview.png" alt="Settings panel on the Setup tab with the competing-writer scan and every object that will be created, with the Apply button" width="380"> | <img src="docs/objects.png" alt="Objects tab listing schedules and helpers with status chips" width="380"> |
-| **Nothing is ever written silently.** Every apply shows exactly what will be created, adopted, edited, or deleted — by name — and waits for you to confirm. | The Objects tab inventories everything the card manages, each with a status — including automations you've hand-edited, which it will never touch. |
+| <img src="docs/preview.png" alt="The Setup and health page with the competing-writer scan and every object that will be created, with the Apply button" width="380"> | <img src="docs/objects.png" alt="The Objects and diagnostics page listing schedules and helpers with status chips" width="380"> |
+| **Nothing is ever written silently.** Every apply shows exactly what will be created, adopted, edited, or deleted — by name — and waits for you to confirm. | The Objects and diagnostics page inventories everything the card manages, each with a status — including automations you've hand-edited, which it will never touch. |
 
-| Scheduling switches | Settings, tabbed |
+| Card control | Removal |
 |---|---|
-| <img src="docs/killswitch.png" alt="Zones tab with a Scheduling all zones master switch and per-zone switches, all reading Off" width="380"> | <img src="docs/danger.png" alt="Danger tab, kept separate from the rest of the settings, with the remove everything button" width="380"> |
-| Every zone ships **Off**. The Zones tab is where you hand control over, one zone at a time. | Settings are grouped into tabs, with the destructive actions isolated on their own **Danger** tab, far from anything routine. |
+| <img src="docs/killswitch.png" alt="The settings list with a Card control switch for all zones and one per zone, all reading Off" width="380"> | <img src="docs/danger.png" alt="The Remove everything page with its button" width="380"> |
+| Every zone ships **Off**. The gear's settings list is where you hand control over, one zone at a time. | The settings list is short. Everything technical sits under **Advanced**, and removal has a page of its own. |
 
 ---
 
@@ -256,7 +256,7 @@ are cooling setpoints, heating setpoints, or a heat·cool range with both.
 
 ### 4. Preview, then apply
 
-Open the card's gear icon → **Setup** tab → **Run dry-run preview**. You get an itemized list
+Open the card's gear icon → **Advanced** → **Setup and health** → **Run dry-run preview**. You get an itemized list
 of every object that will be created. Read it, then press **Apply**.
 
 <p align="center">
@@ -290,23 +290,24 @@ This is the checkpoint that matters. Before enabling any zone, confirm all four:
 - [ ] **The schedule in your thermostat's own app is turned OFF** — whichever brand and app
       you use. Also turn off any "learning" or "auto-schedule" feature.
       See the [warning below](#turn-off-your-thermostats-own-schedule-first) for why.
-- [ ] **The right season is selected** on the **Zones** tab.
+- [ ] **The right season is selected** (open a schedule; **Season** is at the top).
 - [ ] **You're around to watch it.** Enable during a day you'll be home, not the night before a
       trip.
 
 ### 7. Enable scheduling, one zone at a time
 
-Gear icon → **Zones** tab. Every zone ships **Off**, meaning the engine stands down and your
-thermostat's own app is still in charge. Turn a zone **On** and the engine starts applying your
+Gear icon. Every zone ships with **Card control** **Off**: the card writes nothing to the thermostat,
+which keeps doing what it was doing (its own app schedule, if you still have one set; otherwise it
+holds its last setting). Turn a zone **On** and the engine starts applying your
 schedule to it at the next block.
 
 <p align="center">
-  <img src="docs/killswitch.png" alt="The Zones tab showing a Scheduling all zones master switch and per-zone switches, all reading Off" width="460">
+  <img src="docs/killswitch.png" alt="The settings list with a Card control switch for all zones and one per zone, all reading Off" width="460">
 </p>
 
 **Start with a single zone.** Watch it through at least one scheduled block change and confirm
 the setpoint lands where you expect. Once you trust it, enable the rest. If anything looks
-wrong, switch the zone back **Off** — control returns to your thermostat's app immediately.
+wrong, switch the zone back **Off** — the card stops writing at once and the thermostat holds its last setting.
 
 ---
 
@@ -335,12 +336,12 @@ automations entirely (Node-RED, vendor apps, HomeKit/Alexa routines) is invisibl
 
 Zones are created with scheduling **Off**. No reconfiguration, rename, or re-apply can ever flip
 that for you — enabling is always a deliberate act. Switching a zone back **Off** at any time
-makes the engine stand down immediately and hands full control to your thermostat's own app.
+makes the engine stand down immediately; the thermostat holds its last setting.
 That is your escape hatch during setup, testing, or any problem, and there's an all-zones master
 switch above the per-zone ones.
 
 <p align="center">
-  <img src="docs/killswitch.png" alt="Zones tab scheduling switches, all reading Off, with the caption Off equals the engine stands down" width="460">
+  <img src="docs/killswitch.png" alt="Card control switches, all reading Off, each zone saying the thermostat holds its last setting" width="460">
 </p>
 
 ### Manual changes hold until the next block
@@ -424,7 +425,7 @@ same as any block transition. A zone on **Weekday rows** sees no change from the
 By default an off-peak day runs the rows of the weekday it falls on (a holiday Monday runs
 your Monday rows). Often that is not what you want: on a holiday the house is occupied like a
 weekend, and the rows you already wrote for Saturday are the right ones. So each zone has its
-own **On off-peak holidays, follow** setting on the settings **Zones** tab:
+own **On off-peak holidays, follow** setting in the gear settings:
 
 | Choice | On an off-peak day the zone runs |
 |---|---|
@@ -435,13 +436,13 @@ own **On off-peak holidays, follow** setting on the settings **Zones** tab:
 
 Whatever you choose runs **as written**. The card keeps a holiday copy of the chosen rows per zone and season
 (you will see it in the dry-run as `schedule.<prefix>_<zone>_<season>_holiday`) and re-syncs
-it whenever you save the schedule, change the setting, or open the Zones tab; the engine
+it whenever you save the schedule, change the setting, or open the gear settings; the engine
 reads that copy on an off-peak day. With **Custom** the copy is yours: the schedule drawer
 gains a **Season rows / Off-peak holiday rows** switch and you edit the holiday rows like any
 other. An empty custom holiday schedule falls back to the normal rows rather than holding.
 
 The setting is per zone and does not change with the season. When the active season
-changes, the Zones tab shows a reminder naming each zone and its choice so you can check it
+changes, the gear settings show a reminder naming each zone and its choice so you can check it
 still makes sense; **Got it** dismisses it on that device. Two things are not kept: switching a
 zone away from **Custom** rewrites its holiday rows from the season rows (the card asks
 first), and clearing the off-peak day entity in the card editor removes the holiday schedules
@@ -472,7 +473,7 @@ an OR of two measured heuristics, each of which fails on its own:
   compressor and a stuck room counted as runtime - 50 minutes of it in one morning, measured.
   A rate of 0 counts any room that is not moving the wrong way (flat included).
 
-All three thresholds are live helpers on the settings **Tuning** tab (created with the first
+All three thresholds are live helpers under **Limits** (gear → **Advanced**) (created with the first
 power zone), and `zones[].running` overrides them per zone at creation. The Runtime row of a
 power zone says which branch is holding the sensor on (`running · 320 W`, or
 `running · cooling, room falling`) and shows **power feed stale** when the power entity has been
@@ -504,13 +505,13 @@ Worth knowing:
 - **A silent sensor is not used.** After 15 minutes of a heating or cooling run, or 65 minutes
   idle, without a report, the zone falls back to the thermostat and returns when the sensor
   reports again.
-- **Room by time of day.** On the settings Zones tab you can map stretches of the day to rooms
+- **Room by time of day.** On the Schedule page's **Sensors** tab you can map stretches of the day to rooms
   ("nights follow the bedroom"). Each row is from → to → room. Leave "to" blank and it runs
   until the next one starts; set a "to" earlier than its "from" and it runs overnight. Two
   rows cannot cover the same minute. A room you tap stays until the next of these stretches
   begins, or, with none configured, until the next block.
 - **Turning the zone off stops all writes**, as do the guard entity and the standby preset.
-- The largest correction is tunable on the settings **Tuning** tab (never above 5 °F / 3 °C).
+- The largest correction is tunable under **Limits** (gear → **Advanced**) (never above 5 °F / 3 °C).
 
 ### Removing the card does NOT remove what it created
 
@@ -520,12 +521,12 @@ Worth knowing:
 > dashboard — or uninstalling it from HACS — does not stop them, and afterwards you no longer
 > have the UI that cleans them up.
 >
-> **Always run "Remove everything this card manages" (gear icon → **Danger** tab) _before_
+> **Always run "Remove everything this card manages" (gear icon → **Advanced** → **Remove everything**) _before_
 > deleting the card.** See
 > [Uninstalling](#uninstalling) for the correct order.
 
 <p align="center">
-  <img src="docs/danger.png" alt="The Danger tab with the Remove everything this card manages button" width="460">
+  <img src="docs/danger.png" alt="The Remove everything page with the Remove everything this card manages button" width="460">
 </p>
 
 ### Hand-edit a generated automation and you own it from then on
@@ -570,7 +571,7 @@ Three limits, stated plainly:
 - **A very noisy zone will see an occasional single-day alert.** The spike rule is a
   3.5-sigma test against the zone's own learned scatter; on a zone whose days already swing by
   hours, expect a false one roughly once every couple of years. Raise the alert margin on the
-  Tuning tab if that is too many.
+  Limits (gear > **Advanced**) if that is too many.
 
 ### Moving or copying the card to another dashboard
 
@@ -609,25 +610,26 @@ contents are written to the log first, but the deletion is real.
 
 ## Day-to-day use
 
-The gear icon opens the settings panel, grouped into tabs: **Zones** (scheduling switches, the
-active season, and room control's room-by-time-of-day schedules), **Tuning** (thresholds and other
-live values), **Objects** (everything the card manages), **Setup** (preview and apply),
-**Config** (a read-only view of everything stored in the card's configuration, with directions
-to the card editor), **Theme**, and **Danger** (removal, kept deliberately apart from
-everything else).
+The gear icon opens a short settings list: **Card control** per zone (with a status line saying
+what the thermostat does), the holiday choice, **Appearance** and **Advanced**. Under **Advanced**
+are **Limits** (thresholds and other live values), **Setup and health** (preview, apply, other
+automations), **Objects and diagnostics**, **Card configuration** (a read-only view of everything
+stored in the card's configuration) and **Remove everything**. The season and the room-by-time-of-day
+schedule live on the Schedule page. On the round-dial layout each home tile shows the current room
+reading with the set temperature under it, and a heating (orange) or cooling (blue) ring.
 
 | I want to… | Do this |
 |---|---|
 | Change the temperature now | Use the **+ / −** stepper. It holds until the next block. |
 | Change today's schedule permanently | Tap the **Next ·** row → tap the block → edit → **Save**. |
 | Run the fan for a bit | Expand **Mode** → tap **15m / 30m / 60m**. It shuts off automatically. |
-| Switch seasons | Gear icon → **Zones** tab → **Active season**. |
-| Stop all automation immediately | Gear icon → **Zones** tab → switch the zone (or the master) **Off**. |
+| Switch seasons | Open the schedule → **Season**. |
+| Stop all automation immediately | Gear icon → switch **Card control** for the zone (or all zones) **Off**. |
 | See how much the system ran | Tap the **Runtime ·** row; tap a day for its individual runs. Switch to **30 days** for the long-term view (from the day the runtime mirror sensor was created). |
-| See every card-editor setting and its current value | Gear icon → **Config** tab (read-only; it tells you where to edit). |
-| Change the look | Gear icon → **Theme** tab. |
-| See everything the card manages | Gear icon → **Objects** tab. |
-| Report a bug | Gear icon → **Objects** tab → **Build report**. |
+| See every card-editor setting and its current value | Gear icon → **Advanced** → **Card configuration** (read-only; it tells you where to edit). |
+| Change the look | Gear icon → **Appearance**. |
+| See everything the card manages | Gear icon → **Advanced** → **Objects and diagnostics**. |
+| Report a bug | Gear icon → **Advanced** → **Objects and diagnostics** → **Build report**. |
 | Move the card to another dashboard | Just move it — see [Moving or copying the card](#moving-or-copying-the-card-to-another-dashboard). Nothing is re-provisioned. |
 
 You can also edit any schedule from **Settings → Devices & Services → Helpers** using Home
@@ -639,7 +641,7 @@ Assistant's own schedule editor — the card reads whatever is there.
 
 > **Use the visual editor to configure this card.** Edit the dashboard, then click the pencil on
 > this card. It is *not* behind the card's gear icon — that opens the settings panel, which tunes
-> a card that is already configured (its **Config** tab shows all of these values read-only and
+> a card that is already configured (**Advanced** → **Card configuration** shows all of these values read-only and
 > points back here). The visual editor writes the current shape for everything you
 > change through it. (It does not retro-fix a hand-written config you paste in.)
 >
@@ -650,7 +652,7 @@ Assistant's own schedule editor — the card reads whatever is there.
 > (since 0.7.3 its schedule row opens too). Other fields silently fall back to defaults you may not
 > have intended.
 >
-> If you do write it by hand, run the dry-run (gear icon → **Setup** tab → **Run dry-run preview**)
+> If you do write it by hand, run the dry-run (gear icon → **Advanced** → **Setup and health** → **Run dry-run preview**)
 > and read it before applying. A healthy, fully provisioned install settles to all Unchanged.
 
 The reference below is for understanding what the editor produced, and for YAML-mode users who
@@ -689,7 +691,7 @@ features:
                                       # respects ('eco' default; false disables)
   off_peak_entity: binary_sensor.off_peak_today  # optional: ON = today is off-peak,
                                       # each zone runs the rows its holiday
-                                      # setting names (Zones tab)
+                                      # setting names (gear settings)
   steering: false                     # optional: room control
 display:                              # optional, presentation only
   last_seen: always                   # always | ageing | off
@@ -705,7 +707,7 @@ display:                              # optional, presentation only
 | `zones[].room_sensors` | list | — | Temperature sensors shown as deviation chips. Each item is either an entity id or `{entity, name, last_seen}` when you want a different label than the entity's friendly name, or a last-seen companion. |
 | `zones[].room_sensors[].last_seen` | string | — | Optional timestamp entity carrying when the sensor's device last actually reported (e.g. a Zigbee2MQTT `_last_seen` entity). When set and reporting, it joins the stale check for that row and shows an age label; if it goes missing or unavailable the row quietly falls back to the standard check, with no age shown. The editor can suggest matches. Without it the row behaves exactly as before. |
 | `zones[].power_entity` | string | — | Optional power sensor (W or kW, read at creation) for the zone's equipment. When set, the provisioned running-detection uses power draw above a threshold OR "hvac active, room past setpoint **and moving toward it**" instead of `hvac_action` - for brands that never report `hvac_action` (some mini-splits). See [Running detection on power zones](#running-detection-on-power-zones). In `heat_cool` mode only the power branch applies (the setpoint is a pair). Applies when the running sensor is created; an existing sensor keeps its detection until deleted and re-applied. Deleting it also removes that zone's `runtime_today` helper (Home Assistant removes a helper whose source entity is deleted), so the next preview shows **two** creates for the zone; both come back under the same entity ids and the runtime history continues. |
-| `zones[].running` | object | — | Optional per-zone overrides of the running-detection thresholds, `{ power_w, delta_deg, trend_rate }`, baked into that zone's running sensor when it is created (power zones only). Leave out to use the live helpers on the Tuning tab. `trend_rate: 0` counts a flat room too (close to the pre-0.7.10 behaviour). |
+| `zones[].running` | object | — | Optional per-zone overrides of the running-detection thresholds, `{ power_w, delta_deg, trend_rate }`, baked into that zone's running sensor when it is created (power zones only). Leave out to use the live helpers under Limits. `trend_rate: 0` counts a flat room too (close to the pre-0.7.10 behaviour). |
 | `features.run_trend_minutes` | number | `15` | Minutes of thermostat readings the provisioned room-trend helper looks back over (power zones only; applies when the helper is created, 1-240). |
 | `seasons[].key` | string | — | **Required.** Fixed id used in this season's entity names. Choose it once and leave it — changing it renames every object for that season. |
 | `seasons[].name` | string | — | Display name. Safe to rename at any time; the `key` is what entity ids use. |
@@ -716,7 +718,7 @@ display:                              # optional, presentation only
 | `features.anomaly_alerts` | bool | `true` | Creates the nightly runtime alert automation (it reads the verdict the nightly close writes). |
 | `features.fan_guard` | string | — | A helper that suppresses fan-off while it is on. |
 | `features.eco_preset` | string \| `false` | `eco` | Standby preset the engine stands down for; `false` disables the gate. |
-| `units` | `F` \| `C` | `F` | Temperature units for the provisioned helpers and templates (deviation thresholds, largest room-control correction, outdoor and room-temp sensors, the runtime model's temperature scale). The default is °F, as every install before this option was; set `C` on a Celsius install (the settings panel hints when your Home Assistant is metric). Changing it on a provisioned install plans Updates on those helpers, and Home Assistant clamps their current values into the new ranges - re-check the Tuning tab afterwards. |
+| `units` | `F` \| `C` | `F` | Temperature units for the provisioned helpers and templates (deviation thresholds, largest room-control correction, outdoor and room-temp sensors, the runtime model's temperature scale). The default is °F, as every install before this option was; set `C` on a Celsius install (the settings panel hints when your Home Assistant is metric). Changing it on a provisioned install plans Updates on those helpers, and Home Assistant clamps their current values into the new ranges - re-check Limits afterwards. |
 | `zones[].guard_entity` | string | — | Optional `input_boolean` or `binary_sensor`. While it is **on** the engine stands down for this zone and leaves the thermostat as it is; it resumes at its next trigger once the guard is off. For external writers that are not a thermostat preset - a demand-response bump, a presence flag. |
 | `features.off_peak_entity` | string | — | A `binary_sensor` or `input_boolean` that is **ON when today is off-peak**. While on, each zone runs the rows its holiday setting names, as written. Omit to keep the feature off. See [Off-peak holidays](#off-peak-holidays). (`features.off_peak_offset`, the 0.7.5-0.7.11 comfort-offset seed, is ignored since 0.7.12 and can be deleted from the config.) |
 | `features.steering` | bool | `false` | Room control: tap a room and the scheduled targets apply to it, plus an optional room-by-time-of-day schedule. Adds per-zone helpers and one automation per zone with room sensors on the next Apply. See [Room control](#room-control). |
@@ -733,10 +735,10 @@ display:                              # optional, presentation only
 > **Do these steps in order.** The backend objects outlive the card. If you delete the card
 > first, its automations keep driving your thermostats and the cleanup UI is gone.
 
-1. On the card: gear icon → **Danger** tab → **Remove everything this card manages…**
+1. On the card: gear icon → **Advanced** → **Remove everything** → **Remove everything this card manages…**
 
    <p align="center">
-     <img src="docs/danger.png" alt="Danger tab with the Remove everything this card manages button" width="460">
+     <img src="docs/danger.png" alt="The Remove everything page with the Remove everything this card manages button" width="460">
    </p>
 
 2. Answer the **Are you sure?** prompt. Nothing has been read or deleted yet.
@@ -769,7 +771,7 @@ reopen.
 
 **My schedule isn't being applied.** Check, in this order: (1) the zone's scheduling switch is
 **On**; (2) the thermostat isn't in its standby preset; (3) the correct season is selected on
-the **Zones** tab;
+the Schedule page;
 (4) `automation.<prefix>_schedule_engine` is enabled. The engine watchdog will notify you if that
 automation goes missing or off for five minutes.
 
@@ -797,7 +799,7 @@ card hides that zone's Runtime row, because the sensor it reads does not exist y
 with the Apply.
 
 **Apply says an automation was "kept".** That automation was hand-edited, so the card left it
-alone on purpose — the **Objects** tab marks it *Customized*. Delete it manually if you want a
+alone on purpose — **Objects and diagnostics** marks it *Customized*. Delete it manually if you want a
 fresh generated copy.
 
 **Re-running Apply keeps showing the same edit.** Open an issue and attach a diagnostics report — a
@@ -805,10 +807,10 @@ healthy install settles to "Unchanged" for everything after one apply.
 
 **I have no weather entity — where are the outdoor sensors?** They are only created when a
 weather entity is configured; without one the preview settles to all-Unchanged and nothing else
-is affected (the **Objects** tab may list the pair as *Missing*, which just means "not created").
+is affected (**Objects and diagnostics** may list the pair as *Missing*, which just means "not created").
 An outdoor pair that already exists is never deleted if you later remove the weather entity.
 
-**Reporting a bug — send a diagnostics report.** Gear icon → **Objects** tab → **Build report**.
+**Reporting a bug — send a diagnostics report.** Gear icon → **Advanced** → **Objects and diagnostics** → **Build report**.
 It gathers the card version, your Home Assistant version, the shape of your configuration, the
 result of your last preview, and the status of everything the card manages.
 
@@ -866,7 +868,7 @@ See [CONTRACT.md](CONTRACT.md) for the frozen naming and schema contract, and
 
 Issues and pull requests are welcome — and while the project is still finding its feet, bug
 reports are especially valuable. For bugs, the fastest thing you can send is a **diagnostics
-report** — gear icon → **Objects** tab → **Build report** — which carries the versions, your
+report** — gear icon → **Advanced** → **Objects and diagnostics** → **Build report** — which carries the versions, your
 configuration's shape and the last preview result, with your entity ids and room names left out
 by default.
 

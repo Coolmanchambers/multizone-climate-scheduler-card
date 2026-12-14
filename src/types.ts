@@ -76,7 +76,7 @@ export interface ZoneConfig {
    * Item 66: per-zone overrides of the running-detection tunables (power
    * zones only). Each one, when set, is baked into THIS zone's running
    * template at creation instead of the global helper read. Absent = the
-   * global helper (tunable live on the Tuning tab).
+   * global helper (tunable live under Limits).
    */
   running?: RunningOverrides;
 }

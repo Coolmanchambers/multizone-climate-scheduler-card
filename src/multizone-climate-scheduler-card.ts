@@ -102,7 +102,8 @@ import type { GlobalClass, ZoneClass } from './lib/naming';
 // alert-days and season confirm/dwell helpers are reserved for the post-v1
 // consecutive-days alert and season recommender - dead controls would imply
 // behavior that does not exist yet (scan S13-conformance 1/2).
-type SetupTab = 'zones' | 'tuning' | 'objects' | 'setup' | 'config' | 'appearance' | 'danger';
+/** 'zones' is the short settings list; the rest are pages reached from it. */
+type SetupTab = 'zones' | 'appearance' | 'advanced' | 'setup' | 'objects' | 'config' | 'danger';
 type DayDetail = { segs: Segment[]; bubs: SetpointChange[]; start: number; end: number };
 type ObjectStatus = 'managed' | 'missing' | 'customized' | 'unmanaged' | 'extra';
 interface ObjectRow {
@@ -710,8 +711,8 @@ export class MzcsCard extends LitElement {
         this._execLog = ['The registry changed since this preview was made. Review the refreshed list and confirm again.'];
         return;
       }
-      // Stand every zone down FIRST so the thermostats' own app schedules take
-      // over before any object disappears.
+      // Stand every zone down FIRST so nothing writes to a thermostat while
+      // objects disappear.
       for (const z of input.zones) {
         const en = zoneEntityId('zone_enabled', input.prefix, z.slug);
         if (entityExists(hass, en)) {
@@ -823,6 +824,13 @@ export class MzcsCard extends LitElement {
     if (tab === 'zones') void this._syncAllHolidays('Drift check');
   }
 
+  /** The gear always opens on the short list; the holiday drift check runs with it (item 63). */
+  private _openSetup(): void {
+    this._setupOpen = true;
+    this._setupTab = 'zones';
+    void this._syncAllHolidays('Drift check');
+  }
+
   private _closeSetup(): void {
     this._resetDangerState();
     this._execConfirm = false;
@@ -874,42 +882,52 @@ export class MzcsCard extends LitElement {
   }
 
   private _renderSetup() {
-    const tabs: Array<{ key: SetupTab; label: string }> = [
-      { key: 'zones', label: 'Zones' },
-      { key: 'tuning', label: 'Tuning' },
-      { key: 'objects', label: 'Objects' },
-      { key: 'setup', label: 'Setup' },
-      { key: 'config', label: 'Config' },
-      { key: 'appearance', label: 'Theme' },
-      { key: 'danger', label: 'Danger' },
-    ];
     const tab = this._setupTab;
+    const titles: Record<SetupTab, string> = {
+      zones: 'Settings',
+      appearance: 'Appearance',
+      advanced: 'Advanced',
+      setup: 'Setup and health',
+      objects: 'Objects and diagnostics',
+      config: 'Card configuration',
+      danger: 'Remove everything',
+    };
+    const parent: SetupTab = tab === 'appearance' || tab === 'advanced' ? 'zones' : 'advanced';
+    const row = (to: SetupTab, label: string, detail: string) => html`
+      <button class="setrow ${to === 'danger' ? 'danger' : ''}" @click=${() => this._setSetupTab(to)}>
+        <span><span class="l">${label}</span><span class="d">${detail}</span></span>
+        <span aria-hidden="true">›</span>
+      </button>
+    `;
     return html`
       <div class="setup">
         <div class="setuphead">
-          <p class="setup-title" style="margin:0;">Settings</p>
+          ${tab === 'zones'
+            ? nothing
+            : html`<button class="chip" aria-label="Back" @click=${() => this._setSetupTab(parent)}>‹</button>`}
+          <p class="setup-title">${titles[tab]}</p>
           <button class="chip" @click=${() => this._closeSetup()}>Close</button>
         </div>
-        <div class="settabs">
-          ${tabs.map(
-            (t) => html`
-              <button
-                class=${t.key === tab
-                  ? t.key === 'danger'
-                    ? 'settab on danger'
-                    : 'settab on'
-                  : t.key === 'danger'
-                    ? 'settab dangertab'
-                    : 'settab'}
-                @click=${() => this._setSetupTab(t.key)}
-              >
-                ${t.label}
-              </button>
-            `,
-          )}
-        </div>
-        ${tab === 'zones' ? this._renderZonesTab() : nothing}
-        ${tab === 'tuning' ? this._renderTuningTab() : nothing}
+        ${tab === 'zones'
+          ? html`
+              ${this._renderZonesTab()}
+              ${this._config && isNestLayout(this._config)
+                ? html`<p class="setline">Airwave: managed on the thermostat</p>`
+                : nothing}
+              ${row('appearance', 'Appearance', 'Theme presets and colours')}
+              ${row('advanced', 'Advanced', 'Limits, setup and health, configuration, remove')}
+            `
+          : nothing}
+        ${tab === 'advanced'
+          ? html`
+              <p class="sethead">Limits</p>
+              ${this._renderTuningTab()}
+              ${row('setup', 'Setup and health', 'Preview, Apply, other automations')}
+              ${row('objects', 'Objects and diagnostics', 'Everything the card manages, bug report')}
+              ${row('config', 'Card configuration', 'Read-only view of the card editor settings')}
+              ${row('danger', 'Remove everything', 'Deletes what this card created')}
+            `
+          : nothing}
         ${tab === 'objects' ? this._renderObjectsTab() : nothing}
         ${tab === 'setup' ? this._renderSetupTab() : nothing}
         ${tab === 'config' ? this._renderConfigTab() : nothing}
@@ -1148,7 +1166,7 @@ export class MzcsCard extends LitElement {
     return html`
       <p class="setup-sub danger-lead">
         This removes every helper, schedule, sensor and automation this card created. Your
-        thermostats keep working - they fall back to their own app schedules. Do this
+        thermostats keep working and hold their last setting. Do this
         <em>before</em> deleting the card or uninstalling from HACS, because these objects
         keep running without it.
       </p>
@@ -1180,9 +1198,9 @@ export class MzcsCard extends LitElement {
               </ul>
             </div>
             <p class="setup-sub">
-              Zone scheduling is turned off first, so your thermostats' own app schedules take
-              over before anything is removed. Automations you have customized are kept and
-              listed for manual review.
+              Card control is turned off first, so nothing writes to your thermostats while
+              objects are removed; they hold their last setting. Automations you have customized
+              are kept and listed for manual review.
             </p>
             <label class="confirmrow">
               <span>Type <code>${need}</code> to confirm</span>
@@ -1297,7 +1315,7 @@ export class MzcsCard extends LitElement {
     ];
     const STATUS: Record<ObjectStatus, { label: string; cls: string; hint: string }> = {
       managed: { label: 'Managed', cls: 'ok', hint: 'Created and managed by this card.' },
-      missing: { label: 'Missing', cls: 'warn', hint: 'Expected but not present - run Apply on the Setup tab.' },
+      missing: { label: 'Missing', cls: 'warn', hint: 'Expected but not present - run Apply in Setup and health.' },
       customized: { label: 'Customized', cls: 'warn', hint: 'You edited this - the card will never overwrite or delete it.' },
       unmanaged: { label: 'Unmanaged', cls: 'warn', hint: 'Matches this naming scheme but is not labeled - Apply would adopt it.' },
       extra: { label: 'Not in config', cls: 'del', hint: 'Managed but no longer in your config - Apply would delete it.' },
@@ -1455,15 +1473,7 @@ export class MzcsCard extends LitElement {
   private _renderZonesTab() {
     const hass = this.hass;
     if (!hass) return nothing;
-    const seasonSel = globalEntityId('season_select', this._prefix);
-    const season = hass.states[seasonSel];
-    const options = Array.isArray(season?.attributes.options)
-      ? (season!.attributes.options as string[])
-      : [];
-    const rows = MANAGE_TUNABLES.map((t) => ({
-      ...t,
-      id: globalEntityId(t.cls, this._prefix),
-    })).filter((t) => entityExists(hass, t.id));
+    const season = hass.states[globalEntityId('season_select', this._prefix)];
     if (!season && zonesEmptyGuard(hass, this._prefix, this._config?.zones ?? [])) {
       return html`<p class="setup-sub">Zone switches appear here once the card is provisioned.</p>`;
     }
@@ -1473,6 +1483,7 @@ export class MzcsCard extends LitElement {
         name: z.name,
         enableId: zoneEntityId('zone_enabled', this._prefix, slug),
         markerId: zoneEntityId('applied_block_marker', this._prefix, slug),
+        rooms: this._config?.features?.steering === true && steeringRooms(z.room_sensors).length > 0,
       };
     }).filter((z) => entityExists(hass, z.enableId));
     const allOn = zones.length > 0 && zones.every((z) => hass.states[z.enableId]?.state === 'on');
@@ -1481,7 +1492,7 @@ export class MzcsCard extends LitElement {
       ${zones.length > 0
         ? html`
             <div class="managerow master">
-              <span>Scheduling · all zones</span>
+              <span>Card control · all zones</span>
               <button
                 class=${allOn ? 'chip togg on' : 'chip togg'}
                 @click=${() => {
@@ -1497,42 +1508,30 @@ export class MzcsCard extends LitElement {
             ${zones.map((z) => {
               const on = hass.states[z.enableId]?.state === 'on';
               return html`
-                <div class="managerow">
-                  <span>${z.name} scheduling</span>
+                <div class="managerow zonerow">
+                  <span>${z.name}</span>
                   <button
                     class=${on ? 'chip togg on' : 'chip togg'}
+                    aria-label="${z.name} card control"
+                    aria-pressed=${on ? 'true' : 'false'}
                     @click=${() => void setZoneEnabled(hass, z.enableId, z.markerId, !on)}
                   >
                     ${on ? 'On' : 'Off'}
                   </button>
                 </div>
+                <p class="zstatus">
+                  ${on
+                    ? `The card is running this zone. Keep the thermostat's own schedule empty${z.rooms ? ' and its sensor on the thermostat itself' : ''}.`
+                    : 'Off. The thermostat holds its last setting.'}
+                </p>
               `;
             })}
-            <p class="muted" style="font-size:11px;margin:2px 0 6px;">
-              Off = the engine stands down and the thermostat's own app schedule takes over.
-              Turn a zone On only once its schedule is complete and you have disabled the
-              schedule in the thermostat's own app - otherwise the two will fight.
-            </p>
             <p class="muted" style="font-size:11px;margin:6px 0 2px;">
-              Adding or removing zones, room sensors and their labels is done in the dashboard
-              card editor - edit the dashboard, then the pencil on this card. It is not on this
-              screen.
+              Turn a zone On only once its schedule here is complete and the thermostat's own
+              schedule is empty - otherwise the two will fight. Zones, room sensors and their labels
+              are added in the dashboard card editor (edit the dashboard, then the pencil on this
+              card).
             </p>
-          `
-        : nothing}
-      ${season
-        ? html`
-            <div class="managerow">
-              <span>Active season</span>
-              <select
-                @change=${(e: Event) =>
-                  void selectOption(hass, seasonSel, (e.target as HTMLSelectElement).value)}
-              >
-                ${options.map(
-                  (o) => html`<option .value=${o} ?selected=${o === season.state}>${o}</option>`,
-                )}
-              </select>
-            </div>
           `
         : nothing}
       ${this._metricHint()
@@ -1543,7 +1542,6 @@ export class MzcsCard extends LitElement {
           </p>`
         : nothing}
       ${this._renderHolidaySection()}
-      ${this._renderDaypartsSection()}
     `;
   }
 
@@ -1594,6 +1592,17 @@ export class MzcsCard extends LitElement {
     this._holidayAckTick++;
   }
 
+  private _renderSeasonReminder() {
+    const reminder = this._seasonReminder();
+    if (!reminder) return nothing;
+    return html`<div class="reminder">
+      The season changed to <b>${reminder.season}</b>. Double-check what each zone follows on
+      an off-peak holiday:
+      ${reminder.zones.map((z) => html`<span class="remzone">${z.name} · ${z.source}</span>`)}
+      <button class="chip" @click=${() => this._dismissSeasonReminder()}>Got it</button>
+    </div>`;
+  }
+
   private async _setHolidaySource(zone: ZoneConfig, source: string): Promise<void> {
     const hass = this.hass;
     if (!hass || !zone.name) return;
@@ -1635,17 +1644,9 @@ export class MzcsCard extends LitElement {
       .map((z) => ({ z, id: zoneEntityId('holiday_source', this._prefix, slugify(z.name)) }))
       .filter((x) => entityExists(hass, x.id));
     if (zones.length === 0) return nothing;
-    const reminder = this._seasonReminder();
     return html`
       <p class="sethead" style="margin-top:10px;">On off-peak holidays, follow</p>
-      ${reminder
-        ? html`<div class="reminder">
-            The season changed to <b>${reminder.season}</b>. Double-check what each zone follows on
-            an off-peak holiday:
-            ${reminder.zones.map((z) => html`<span class="remzone">${z.name} · ${z.source}</span>`)}
-            <button class="chip" @click=${() => this._dismissSeasonReminder()}>Got it</button>
-          </div>`
-        : nothing}
+      ${this._renderSeasonReminder()}
       ${zones.map(({ z, id }) => {
         const current = hass.states[id]?.state ?? HOLIDAY_DEFAULT;
         return html`
@@ -1719,7 +1720,7 @@ export class MzcsCard extends LitElement {
       )}
       <p class="muted" style="font-size:10px;margin:6px 0 0;">
         These are the LIVE values, stored in Home Assistant helpers. Their defaults and
-        starting seeds come from the card's configuration - see the Config tab.
+        starting seeds come from the card's configuration - see Card configuration.
       </p>
     `;
   }
@@ -1986,13 +1987,7 @@ export class MzcsCard extends LitElement {
             <button
               class="tab gear"
               aria-label="Setup"
-              @click=${() => {
-                this._setupOpen = true;
-                // Item 63: the panel opens on the Zones tab, so the derived
-                // holiday schedules get their drift check here as well as on
-                // a tab switch.
-                if (this._setupTab === 'zones') void this._syncAllHolidays('Drift check');
-              }}
+              @click=${() => this._openSetup()}
             >
               ⚙
             </button>
@@ -2067,7 +2062,7 @@ export class MzcsCard extends LitElement {
       zones,
       zoneIndex: Math.max(0, zones.indexOf(zone)),
       state: this._nest,
-      usingEntity: roomInUse(rc),
+      using: (z) => roomInUse(this._roomControl(z)),
       summary: (z) => this._summary(z),
       canPick,
       ...(rc ? { pick: (key: string) => this._pickRoom(rc, key === '' ? THERMOSTAT : rc.labels.get(key)!) } : {}),
@@ -2086,7 +2081,10 @@ export class MzcsCard extends LitElement {
       set: (patch) => {
         // A tap still waiting goes out before a mode, Eco or fan change.
         if (patch.sheet) this._sendSet();
-        if (patch.page !== undefined && patch.page !== 'schedule') this._nsClose();
+        if (patch.page !== undefined && patch.page !== 'schedule') {
+          this._nsClose();
+          this._schedTab = 'temp';
+        }
         this._nest = { ...this._nest, ...patch };
       },
       selectZone: (i) => {
@@ -2101,10 +2099,7 @@ export class MzcsCard extends LitElement {
           this._rtDayLoading = new Set();
         }
       },
-      openSetup: () => {
-        this._setupOpen = true;
-        if (this._setupTab === 'zones') void this._syncAllHolidays('Drift check');
-      },
+      openSetup: () => this._openSetup(),
       nudge: (d) => this._nestNudge(d),
       prefix: this._prefix,
       ecoPreset: preset,
@@ -2118,8 +2113,74 @@ export class MzcsCard extends LitElement {
     });
   }
 
-  /** `layout: nest` bubble schedule: the same season (or holiday) rows the default drawer edits. */
+  // ---- Schedule page: season picker and Temperature | Sensors tabs ----
+
+  @state() private _schedTab: 'temp' | 'sensors' = 'temp';
+
+  /** The zone's sensor schedule, when room control has rooms to put in it. */
+  private _sensorSchedule(zone: ZoneConfig) {
+    if (!this.hass || this._config?.features?.steering !== true || !zone.name) return null;
+    const slug = slugify(zone.name);
+    const rooms = steeringRooms(zone.room_sensors);
+    if (rooms.length === 0 || !entityExists(this.hass, zoneEntityId('sensor_schedule', this._prefix, slug))) return null;
+    return { slug, rooms };
+  }
+
+  private _renderSchedTabs(sensors: { slug: string } | null) {
+    if (!sensors) return nothing;
+    const tab = (key: 'temp' | 'sensors', label: string) => html`<button
+      role="tab"
+      aria-selected=${this._schedTab === key ? 'true' : 'false'}
+      class=${this._schedTab === key ? 'on' : ''}
+      @click=${() => {
+        if (this._schedTab === key) return;
+        this._nsClose();
+        // Entering Sensors reads the schedule afresh, unless rows are waiting to be saved.
+        if (key === 'sensors' && !this._dpDirty) this._dpZone = undefined;
+        this._schedTab = key;
+      }}
+    >${label}</button>`;
+    return html`<div class="schedtabs" role="tablist">${tab('temp', 'Temperature')}${tab('sensors', 'Sensors')}</div>`;
+  }
+
+  private _renderSeasonPicker(guardDrafts = true) {
+    const id = globalEntityId('season_select', this._prefix);
+    const season = this.hass?.states[id];
+    if (!season) return nothing;
+    const options = Array.isArray(season.attributes.options) ? (season.attributes.options as string[]) : [];
+    return html`<label class="seasonpick">
+      <span>Season</span>
+      <select
+        @change=${(e: Event) => {
+          const el = e.target as HTMLSelectElement;
+          const week = this._schedWeek;
+          if (guardDrafts && week && draftsChangeWeek(week, this._activeDet(week), this._schedDrafts, this._schedEdited)) {
+            this._schedNotice = 'Save or discard your edits before switching season.';
+            el.value = season.state;
+            return;
+          }
+          this._nsClose();
+          // Records the season being left, so the reminder shows even if the gear was never opened.
+          this._seasonReminder();
+          void selectOption(this.hass!, id, el.value);
+        }}
+      >
+        ${options.map((o) => html`<option .value=${o} ?selected=${o === season.state}>${o}</option>`)}
+      </select>
+    </label>${this._renderSeasonReminder()}`;
+  }
+
+  /** `layout: nest` Schedule page. */
   private _renderNestSchedule(zone: ZoneConfig) {
+    const sensors = this._sensorSchedule(zone);
+    return html`${this._renderSchedTabs(sensors)}
+      ${sensors && this._schedTab === 'sensors'
+        ? html`<div class="n-pad">${this._renderDayparts(sensors)}</div>`
+        : html`${this._renderSeasonPicker()}${this._renderNestWeek(zone)}`}`;
+  }
+
+  /** `layout: nest` bubble schedule: the same season (or holiday) rows the default drawer edits. */
+  private _renderNestWeek(zone: ZoneConfig) {
     const hass = this.hass!;
     const schedId = this._scheduleEntityId(zone);
     if (!schedId || !entityExists(hass, schedId)) return html`<p class="n-note">No schedule for this zone yet.</p>`;
@@ -2139,7 +2200,6 @@ export class MzcsCard extends LitElement {
     const day = (d: DayKey): ScheduleBlock[] =>
       (this._nsPending?.schedId === schedId ? this._nsPending.days.get(d) : undefined) ??
       rangesToDayBlocks((this._schedWeek?.[d] ?? []) as TimeRange[]);
-    const season = hass.states[globalEntityId('season_select', this._prefix)]?.state ?? '';
     const holiday = this._holidayEditable(zone);
     const source = this._holidaySource(zone);
     const target = (t: 'season' | 'holiday', text: string) => html`<button
@@ -2151,7 +2211,7 @@ export class MzcsCard extends LitElement {
     >${text}</button>`;
     return html`<div class="n-sched">
       <p class="n-stitle">
-        ${scheduleTitle(ALL_DAYS.flatMap(day))} · ${season}${holiday && this._schedTarget === 'holiday' ? ' · holiday rows' : ''}
+        ${scheduleTitle(ALL_DAYS.flatMap(day))}${holiday && this._schedTarget === 'holiday' ? ' · holiday rows' : ''}
       </p>
       ${holiday ? html`<div class="n-starget">${target('season', 'Season rows')}${target('holiday', 'Off-peak holiday rows')}</div>` : nothing}
       ${source && (holiday || this._offPeakState()?.active) ? html`<p class="n-swarn">${this._holidayExplain(zone, source)}</p>` : nothing}
@@ -3097,6 +3157,14 @@ export class MzcsCard extends LitElement {
   @state() private _dpSaving = false;
   @state() private _dpError?: string;
   @state() private _dpNonUniform = false;
+  /** rows edited and not yet saved */
+  private _dpDirty = false;
+  @state() private _dpNotice?: string;
+
+  private _dpEdit(rows: DaypartRow[]): void {
+    this._dpRows = rows;
+    this._dpDirty = true;
+  }
 
   /** STRICT read of a sensor schedule's storage item. Unlike
    * fetchScheduleConfig this THROWS on any failure - a swallowed error used to
@@ -3111,13 +3179,7 @@ export class MzcsCard extends LitElement {
     return item;
   }
 
-  private async _toggleDayparts(slug: string): Promise<void> {
-    if (this._dpZone === slug) {
-      this._dpZone = undefined;
-      this._dpRows = undefined;
-      this._dpError = undefined;
-      return;
-    }
+  private async _loadDayparts(slug: string): Promise<void> {
     // No shared busy flag: rows stay undefined (= loading) until THIS zone's
     // fetch lands, so a rapid A->B switch can never surface B's editor with
     // A's (or nobody's) rows (QA finding 5).
@@ -3125,6 +3187,9 @@ export class MzcsCard extends LitElement {
     this._dpRows = undefined;
     this._dpError = undefined;
     this._dpNonUniform = false;
+    // Only a zone switch gets here with rows still dirty: never drop them silently.
+    this._dpNotice = this._dpDirty ? 'Unsaved sensor schedule edits for the other zone were discarded.' : undefined;
+    this._dpDirty = false;
     try {
       const item = await this._fetchDaypartItem(slug);
       const day = (d: string) => JSON.stringify(item[d] ?? []);
@@ -3159,13 +3224,18 @@ export class MzcsCard extends LitElement {
     }
     this._dpSaving = true;
     this._dpError = undefined;
+    // Edits (or a zone switch) made while this write is in flight stay dirty.
+    const saved = this._dpRows;
     try {
       // Strict re-read: a save must never proceed from a state the storage
       // cannot currently confirm (same QA finding 1 rule as the load).
       const item = await this._fetchDaypartItem(slug);
       const schedId = zoneEntityId('sensor_schedule', this._prefix, slug);
       await updateScheduleWeek(this.hass, schedId, week, String(item.name ?? schedId.split('.')[1]!));
-      this._dpNonUniform = false;
+      if (this._dpRows === saved) {
+        this._dpNonUniform = false;
+        this._dpDirty = false;
+      }
     } catch (e) {
       this._dpError = errorText(e);
     } finally {
@@ -3173,134 +3243,115 @@ export class MzcsCard extends LitElement {
     }
   }
 
-  private _renderDaypartsSection() {
-    const hass = this.hass;
-    if (!hass || this._config?.features?.steering !== true) return nothing;
-    const zones = (this._config?.zones ?? [])
-      .filter((z) => z.name)
-      .map((z) => ({
-        z,
-        slug: slugify(z.name),
-        schedId: zoneEntityId('sensor_schedule', this._prefix, slugify(z.name)),
-        rooms: steeringRooms(z.room_sensors),
-      }))
-      .filter((x) => x.rooms.length > 0 && entityExists(hass, x.schedId));
-    if (zones.length === 0) return nothing;
+  private _renderDayparts({ slug, rooms }: { slug: string; rooms: ReturnType<typeof steeringRooms> }) {
+    if (this._dpZone !== slug) {
+      queueMicrotask(() => {
+        if (this._dpZone !== slug) void this._loadDayparts(slug);
+      });
+      return html`<p class="muted pad">Loading…</p>`;
+    }
+    if (!this._dpRows) {
+      return this._dpError
+        ? html`<p class="steerrefusal">${this._dpError}</p>`
+        : html`<p class="muted pad">Loading…</p>`;
+    }
     return html`
-      <p class="setup-sub" style="margin-top:12px;">
+      <p class="setup-sub">
         Room by time of day. When a daypart starts, the zone runs on that room; outside every
         daypart it uses the thermostat. A pick on the main screen lasts until the next daypart.
       </p>
-      ${zones.map(({ z, slug, rooms }) => {
-        const open = this._dpZone === slug;
-        return html`
-          <div class="managerow">
-            <span>${z.name} · sensor schedule</span>
-            <button class="chip" @click=${() => void this._toggleDayparts(slug)}>
-              ${open ? 'Close' : 'Edit'}
+      ${this._dpNotice ? html`<p class="unsavedhint">${this._dpNotice}</p>` : nothing}
+    <div class="dprows">
+      ${this._dpError
+        ? html`<p class="steerrefusal">${this._dpError}</p>`
+        : nothing}
+      ${this._dpNonUniform
+        ? html`<p class="steerrefusal">
+            This schedule currently differs between days (edited outside the card).
+            Saving applies the rows below to EVERY day.
+          </p>`
+        : nothing}
+      ${this._dpRows.map(
+        (row, i) => html`
+          <div class="dprow">
+            <span class="dptimes">
+              <input
+                type="time"
+                class="dpfrom"
+                title="From"
+                .value=${row.from}
+                @change=${(e: Event) => {
+                  const rows = [...this._dpRows!];
+                  rows[i] = { ...rows[i]!, from: (e.target as HTMLInputElement).value || '00:00' };
+                  this._dpEdit(rows);
+                }}
+              />
+              <span class="dparrow" aria-hidden="true">→</span>
+              <input
+                type="time"
+                class="dpto"
+                title="To - leave blank to run until the next daypart"
+                .value=${row.to ?? ''}
+                @change=${(e: Event) => {
+                  const rows = [...this._dpRows!];
+                  const v = (e.target as HTMLInputElement).value;
+                  const { to: _drop, ...rest } = rows[i]!;
+                  rows[i] = v ? { ...rest, to: v } : rest;
+                  this._dpEdit(rows);
+                }}
+              />
+            </span>
+            <select
+              @change=${(e: Event) => {
+                const rows = [...this._dpRows!];
+                rows[i] = { ...rows[i]!, sensor: (e.target as HTMLSelectElement).value };
+                this._dpEdit(rows);
+              }}
+            >
+              <option value="thermostat" ?selected=${row.sensor === 'thermostat'}>Thermostat</option>
+              ${rooms.map(
+                (r) => html`<option .value=${r.entity} ?selected=${row.sensor === r.entity}>
+                  ${r.label}
+                </option>`,
+              )}
+            </select>
+            <button
+              class="chip steercancel"
+              title="Remove this daypart"
+              @click=${() => this._dpEdit(this._dpRows!.filter((_, j) => j !== i))}
+            >
+              ✕
             </button>
           </div>
-          ${!open
-            ? nothing
-            : this._dpError && !this._dpRows
-              ? html`<p class="steerrefusal">${this._dpError}</p>`
-              : !this._dpRows
-                ? html`<p class="muted pad">Loading…</p>`
-                : html`
-                  <div class="dprows">
-                    ${this._dpError
-                      ? html`<p class="steerrefusal">${this._dpError}</p>`
-                      : nothing}
-                    ${this._dpNonUniform
-                      ? html`<p class="steerrefusal">
-                          This schedule currently differs between days (edited outside the card).
-                          Saving applies the rows below to EVERY day.
-                        </p>`
-                      : nothing}
-                    ${this._dpRows.map(
-                      (row, i) => html`
-                        <div class="dprow">
-                          <span class="dptimes">
-                            <input
-                              type="time"
-                              class="dpfrom"
-                              title="From"
-                              .value=${row.from}
-                              @change=${(e: Event) => {
-                                const rows = [...this._dpRows!];
-                                rows[i] = { ...rows[i]!, from: (e.target as HTMLInputElement).value || '00:00' };
-                                this._dpRows = rows;
-                              }}
-                            />
-                            <span class="dparrow" aria-hidden="true">→</span>
-                            <input
-                              type="time"
-                              class="dpto"
-                              title="To - leave blank to run until the next daypart"
-                              .value=${row.to ?? ''}
-                              @change=${(e: Event) => {
-                                const rows = [...this._dpRows!];
-                                const v = (e.target as HTMLInputElement).value;
-                                const { to: _drop, ...rest } = rows[i]!;
-                                rows[i] = v ? { ...rest, to: v } : rest;
-                                this._dpRows = rows;
-                              }}
-                            />
-                          </span>
-                          <select
-                            @change=${(e: Event) => {
-                              const rows = [...this._dpRows!];
-                              rows[i] = { ...rows[i]!, sensor: (e.target as HTMLSelectElement).value };
-                              this._dpRows = rows;
-                            }}
-                          >
-                            <option value="thermostat" ?selected=${row.sensor === 'thermostat'}>Thermostat</option>
-                            ${rooms.map(
-                              (r) => html`<option .value=${r.entity} ?selected=${row.sensor === r.entity}>
-                                ${r.label}
-                              </option>`,
-                            )}
-                          </select>
-                          <button
-                            class="steercancel"
-                            title="Remove this daypart"
-                            @click=${() => (this._dpRows = this._dpRows!.filter((_, j) => j !== i))}
-                          >
-                            ✕
-                          </button>
-                        </div>
-                      `,
-                    )}
-                    <div class="steerrow">
-                      <button
-                        class="chip"
-                        @click=${() =>
-                          (this._dpRows = [...(this._dpRows ?? []), { from: '06:00', sensor: 'thermostat' }])}
-                      >
-                        Add daypart
-                      </button>
-                      <button
-                        class="steerstart"
-                        ?disabled=${this._dpSaving}
-                        @click=${() => void this._saveDayparts(slug)}
-                      >
-                        ${this._dpSaving ? 'Saving…' : 'Save'}
-                      </button>
-                    </div>
-                    <p class="muted" style="font-size:10px;margin:6px 0 0;">
-                      Each row is from → to → room. Leave "to" blank and the daypart runs until
-                      the next one starts (the last runs to midnight). A "to" earlier than its
-                      "from" runs overnight, past midnight - one row covers 19:00 → 06:00 (a "to"
-                      of exactly 00:00 means until midnight, same as leaving it blank). Any
-                      stretch of the day with no daypart is normal scheduling, and so is a row
-                      set to "Thermostat". Two dayparts cannot cover the same minute; Save says so
-                      and writes nothing. The same rows apply to every day of the week. Takes
-                      effect within a few minutes of saving.
-                    </p>
-                  </div>
-                `}
-        `;
-      })}
+        `,
+      )}
+      <div class="steerrow">
+        <button
+          class="chip"
+          @click=${() =>
+            this._dpEdit([...(this._dpRows ?? []), { from: '06:00', sensor: 'thermostat' }])}
+        >
+          Add daypart
+        </button>
+        <button
+          class="chip steerstart"
+          ?disabled=${this._dpSaving}
+          @click=${() => void this._saveDayparts(slug)}
+        >
+          ${this._dpSaving ? 'Saving…' : 'Save'}
+        </button>
+      </div>
+      <p class="muted" style="font-size:10px;margin:6px 0 0;">
+        Each row is from → to → room. Leave "to" blank and the daypart runs until
+        the next one starts (the last runs to midnight). A "to" earlier than its
+        "from" runs overnight, past midnight - one row covers 19:00 → 06:00 (a "to"
+        of exactly 00:00 means until midnight, same as leaving it blank). Any
+        stretch of the day with no daypart is normal scheduling, and so is a row
+        set to "Thermostat". Two dayparts cannot cover the same minute; Save says so
+        and writes nothing. The same rows apply to every day of the week. Takes
+        effect within a few minutes of saving.
+      </p>
+    </div>
     `;
   }
 
@@ -3353,7 +3404,8 @@ export class MzcsCard extends LitElement {
   private _renderSchedule(zone: ZoneConfig) {
     if (!this.hass) return nothing;
     const schedId = this._scheduleEntityId(zone);
-    if (!schedId || !entityExists(this.hass, schedId)) return nothing;
+    // No schedule for this season: the picker must stay, or there is no way back.
+    if (!schedId || !entityExists(this.hass, schedId)) return this._renderSeasonPicker(false);
     if (this._schedLoadedFor !== schedId) {
       // QA-R C1-3: never silently eat unsaved edits - tell the user. QA S2: only
       // when there was something to lose, and cleared otherwise so the notice
@@ -3397,6 +3449,7 @@ export class MzcsCard extends LitElement {
         class="schedrow ${unsaved ? 'unsaved' : ''}"
         @click=${() => {
           this._schedOpen = !this._schedOpen;
+          this._schedTab = 'temp';
           if (!this._schedWeek) void this._loadWeek(zone);
         }}
       >
@@ -3439,8 +3492,16 @@ export class MzcsCard extends LitElement {
             schedule to save or discard them.
           </p>`
         : nothing}
-      ${this._schedOpen ? this._renderScheduleBody(zone) : nothing}
+      ${this._schedOpen ? this._renderSchedulePanel(zone) : nothing}
     `;
+  }
+
+  private _renderSchedulePanel(zone: ZoneConfig) {
+    const sensors = this._sensorSchedule(zone);
+    return html`${this._renderSchedTabs(sensors)}
+      ${sensors && this._schedTab === 'sensors'
+        ? this._renderDayparts(sensors)
+        : html`${this._renderSeasonPicker()}${this._renderScheduleBody(zone)}`}`;
   }
 
   private _renderScheduleBody(zone: ZoneConfig) {
@@ -4758,36 +4819,84 @@ export class MzcsCard extends LitElement {
       gap: 8px;
       margin-bottom: 8px;
     }
-    .settabs {
+    .setrow {
       display: flex;
-      flex-wrap: wrap;
-      gap: 4px;
-      background: var(--mzcs-track);
-      border-radius: 10px;
-      padding: 3px;
-      margin-bottom: 10px;
-    }
-    .settab {
-      flex: 1 1 auto;
-      background: transparent;
-      border: 0;
-      border-radius: 8px;
-      color: var(--mzcs-muted);
-      font-size: 12px;
-      padding: 6px 8px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      width: 100%;
+      min-height: 52px;
+      margin-top: 8px;
+      padding: 8px 12px;
+      border: 1px solid var(--mzcs-track);
+      border-radius: 12px;
+      background: none;
+      color: inherit;
+      font: inherit;
+      text-align: left;
       cursor: pointer;
     }
-    .settab.on {
-      background: var(--mzcs-surface);
-      color: var(--mzcs-text);
+    .setrow .l {
+      display: block;
+      font-weight: 600;
     }
-    /* The danger tab is visually set apart at rest, not just when selected. */
-    .settab.dangertab {
-      color: var(--mzcs-bad);
+    .setrow .d {
+      display: block;
+      font-size: 12px;
+      opacity: 0.7;
     }
-    .settab.on.danger {
-      background: var(--mzcs-bad);
-      color: #fff;
+    .setrow.danger .l {
+      color: #ff8a80;
+    }
+    .setline {
+      font-size: 12px;
+      opacity: 0.7;
+      margin: 8px 0 0;
+    }
+    .zstatus {
+      font-size: 12px;
+      line-height: 1.4;
+      opacity: 0.7;
+      margin: 0 0 6px;
+    }
+    .seasonpick {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      margin: 8px 0;
+      font-size: 13px;
+    }
+    .seasonpick select {
+      min-height: 32px;
+      font: inherit;
+      color: inherit;
+      background: var(--mzcs-track);
+      border: 0;
+      border-radius: 8px;
+      padding: 4px 8px;
+    }
+    .schedtabs {
+      display: flex;
+      margin: 0 0 8px;
+      border-bottom: 1px solid var(--mzcs-track);
+    }
+    .schedtabs button {
+      flex: 1;
+      min-height: 40px;
+      font: inherit;
+      font-size: 13px;
+      color: inherit;
+      background: none;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      opacity: 0.65;
+      cursor: pointer;
+    }
+    .n-root .schedtabs button.on,
+    .schedtabs button.on {
+      opacity: 1;
+      border-bottom: 2px solid currentColor;
     }
     .danger-lead {
       border-left: 2px solid var(--mzcs-bad);

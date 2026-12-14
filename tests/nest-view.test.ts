@@ -72,21 +72,21 @@ describe('age chip thresholds', () => {
 });
 
 describe('tiles', () => {
-  it('shows one number in single modes and the heating colour', () => {
-    expect(tileModel(summary({ mode: 'heat', setpoint: 70, action: 'heating' }), false)).toEqual({
-      text: '70',
-      kind: 'single',
+  it('shows the reading big, the target under it and the heating ring', () => {
+    expect(tileModel(summary({ mode: 'heat', setpoint: 70, inside: 68.4, action: 'heating' }), false)).toEqual({
+      now: '68°',
+      set: 'Set 70',
+      kind: 'temp',
       active: 'heat',
     });
   });
-  it('shows low and high in Heat-Cool', () => {
-    const t = tileModel(summary({ mode: 'heat_cool', setpoint: null, targetLow: 66, targetHigh: 84 }), false);
-    expect(t.text).toBe('66 · 84');
-    expect(t.kind).toBe('pair');
+  it('shows low and high in Heat-Cool, and the room in use over the thermostat', () => {
+    const s = summary({ mode: 'heat_cool', setpoint: null, targetLow: 66, targetHigh: 84, inside: 72 });
+    expect(tileModel(s, false, 70)).toEqual({ now: '70°', set: 'Set 66 · 84', kind: 'temp', active: '' });
   });
-  it('says OFF, ECO, and a dash when unavailable', () => {
-    expect(tileModel(summary({ mode: 'off' }), false).text).toBe('OFF');
-    expect(tileModel(summary({}), true).text).toBe('ECO');
+  it('says Off, Eco, and a dash when unavailable', () => {
+    expect(tileModel(summary({ mode: 'off', inside: 71 }), false)).toMatchObject({ now: '71°', set: 'Off' });
+    expect(tileModel(summary({ inside: null }), true)).toMatchObject({ now: '–', set: 'Eco' });
     expect(tileModel(summary({ available: false }), false).kind).toBe('unavailable');
   });
 });

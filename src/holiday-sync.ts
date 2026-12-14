@@ -4,7 +4,7 @@
 // a holiday" is realised by a real schedule entity that holds a copy of those
 // rows - and a copy is only right while somebody keeps it right. That is this
 // module: called after every Save of a main schedule, after Apply, when the
-// zone's source select changes, and as a drift check when the Zones tab opens.
+// zone's source select changes, and as a drift check when the gear settings open.
 //
 // Reads are STRICT (a schedule that cannot be read is never written from a
 // guess - the daypart editor's QA finding 1), writes happen only when the

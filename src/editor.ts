@@ -392,7 +392,7 @@ export class MzcsCardEditor extends LitElement {
                     when hvac is active with the room past setpoint AND moving toward it (a
                     provisioned trend helper; heat_cool relies on the power reading alone) -
                     instead of hvac_action, for brands that never report it (some mini-splits).
-                    The thresholds are live helpers on the settings Tuning tab; the fields below
+                    The thresholds are live helpers under Limits in the gear settings (Advanced); the fields below
                     override them for this zone only, at creation. Applies when the running
                     sensor is created; an existing one keeps its detection until you delete it
                     and re-Apply.
@@ -661,7 +661,7 @@ export class MzcsCardEditor extends LitElement {
           A switch or binary sensor that is ON when today is an off-peak holiday (weekends,
           utility holidays). Leave empty to keep the feature off. While it is on, each zone
           runs the rows its "On off-peak holidays, follow" setting names (settings panel,
-          Zones tab), exactly as written; the docs show a two-step recipe (a local calendar
+          gear settings), exactly as written; the docs show a two-step recipe (a local calendar
           plus one template sensor).
         </p>
 
@@ -773,7 +773,7 @@ export class MzcsCardEditor extends LitElement {
           outdoor and room-temperature sensors' unit and the learning fallback. Default °F.
           Changing it on a provisioned install plans Updates on those helpers, and Home
           Assistant clamps their current values into the new range - re-check them on the
-          Tuning tab afterwards.
+          Limits afterwards.
         </p>
         <label class="fieldrow">
           Entity prefix

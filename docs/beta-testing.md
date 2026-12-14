@@ -64,7 +64,7 @@ Open your browser's developer console and reload the dashboard. The card prints 
 ```
 
 That banner is the running bundle. The card also reports its version in the diagnostics report
-(gear icon → **Objects** tab → **Build report**), which is the easier route.
+(gear icon → **Advanced** → **Objects and diagnostics** → **Build report**), which is the easier route.
 
 ---
 
@@ -90,8 +90,8 @@ setpoint.
 > Release notes call out any beta that introduces a new config shape.
 
 **If a beta ever misbehaves while a zone is enabled**, the fastest safe move is the same as
-always: gear icon → **Zones** tab → switch the zone (or the master) **Off**. Control returns to
-your thermostat's own app immediately. Then roll back at your leisure.
+always: gear icon → switch **Card control** for the zone (or all zones) **Off**. The card stops writing at
+once and the thermostat holds its last setting. Then roll back at your leisure.
 
 ---
 
@@ -114,12 +114,12 @@ Open an issue at
 [github.com/Coolmanchambers/multizone-climate-scheduler-card/issues](https://github.com/Coolmanchambers/multizone-climate-scheduler-card/issues)
 and include:
 
-- **A diagnostics report** — gear icon → **Objects** tab → **Build report**. It carries the card
+- **A diagnostics report** — gear icon → **Advanced** → **Objects and diagnostics** → **Build report**. It carries the card
   and Home Assistant versions and the shape of your setup, with your entity ids and room names
   left out by default.
 - **What you expected and what happened.**
 - **For anything to do with provisioning** — objects created, edited or deleted, or an apply that
-  won't settle — the contents of the dry-run preview (gear icon → **Setup** tab → **Run dry-run
+  won't settle — the contents of the dry-run preview (gear icon → **Advanced** → **Setup and health** → **Run dry-run
   preview**). A healthy install settles to *Unchanged* for every object after one apply, with or
   without a `weather_entity` configured; if yours
   doesn't, that list is the single most useful thing you can send.

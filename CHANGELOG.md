@@ -4,6 +4,26 @@ All notable changes to the Multi-Zone Climate Scheduler Card are documented here
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.8.0-beta.6] - 2026-12-14
+
+Beta. Screens only: no generated automation, helper or schedule changes, so Preview plans nothing new.
+
+### Changed
+- The gear opens one short settings list instead of seven tabs: card control per zone, the holiday choice, **Appearance** and **Advanced**. Tuning (now **Limits**), Setup (**Setup and health**), Objects (**Objects and diagnostics**), Config (**Card configuration**) and Danger (**Remove everything**) are under **Advanced**.
+- Each zone's switch is labelled **Card control** and says what the thermostat does. Off: the thermostat holds its last setting. The earlier text said its own app schedule would take over, which is not true with that schedule empty.
+- The season picker and the room-by-time-of-day sensor schedule moved to the Schedule page (**Temperature** | **Sensors**). Changing season with unsaved schedule edits is now refused until they are saved or discarded.
+- Round-dial layout: each home tile shows the current reading big (the room in use under room control), the set temperature under it, and a heating or cooling ring with a label.
+- Round-dial layout: the settings list says "Airwave: managed on the thermostat".
+
+### Upgrading
+Nothing to Apply. Hard-refresh the dashboard after HACS updates.
+
+### Config
+No key is new, renamed or changed in shape.
+
+### Rolling back
+In HACS, redownload 0.8.0-beta.5 and hard-refresh the dashboard. Nothing in Home Assistant needs changing.
+
 ## [0.8.0-beta.5] - 2026-12-13
 
 Beta. Room-control fixes from the beta.4 trial, and +/- taps that no longer get lost.

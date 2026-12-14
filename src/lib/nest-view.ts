@@ -21,31 +21,32 @@ export function ageChip(ageMs: number | undefined): { label: string; level: AgeL
 }
 
 export interface NestTile {
-  /** big text in the circle */
-  text: string;
-  kind: 'single' | 'pair' | 'eco' | 'off' | 'unavailable';
-  /** colours the circle: heating orange, cooling blue */
+  /** big text in the circle: the room reading */
+  now: string;
+  /** small text under it: the target, or what the zone is doing instead */
+  set: string;
+  kind: 'temp' | 'eco' | 'off' | 'unavailable';
+  /** colours the ring: heating orange, cooling blue */
   active: '' | 'heat' | 'cool';
 }
-
-const NOTGT = new Set(['off', 'dry', 'fan_only', 'fan']);
 
 function num(v: number | null | undefined): string {
   return v == null ? '–' : String(Math.round(v));
 }
 
-/** What one home-screen tile says. `ecoOn` = the thermostat's eco preset is active. */
-export function tileModel(s: ClimateSummary, ecoOn: boolean): NestTile {
-  if (!s.available) return { text: '–', kind: 'unavailable', active: '' };
+/** What one home-screen tile says. `reading` = the temperature the zone is going by. */
+export function tileModel(s: ClimateSummary, ecoOn: boolean, reading: number | null = s.inside): NestTile {
+  if (!s.available) return { now: '–', set: '', kind: 'unavailable', active: '' };
+  const now = reading == null ? '–' : `${Math.round(reading)}°`;
   const active = s.action === 'heating' ? 'heat' : s.action === 'cooling' ? 'cool' : '';
-  if (s.mode === 'off') return { text: 'OFF', kind: 'off', active: '' };
-  if (s.mode === 'dry') return { text: 'DRY', kind: 'off', active: '' };
-  if (s.mode === 'fan_only' || s.mode === 'fan') return { text: 'FAN', kind: 'off', active: '' };
-  if (ecoOn) return { text: 'ECO', kind: 'eco', active };
+  if (s.mode === 'off') return { now, set: 'Off', kind: 'off', active: '' };
+  if (s.mode === 'dry') return { now, set: 'Dry', kind: 'off', active: '' };
+  if (s.mode === 'fan_only' || s.mode === 'fan') return { now, set: 'Fan', kind: 'off', active: '' };
+  if (ecoOn) return { now, set: 'Eco', kind: 'eco', active };
   if (s.setpoint == null && s.targetLow != null && s.targetHigh != null) {
-    return { text: `${num(s.targetLow)} · ${num(s.targetHigh)}`, kind: 'pair', active };
+    return { now, set: `Set ${num(s.targetLow)} · ${num(s.targetHigh)}`, kind: 'temp', active };
   }
-  return { text: num(s.setpoint), kind: 'single', active };
+  return { now, set: s.setpoint == null ? '' : `Set ${num(s.setpoint)}`, kind: 'temp', active };
 }
 
 export interface NestHero {
