@@ -97,7 +97,8 @@
     <div class="n-phead"><button class="n-icon" aria-label="Back" @click=${()=>e.set({page:""})}>‹</button><h2>${t.name} · ${s}</h2></div>
     <div class="n-pbody ${e.state.page}">${e.state.page==="schedule"?e.renderSchedule(t):cr(e,t)}</div>
   </div>`}function ur(e){const t=e.zones[e.zoneIndex],s=e.state.view==="zone"&&t,n=s?e.state.page?dr(e,t):or(e):ir(e);return h`<ha-card><div class="n-root">${n}${s&&!e.state.page?lr(e,t):g}</div></ha-card>`}const hr=pt`
-  .n-root { color: #fff; font-family: -apple-system, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif; overflow: hidden; border-radius: inherit; }
+  /* Slotted into ha-card, so inherit would read the slot (0px), not the card. */
+  .n-root { color: #fff; font-family: -apple-system, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif; overflow: hidden; border-radius: calc(var(--ha-card-border-radius, 12px) - var(--ha-card-border-width, 1px)); }
   .n-root button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
   .n-screen { min-height: 520px; transition: background 0.5s; padding-bottom: 16px; }
   .n-home { background: linear-gradient(#141c2b, #27344a 60%, #34435a); display: flex; flex-direction: column; align-items: center; padding: 12px 16px 36px; }

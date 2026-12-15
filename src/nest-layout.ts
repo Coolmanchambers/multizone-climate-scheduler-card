@@ -340,7 +340,8 @@ export function renderNest(ctx: NestCtx): TemplateResult {
 }
 
 export const nestStyles = css`
-  .n-root { color: #fff; font-family: -apple-system, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif; overflow: hidden; border-radius: inherit; }
+  /* Slotted into ha-card, so inherit would read the slot (0px), not the card. */
+  .n-root { color: #fff; font-family: -apple-system, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif; overflow: hidden; border-radius: calc(var(--ha-card-border-radius, 12px) - var(--ha-card-border-width, 1px)); }
   .n-root button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
   .n-screen { min-height: 520px; transition: background 0.5s; padding-bottom: 16px; }
   .n-home { background: linear-gradient(#141c2b, #27344a 60%, #34435a); display: flex; flex-direction: column; align-items: center; padding: 12px 16px 36px; }
