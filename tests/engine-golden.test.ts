@@ -38,9 +38,9 @@ function golden(name: string): unknown {
  * shapes; the rest are specific to this fixture's zone and season names.
  */
 const PINNED: Record<string, string> = {
-  // Release after 0.7.9: item 62 (mode-then-temperature single-target write)
-  // moves the default engine deliberately - every install plans ONE engine Update.
-  climate_mzcs_engine: '65097179',
+  // Contract v2 (per-mode schedules): the engine follows the thermostat's live
+  // mode and never writes it - every install plans ONE engine Update.
+  climate_mzcs_engine: '8dc3f9e9',
   climate_mzcs_watchdog: 'd6ad29bd',
   // Runtime anomaly engine v2 (0.7.17): learning and alert move on purpose -
   // every install plans exactly one Update for each (two where alerts are on).
@@ -67,23 +67,23 @@ const PINNED: Record<string, string> = {
  * suppressing.
  */
 const PINNED_VARIANTS: Record<string, Record<string, string>> = {
-  'eco-preset-named': { engine: '0da9ff6e' },
-  'eco-preset-disabled': { engine: 'fd4a5f76' },
+  'eco-preset-named': { engine: 'b5e860be' },
+  'eco-preset-disabled': { engine: '654e08e6' },
   'fan-guard': { fan_timer_zone_one: '2612621f', fan_timer_zone_two: '539367cf', fan_timer_zone_three: '3cac43fb' },
   // These two DROP automations rather than changing them, so their surviving
   // signatures must equal the default's. Pinned anyway: a generator that started
   // varying on a feature flag would show up here first.
-  'fan-timer-off': { engine: '65097179', runtime_learning: '6755da13', runtime_alert: 'e4ddf365' },
+  'fan-timer-off': { engine: '8dc3f9e9', runtime_learning: '6755da13', runtime_alert: 'e4ddf365' },
   // Weather affects NO automation: its signatures must equal the default's
   // (item 37 - the variant exists to pin the conditional outdoor pair's false
   // branch). A weather-dependent generator change would show up here first.
-  'with-weather': { engine: '65097179', runtime_learning: '6755da13', runtime_alert: 'e4ddf365' },
-  'anomaly-alerts-off': { engine: '65097179', runtime_learning: '6755da13', fan_timer_zone_one: '65a1805a' },
-  'single-zone': { engine: '5895090f', runtime_learning: 'bdcb3a71', runtime_alert: '9bba0aa7', fan_timer_zone_one: '65a1805a' },
+  'with-weather': { engine: '8dc3f9e9', runtime_learning: '6755da13', runtime_alert: 'e4ddf365' },
+  'anomaly-alerts-off': { engine: '8dc3f9e9', runtime_learning: '6755da13', fan_timer_zone_one: '65a1805a' },
+  'single-zone': { engine: '3406ddf9', runtime_learning: 'bdcb3a71', runtime_alert: '9bba0aa7', fan_timer_zone_one: '65a1805a' },
   // Item 38 remainder: the shape between single and default. Both surviving
   // fan automations and the watchdog keep their default hashes.
   'two-zones': {
-    engine: 'fbd2d92b',
+    engine: 'fefa6a6a',
     runtime_learning: '48354d05',
     runtime_alert: '0e2bd4e9',
     watchdog: 'd6ad29bd',
@@ -91,7 +91,7 @@ const PINNED_VARIANTS: Record<string, Record<string, string>> = {
     fan_timer_zone_two: '8bcf7e0a',
   },
   'four-zones': {
-    engine: '3ffafa43',
+    engine: 'ffc7386c',
     runtime_learning: 'f2aecdad',
     runtime_alert: '512f5fad',
     fan_timer_zone_one: '65a1805a',
@@ -99,18 +99,17 @@ const PINNED_VARIANTS: Record<string, Record<string, string>> = {
     fan_timer_zone_three: '46b8e336',
     fan_timer_zone_four: '9c87d29e',
   },
-  'single-season': { engine: '7e4ba1dd' },
-  'three-seasons': { engine: 'd50b6c76' },
-  // Item 47: an apostrophe season name changes the engine's season map key to
-  // the double-quoted form; nothing else reads seasons, so every other
-  // automation must keep its default hash.
-  'apostrophe-season': { engine: '02aa08a0', runtime_learning: '6755da13', fan_timer_zone_one: '65a1805a' },
+  // Contract v2: no generated automation reads seasons any more, so every
+  // season variant signs exactly the default engine.
+  'single-season': { engine: '8dc3f9e9' },
+  'three-seasons': { engine: '8dc3f9e9' },
+  'apostrophe-season': { engine: '8dc3f9e9', runtime_learning: '6755da13', fan_timer_zone_one: '65a1805a' },
   // Item 29: a zone power sensor is running-sensor creation META only - every
   // signature must equal the default's. A generator that started varying on
   // it would show up here first.
-  'power-heuristic': { engine: '65097179', runtime_learning: '6755da13', fan_timer_zone_one: '65a1805a' },
+  'power-heuristic': { engine: '8dc3f9e9', runtime_learning: '6755da13', fan_timer_zone_one: '65a1805a' },
   // Item 66: overrides + the trend window are creation META only.
-  'power-heuristic-overrides': { engine: '65097179', runtime_learning: '6755da13', fan_timer_zone_one: '65a1805a' },
+  'power-heuristic-overrides': { engine: '8dc3f9e9', runtime_learning: '6755da13', fan_timer_zone_one: '65a1805a' },
   // Item 7: the off-peak entity moves the engine ONLY; every other automation
   // must keep its default hash.
   // Item 63 moved the off-peak engine (holiday resolution step, holiday_source
@@ -118,28 +117,28 @@ const PINNED_VARIANTS: Record<string, Record<string, string>> = {
   // again (the comfort offset retired: adjustment step, |op marker part and
   // the item-65 hold term removed; description rewritten): every off-peak
   // install plans ONE engine Update per release. Steering does not move.
-  'off-peak': { engine: '2639849e', runtime_learning: '6755da13', fan_timer_zone_one: '65a1805a' },
+  'off-peak': { engine: '1ed73480', runtime_learning: '6755da13', fan_timer_zone_one: '65a1805a' },
   // Item 51: Celsius moves learning (cdd fallback 24) and, with steering, the steering band.
-  'celsius': { engine: '65097179', runtime_learning: '2f8f60e1', fan_timer_zone_one: '65a1805a' },
+  'celsius': { engine: '8dc3f9e9', runtime_learning: '2f8f60e1', fan_timer_zone_one: '65a1805a' },
   // Item 51: Celsius moves learning (cdd fallback 24) and, with steering, the steering band.
-  'celsius-steering-off-peak': { engine: '7534e0c8', room_zone_one: '7cac13ca', room_zone_two: 'd0dfb2bf', runtime_learning: '2f8f60e1', fan_timer_zone_one: '65a1805a' },
+  'celsius-steering-off-peak': { engine: '12abebe8', room_zone_one: '86112268', room_zone_two: '998b7dcd', runtime_learning: '2f8f60e1', fan_timer_zone_one: '65a1805a' },
   // Item 44: a guard entity on one zone moves the engine ONLY; the rest keep
   // their default hashes.
-  'guard-entity': { engine: '18849a7d', runtime_learning: '6755da13', fan_timer_zone_one: '65a1805a' },
+  'guard-entity': { engine: '4f7709cd', runtime_learning: '6755da13', fan_timer_zone_one: '65a1805a' },
   // Room control: the engine drops zones with room sensors and each of those
   // zones gets its own automation; the rest keep their default hashes.
   steering: {
-    engine: '7d02ae6d',
-    room_zone_one: 'f9d54c35',
-    room_zone_two: 'b4893422',
+    engine: '53a9725b',
+    room_zone_one: 'cba669e5',
+    room_zone_two: '44bf6c4a',
     runtime_learning: '6755da13',
     fan_timer_zone_one: '65a1805a',
   },
   // With off-peak, the room automations read the resolved (holiday) schedule.
   'steering-off-peak': {
-    engine: '7534e0c8',
-    room_zone_one: '458d4538',
-    room_zone_two: '859a02ad',
+    engine: '12abebe8',
+    room_zone_one: '20a646f6',
+    room_zone_two: '6d5618db',
     runtime_learning: '6755da13',
     fan_timer_zone_one: '65a1805a',
   },
@@ -147,7 +146,7 @@ const PINNED_VARIANTS: Record<string, Record<string, string>> = {
 
 /** The alternate-prefix instance, pinned separately - different id namespace. */
 const PINNED_ALT_PREFIX: Record<string, string> = {
-  hvac_mzcs_engine: 'c1771de1',
+  hvac_mzcs_engine: '02e44794',
   hvac_mzcs_watchdog: 'cfcd2866',
   hvac_mzcs_runtime_learning: '47a65db7',
   hvac_mzcs_runtime_alert: '95789237',
@@ -305,8 +304,9 @@ describe('generated automations are well-formed (item 6 part 1 support)', () => 
     }
   });
 
-  it('the season name->key map covers every configured season', () => {
+  it('the engine reads no season (contract v2: the live mode picks the schedule)', () => {
     const engine = JSON.stringify(payloads['climate_mzcs_engine']);
-    for (const s of CANONICAL_SEASONS) expect(engine).toContain(`'${s.name}': '${s.key}'`);
+    for (const s of CANONICAL_SEASONS) expect(engine).not.toContain(`schedule.climate_zone_one_${s.key}`);
+    for (const m of ['heat', 'cool', 'heat_cool']) expect(engine).toContain(`"schedule.climate_zone_one_${m}"`);
   });
 });

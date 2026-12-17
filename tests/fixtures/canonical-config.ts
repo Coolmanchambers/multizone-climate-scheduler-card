@@ -157,7 +157,6 @@ export function signaturesFor(input: ProvisionInput): Record<string, string> {
   return automationSignatures(
     input.prefix,
     zoneRefs(input),
-    input.seasons,
     input.features.fan_guard,
     resolveEcoPreset(input.features),
     resolveOffPeak(input.features)?.entity ?? null,
@@ -175,7 +174,6 @@ function generatedPayloads(input: ProvisionInput): Record<string, Record<string,
     [`${input.prefix}_mzcs_engine`]: engineAutomation(
       input.prefix,
       refs,
-      input.seasons,
       preset,
       offPeak,
       input.features.steering,
@@ -188,7 +186,7 @@ function generatedPayloads(input: ProvisionInput): Record<string, Record<string,
   // exactly when the feature is on.
   if (input.features.steering) {
     for (const z of refs.filter((z) => z.rooms?.length)) {
-      out[`${input.prefix}_mzcs_room_${z.slug}`] = roomAutomation(input.prefix, z, input.seasons, preset, offPeak, input.units);
+      out[`${input.prefix}_mzcs_room_${z.slug}`] = roomAutomation(input.prefix, z, preset, offPeak, input.units);
     }
   }
   for (const z of refs) {
@@ -383,8 +381,8 @@ export const VARIANTS: Array<{
   {
     name: 'single-season',
     overrides: { seasons: [CANONICAL_SEASONS[0]!] },
-    affects: ['climate_mzcs_engine'],
-    note: 'Only the engine reads seasons.',
+    affects: [],
+    note: 'Contract v2: no generated automation reads seasons.',
   },
   {
     name: 'with-weather',
@@ -400,16 +398,16 @@ export const VARIANTS: Array<{
         CANONICAL_SEASONS[1]!,
       ],
     },
-    affects: ['climate_mzcs_engine'],
-    note: "Item 47: an apostrophe in a season display name gets a double-quoted map key (the old emission stripped it, so the select's raw option missed the map and the engine silently applied nothing). Only the engine reads seasons.",
+    affects: [],
+    note: "Item 47 (an apostrophe in a season display name) is moot since contract v2: no generated automation reads seasons.",
   },
   {
     name: 'three-seasons',
     overrides: {
       seasons: [...CANONICAL_SEASONS, { key: 'shoulder', name: 'Shoulder', default_mode: 'heat_cool' }],
     },
-    affects: ['climate_mzcs_engine'],
-    note: 'A third season appears in the map and the triggers, and touches nothing else.',
+    affects: [],
+    note: 'Contract v2: a third season touches no automation.',
   },
   {
     name: 'celsius',

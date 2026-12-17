@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { canonicalInput, allPayloads, inventoryFor, VARIANTS } from './fixtures/canonical-config';
 
-const BASE = "{{ season ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat }}";
+const BASE = "{{ sm ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat }}";
 import { engineAutomation, type ZoneRef } from '../src/lib/automation-payloads';
 import type { ProvisionSeason } from '../src/lib/provisioning';
 
@@ -47,34 +47,31 @@ function markStep(payload: Node): Node {
   return zoneSeq(payload).find((s) => String(s.alias) === 'Compute the applied-block marker') as Node;
 }
 function applyChoose(payload: Node): Node[] {
-  return (zoneSeq(payload).find((s) => String(s.alias).startsWith('Apply the block')) as Node).choose as Node[];
+  return (zoneSeq(payload).find((s) => String(s.alias).startsWith("Apply the block's temperatures")) as Node).choose as Node[];
 }
 
 describe('spec §7.1 - the default engine is byte-identical when off-peak is absent', () => {
   it('a null entity and an omitted argument produce the same payload', () => {
-    expect(engineAutomation('climate', ZONES, SEASONS, 'eco', null)).toEqual(
-      engineAutomation('climate', ZONES, SEASONS, 'eco'),
+    expect(engineAutomation('climate', ZONES, 'eco', null)).toEqual(
+      engineAutomation('climate', ZONES, 'eco'),
     );
   });
 
   it('a blank or quote-only entity falls back to the legacy output entirely', () => {
     // Sanitization strips quotes/backslashes the way the eco preset does; an
     // entity that sanitizes to nothing must not emit a half-configured seam.
-    const base = engineAutomation('climate', ZONES, SEASONS, 'eco');
+    const base = engineAutomation('climate', ZONES, 'eco');
     for (const junk of ['', '   ', "'\"\\"]) {
-      expect(engineAutomation('climate', ZONES, SEASONS, 'eco', junk), JSON.stringify(junk)).toEqual(base);
+      expect(engineAutomation('climate', ZONES, 'eco', junk), JSON.stringify(junk)).toEqual(base);
     }
   });
 
   it('the default fixture emits NO adjustment step; its marker is the composed form without the op suffix', () => {
     const eng = allPayloads(canonicalInput())['climate_mzcs_engine'] as Node;
     expect(adjustStep(eng)).toBeUndefined();
-    // 0.7.7: the legacy seam emits its own marker step (season|block|mode|
-    // cool|heat); off-peak's step below appends the applied adjustment.
+    // Contract v2: live mode|block|block mode|cool|heat on every install.
     const markStep = zoneSeq(eng).find((s) => String(s.alias) === 'Compute the applied-block marker') as Node;
-    expect((markStep.variables as Node).mark).toBe(
-      "{{ season ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat }}",
-    );
+    expect((markStep.variables as Node).mark).toBe(BASE);
     const record = zoneSeq(eng).find((s) => s.action === 'input_text.set_value') as Node;
     expect((record.data as Node).value).toBe('{{ mark }}');
   });
@@ -96,40 +93,36 @@ describe('0.7.12 - an off-peak install applies the resolved block AS WRITTEN', (
     const record = zoneSeq(eng).find((s) => s.action === 'input_text.set_value') as Node;
     expect((record.data as Node).value).toBe('{{ mark }}');
     const aliases = zoneSeq(eng).map((s) => String(s.alias ?? s.action ?? ''));
+    const live = aliases.findIndex((a) => a.startsWith("Which schedule the thermostat's mode follows"));
     const resolve = aliases.findIndex((a) => a.startsWith("Resolve today's schedule"));
     const read = aliases.findIndex((a) => a.startsWith("Read this zone's"));
     const mark = aliases.findIndex((a) => a === 'Compute the applied-block marker');
     const gate = aliases.findIndex((a) => a.startsWith('Skip when zone disabled'));
-    expect(resolve).toBe(0);
+    expect(live).toBe(0);
+    expect(resolve).toBe(1);
     expect(read).toBe(resolve + 1);
     expect(mark).toBe(read + 1);
     expect(gate).toBe(mark + 1);
   });
 
-  it('the block read uses the resolved schedule (`sched`), not the season id', () => {
+  it('the block read uses the resolved schedule (`sched`), not the live-mode id', () => {
     const read = zoneSeq(eng).find((s) => String(s.alias).startsWith("Read this zone's")) as Node;
     expect(read.variables).toEqual({
-      blk: "{{ state_attr(sched, 'block') }}",
+      blk: "{{ state_attr(sched, 'block') if sm != '' and state_attr(sched, 'mode') != 'off' else none }}",
       blk_mode: "{{ state_attr(sched, 'mode') }}",
       blk_cool: "{{ state_attr(sched, 'cool_temp') }}",
       blk_heat: "{{ state_attr(sched, 'heat_temp') }}",
     });
   });
 
-  it('heat_cool writes the block pair and the single target writes the block value - the legacy expressions', () => {
+  it('heat_cool writes the block pair, heat and cool write their own value - the block as written', () => {
     const choose = applyChoose(eng);
-    const dual = (choose[0]!.sequence as Node[])[0] as Node;
-    expect(dual.data).toEqual({
+    expect(((choose[0]!.sequence as Node[])[0] as Node).data).toEqual({
       target_temp_high: '{{ blk_cool }}',
       target_temp_low: '{{ blk_heat }}',
-      hvac_mode: 'heat_cool',
     });
-    // Item 62: the single-target branch is [mode-if-differs, temperature].
-    const single = (choose[2]!.sequence as Node[])[1] as Node;
-    expect((single.data as Node).temperature).toBe(
-      "{{ blk_heat if blk_mode == 'heat' else (blk_cool if blk_cool is not none else blk_heat) }}",
-    );
-    expect((single.data as Node).hvac_mode).toBeUndefined();
+    expect(((choose[1]!.sequence as Node[])[0] as Node).data).toEqual({ temperature: '{{ blk_heat }}' });
+    expect(((choose[2]!.sequence as Node[])[0] as Node).data).toEqual({ temperature: '{{ blk_cool }}' });
   });
 
   it('the per-zone sequence differs from the default engine ONLY by the resolution step and the schedule expression', () => {
@@ -137,31 +130,28 @@ describe('0.7.12 - an off-peak install applies the resolved block AS WRITTEN', (
     const strip = (p: Node) =>
       zoneSeq(p)
         .filter((s) => !String(s.alias).startsWith("Resolve today's schedule"))
-        .map((s) => JSON.stringify(s).replace(/state_attr\(sched, /g, "state_attr('schedule.climate_' ~ repeat.item.zone ~ '_' ~ season, "));
+        .map((s) => JSON.stringify(s).replace(/state_attr\(sched, /g, "state_attr('schedule.climate_' ~ repeat.item.zone ~ '_' ~ sm, "));
     expect(strip(eng)).toEqual(strip(base));
   });
 
-  it("'off' blocks are untouched - off means off (§7.2)", () => {
-    const off = (applyChoose(eng)[1]!.sequence as Node[])[0] as Node;
-    expect(off.action).toBe('climate.set_hvac_mode');
-    expect(off.data).toEqual({ hvac_mode: 'off' });
+  it("an 'off' row is no block: nothing is written (contract v2, decided 2026-12-12)", () => {
+    const read = zoneSeq(eng).find((s) => String(s.alias).startsWith("Read this zone's")) as Node;
+    expect(String((read.variables as Node).blk)).toContain("state_attr(sched, 'mode') != 'off'");
+    expect(JSON.stringify(eng)).not.toContain('set_hvac_mode');
   });
 
   it('the description says what the engine does now, and only on off-peak installs', () => {
     expect(String(eng.description)).toContain(
-      'each zone follows the rows its holiday-source select names, as written: "Weekday rows" keeps its normal rows, any other choice runs its holiday schedule. Nothing is offset.',
+      'each zone follows the rows its holiday-source select names, as written: "Weekday rows" keeps its normal rows, any other choice runs its holiday schedule.',
     );
     expect(String(eng.description)).not.toContain('shift toward comfort');
-    // The default keeps its 0.7.5 sentence verbatim: it is part of the pinned
-    // default signature (engine-golden.test.ts) and moves only by intent.
+    // Contract v2 retired the legacy 0.7.5 sentence from installs without off-peak.
     const base = allPayloads(canonicalInput())['climate_mzcs_engine'] as Node;
-    expect(String(base.description)).toContain(
-      'On off-peak days (per the configured entity) applied setpoints shift toward comfort by the off-peak offset helper.',
-    );
+    expect(String(base.description)).not.toContain('off-peak');
   });
 
   it('a quoted entity id cannot break out of the Jinja string', () => {
-    const p = engineAutomation('climate', ZONES, SEASONS, 'eco', "binary_sensor.off'peak");
+    const p = engineAutomation('climate', ZONES, 'eco', "binary_sensor.off'peak");
     const resolve = zoneSeq(p).find((s) => String(s.alias).startsWith("Resolve today's schedule")) as Node;
     const opDay = String((resolve.variables as Node).op_day);
     expect(opDay).toContain("is_state('binary_sensor.offpeak', 'on')");

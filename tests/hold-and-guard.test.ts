@@ -49,51 +49,24 @@ const singleBranch = (payload: Node): Node[] => {
   return ((apply.choose as Node[])[2] as Node).sequence as Node[];
 };
 
-describe('item 62: single-target writes are mode-then-temperature', () => {
-  it('the branch is exactly [mode if it differs (with a wait), temperature alone] on every config', () => {
+describe('item 62, superseded by contract v2: the engine follows the mode and never writes it', () => {
+  it('each mode branch is exactly ONE temperature write, on every config', () => {
     for (const row of [{ name: 'default', overrides: {} }, ...VARIANTS]) {
-      const eng = allPayloads(canonicalInput(row.overrides as Parameters<typeof canonicalInput>[0]))[
-        `${row.overrides && (row.overrides as { prefix?: string }).prefix ? (row.overrides as { prefix: string }).prefix : 'climate'}_mzcs_engine`
-      ] as Node;
-      const seq = singleBranch(eng);
-      expect(seq.map((s) => s.alias), row.name).toEqual([
-        'Set the mode first when the thermostat is not already in it',
-        'Apply single target (temperature only)',
+      const payloads = allPayloads(canonicalInput(row.overrides as Parameters<typeof canonicalInput>[0]));
+      const eng = payloads[Object.keys(payloads).find((k) => k.endsWith('_mzcs_engine'))!] as Node;
+      const apply = zoneSeq(eng).find((s) => String(s.alias).startsWith("Apply the block's temperatures")) as Node;
+      const branches = (apply.choose as Node[]).map((c) => c.sequence as Node[]);
+      expect(branches.map((seq) => seq.map((s) => s.action)), row.name).toEqual([
+        ['climate.set_temperature'],
+        ['climate.set_temperature'],
+        ['climate.set_temperature'],
       ]);
-      expect(seq[0]).toEqual({
-        alias: 'Set the mode first when the thermostat is not already in it',
-        if: [{ condition: 'template', value_template: '{{ blk_mode is not none and not is_state(repeat.item.climate, blk_mode) }}' }],
-        then: [
-          {
-            alias: 'Switch the mode',
-            action: 'climate.set_hvac_mode',
-            target: { entity_id: '{{ repeat.item.climate }}' },
-            data: { hvac_mode: '{{ blk_mode }}' },
-          },
-          {
-            alias: 'Wait for the thermostat to report the new mode',
-            wait_template: '{{ is_state(repeat.item.climate, blk_mode) }}',
-            timeout: '00:00:15',
-            continue_on_timeout: true,
-          },
-        ],
-      });
-      const temp = seq[1]!;
-      expect(temp.action).toBe('climate.set_temperature');
-      expect(Object.keys(temp.data as Node), row.name).toEqual(['temperature']);
+      expect(branches.map((seq) => Object.keys(seq[0]!.data as Node)), row.name).toEqual([
+        ['target_temp_high', 'target_temp_low'],
+        ['temperature'],
+        ['temperature'],
+      ]);
     }
-  });
-
-  it('the heat_cool and off branches are untouched by 62', () => {
-    const eng = allPayloads(canonicalInput())['climate_mzcs_engine'] as Node;
-    const apply = zoneSeq(eng).find((s) => String(s.alias).startsWith('Apply the block')) as Node;
-    const [hc, off] = apply.choose as Node[];
-    expect(((hc!.sequence as Node[])[0] as Node).data).toEqual({
-      target_temp_high: '{{ blk_cool }}',
-      target_temp_low: '{{ blk_heat }}',
-      hvac_mode: 'heat_cool',
-    });
-    expect((off!.sequence as Node[]).map((s) => s.action)).toEqual(['climate.set_hvac_mode']);
   });
 });
 
@@ -111,15 +84,15 @@ describe('item 65, retired with the offset (0.7.12): no install carries a hold t
   });
 
   it('the gate still holds a hand OFF: its marker term is the only thing that re-applies, and the marker is block content', () => {
-    // A manual OFF touches none of season/block/mode/cool/heat, so `mark`
-    // equals the stored marker until the block changes - the documented
-    // "manual changes hold until the next block" rule, now with nothing that
-    // can perturb the marker without a block change.
+    // Contract v2: a manual OFF leaves no live-mode schedule (sm = ''), so
+    // there is no block and the gate skips; a manual setpoint touches none of
+    // mode/block/block mode/cool/heat, so `mark` equals the stored marker
+    // until the block or the mode changes.
     const eng = allPayloads(canonicalInput(OFF_PEAK))['climate_mzcs_engine'] as Node;
     expect(gateOf(eng)).toContain('mark != states(repeat.item.marker)');
     const seq = ((eng.actions as Node[]).find((a) => a.repeat) as Node).repeat as { sequence: Node[] };
     const step = seq.sequence.find((s) => String(s.alias) === 'Compute the applied-block marker') as Node;
-    expect((step.variables as Node).mark).toBe("{{ season ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat }}");
+    expect((step.variables as Node).mark).toBe("{{ sm ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat }}");
   });
 
   it('a guarded zone with room sensors takes its guard with it to the room automation', () => {
@@ -183,7 +156,7 @@ describe('item 44: the per-zone guard entity', () => {
   });
 
   it('the generator accepts a guard on a direct ZoneRef too', () => {
-    const eng = engineAutomation('climate', [{ ...ZONES[0]!, guard: 'binary_sensor.presence' }, ZONES[1]!], SEASONS);
+    const eng = engineAutomation('climate', [{ ...ZONES[0]!, guard: 'binary_sensor.presence' }, ZONES[1]!]);
     expect(rowsOf(eng)[0]!.guard).toBe('binary_sensor.presence');
     expect(gateOf(eng)).toContain(GUARD);
   });

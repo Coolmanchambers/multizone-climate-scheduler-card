@@ -2,27 +2,41 @@
   "climate_mzcs_engine": {
     "id": "climate_mzcs_engine",
     "alias": "Climate: schedule engine",
-    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Applies the active season's schedule block to each ENABLED zone at block transitions. Per-zone applied-block markers mean manual changes and external raises HOLD until the next block; the 15-minute tick only recovers missed transitions. Zones stand down while their Eco preset is active. heat_cool blocks apply dual setpoints. On off-peak days (per the configured entity) each zone follows the rows its holiday-source select names, as written: \"Weekday rows\" keeps its normal rows, any other choice runs its holiday schedule. Nothing is offset. Zones with room sensors are driven by their own room-control automation; this engine leaves them alone. [mzcs-sig:7534e0c8]",
+    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Applies each ENABLED zone's schedule for the mode its thermostat is in (heat, cool or heat_cool) at block transitions and mode changes. It never changes the mode: another mode, or off, writes nothing. Per-zone applied-block markers mean manual changes and external raises HOLD until the next block; the 15-minute tick only recovers missed transitions. Zones stand down while their Eco preset is active. On off-peak days (per the configured entity) each zone follows the rows its holiday-source select names, as written: \"Weekday rows\" keeps its normal rows, any other choice runs its holiday schedule. Zones with room sensors are driven by their own room-control automation; this engine leaves them alone. [mzcs-sig:12abebe8]",
     "mode": "queued",
     "max": 5,
     "triggers": [
       {
         "trigger": "state",
         "entity_id": [
-          "schedule.climate_zone_one_summer",
-          "schedule.climate_zone_one_winter",
-          "schedule.climate_zone_two_summer",
-          "schedule.climate_zone_two_winter",
-          "schedule.climate_zone_three_summer",
-          "schedule.climate_zone_three_winter",
-          "schedule.climate_zone_one_summer_holiday",
-          "schedule.climate_zone_one_winter_holiday",
-          "schedule.climate_zone_two_summer_holiday",
-          "schedule.climate_zone_two_winter_holiday",
-          "schedule.climate_zone_three_summer_holiday",
-          "schedule.climate_zone_three_winter_holiday"
+          "schedule.climate_zone_one_heat",
+          "schedule.climate_zone_one_cool",
+          "schedule.climate_zone_one_heat_cool",
+          "schedule.climate_zone_two_heat",
+          "schedule.climate_zone_two_cool",
+          "schedule.climate_zone_two_heat_cool",
+          "schedule.climate_zone_three_heat",
+          "schedule.climate_zone_three_cool",
+          "schedule.climate_zone_three_heat_cool",
+          "schedule.climate_zone_one_heat_holiday",
+          "schedule.climate_zone_one_cool_holiday",
+          "schedule.climate_zone_one_heat_cool_holiday",
+          "schedule.climate_zone_two_heat_holiday",
+          "schedule.climate_zone_two_cool_holiday",
+          "schedule.climate_zone_two_heat_cool_holiday",
+          "schedule.climate_zone_three_heat_holiday",
+          "schedule.climate_zone_three_cool_holiday",
+          "schedule.climate_zone_three_heat_cool_holiday"
         ],
         "alias": "Any zone schedule changed"
+      },
+      {
+        "trigger": "state",
+        "entity_id": [
+          "climate.zone_three"
+        ],
+        "to": null,
+        "alias": "A thermostat changed mode"
       },
       {
         "trigger": "homeassistant",
@@ -33,11 +47,6 @@
         "trigger": "time_pattern",
         "minutes": "/15",
         "alias": "Safety tick"
-      },
-      {
-        "trigger": "state",
-        "entity_id": "input_select.climate_season",
-        "alias": "Season changed"
       },
       {
         "trigger": "state",
@@ -53,12 +62,6 @@
     "conditions": [],
     "actions": [
       {
-        "alias": "Resolve the active season key",
-        "variables": {
-          "season": "{{ {'Summer': 'summer', 'Winter': 'winter'}.get(states('input_select.climate_season'), states('input_select.climate_season') | lower) }}"
-        }
-      },
-      {
         "alias": "Apply per zone",
         "repeat": {
           "for_each": [
@@ -67,23 +70,34 @@
               "climate": "climate.zone_three",
               "marker": "input_text.climate_zone_three_applied_block",
               "enabled": "input_boolean.climate_zone_three_enabled",
+              "modes": [
+                "heat",
+                "cool",
+                "heat_cool"
+              ],
               "holiday_source": "input_select.climate_zone_three_holiday_source"
             }
           ],
           "sequence": [
             {
+              "alias": "Which schedule the thermostat's mode follows",
+              "variables": {
+                "sm": "{{ states(repeat.item.climate) if states(repeat.item.climate) in repeat.item.modes else '' }}"
+              }
+            },
+            {
               "alias": "Resolve today's schedule (off-peak holiday source)",
               "variables": {
                 "op_day": "{{ is_state('binary_sensor.off_peak_today', 'on') and ((states('input_text.climate_off_peak_paused_on') | as_datetime) is none or (states('input_text.climate_off_peak_paused_on') | as_datetime | as_local).date() != now().date()) }}",
-                "hol_id": "{{ 'schedule.climate_' ~ repeat.item.zone ~ '_' ~ season ~ '_holiday' }}",
+                "hol_id": "{{ 'schedule.climate_' ~ repeat.item.zone ~ '_' ~ sm ~ '_holiday' }}",
                 "hol": "{{ op_day and states(repeat.item.holiday_source) not in ['Weekday rows', 'unknown', 'unavailable'] and state_attr(hol_id, 'block') is not none }}",
-                "sched": "{{ hol_id if hol else 'schedule.climate_' ~ repeat.item.zone ~ '_' ~ season }}"
+                "sched": "{{ hol_id if hol else 'schedule.climate_' ~ repeat.item.zone ~ '_' ~ sm }}"
               }
             },
             {
               "alias": "Read this zone's active block",
               "variables": {
-                "blk": "{{ state_attr(sched, 'block') }}",
+                "blk": "{{ state_attr(sched, 'block') if sm != '' and state_attr(sched, 'mode') != 'off' else none }}",
                 "blk_mode": "{{ state_attr(sched, 'mode') }}",
                 "blk_cool": "{{ state_attr(sched, 'cool_temp') }}",
                 "blk_heat": "{{ state_attr(sched, 'heat_temp') }}"
@@ -92,7 +106,7 @@
             {
               "alias": "Compute the applied-block marker",
               "variables": {
-                "mark": "{{ season ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat }}"
+                "mark": "{{ sm ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat }}"
               }
             },
             {
@@ -101,27 +115,26 @@
               "value_template": "{{ is_state(repeat.item.enabled, 'on') and blk is not none and states(repeat.item.climate) not in ['unavailable', 'unknown'] and mark != states(repeat.item.marker) and state_attr(repeat.item.climate, 'preset_mode') != 'eco' }}"
             },
             {
-              "alias": "Apply the block (dual range, off, or single target)",
+              "alias": "Apply the block's temperatures for the live mode",
               "continue_on_error": true,
               "choose": [
                 {
                   "conditions": [
                     {
                       "condition": "template",
-                      "value_template": "{{ blk_mode == 'heat_cool' }}"
+                      "value_template": "{{ sm == 'heat_cool' and blk_cool is not none and blk_heat is not none }}"
                     }
                   ],
                   "sequence": [
                     {
-                      "alias": "Apply heat_cool range",
+                      "alias": "Apply the heat_cool range",
                       "action": "climate.set_temperature",
                       "target": {
                         "entity_id": "{{ repeat.item.climate }}"
                       },
                       "data": {
                         "target_temp_high": "{{ blk_cool }}",
-                        "target_temp_low": "{{ blk_heat }}",
-                        "hvac_mode": "heat_cool"
+                        "target_temp_low": "{{ blk_heat }}"
                       }
                     }
                   ]
@@ -130,65 +143,38 @@
                   "conditions": [
                     {
                       "condition": "template",
-                      "value_template": "{{ blk_mode == 'off' }}"
+                      "value_template": "{{ sm == 'heat' and blk_heat is not none }}"
                     }
                   ],
                   "sequence": [
                     {
-                      "alias": "Turn the zone off",
-                      "action": "climate.set_hvac_mode",
-                      "target": {
-                        "entity_id": "{{ repeat.item.climate }}"
-                      },
-                      "data": {
-                        "hvac_mode": "off"
-                      }
-                    }
-                  ]
-                },
-                {
-                  "conditions": [
-                    {
-                      "condition": "template",
-                      "value_template": "{{ blk_cool is not none or blk_heat is not none }}"
-                    }
-                  ],
-                  "sequence": [
-                    {
-                      "alias": "Set the mode first when the thermostat is not already in it",
-                      "if": [
-                        {
-                          "condition": "template",
-                          "value_template": "{{ blk_mode is not none and not is_state(repeat.item.climate, blk_mode) }}"
-                        }
-                      ],
-                      "then": [
-                        {
-                          "alias": "Switch the mode",
-                          "action": "climate.set_hvac_mode",
-                          "target": {
-                            "entity_id": "{{ repeat.item.climate }}"
-                          },
-                          "data": {
-                            "hvac_mode": "{{ blk_mode }}"
-                          }
-                        },
-                        {
-                          "alias": "Wait for the thermostat to report the new mode",
-                          "wait_template": "{{ is_state(repeat.item.climate, blk_mode) }}",
-                          "timeout": "00:00:15",
-                          "continue_on_timeout": true
-                        }
-                      ]
-                    },
-                    {
-                      "alias": "Apply single target (temperature only)",
+                      "alias": "Apply the heat target (temperature only)",
                       "action": "climate.set_temperature",
                       "target": {
                         "entity_id": "{{ repeat.item.climate }}"
                       },
                       "data": {
-                        "temperature": "{{ blk_heat if blk_mode == 'heat' else (blk_cool if blk_cool is not none else blk_heat) }}"
+                        "temperature": "{{ blk_heat }}"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "conditions": [
+                    {
+                      "condition": "template",
+                      "value_template": "{{ sm == 'cool' and blk_cool is not none }}"
+                    }
+                  ],
+                  "sequence": [
+                    {
+                      "alias": "Apply the cool target (temperature only)",
+                      "action": "climate.set_temperature",
+                      "target": {
+                        "entity_id": "{{ repeat.item.climate }}"
+                      },
+                      "data": {
+                        "temperature": "{{ blk_cool }}"
                       }
                     }
                   ]
@@ -382,7 +368,7 @@
   "climate_mzcs_room_zone_one": {
     "id": "climate_mzcs_room_zone_one",
     "alias": "Climate: Zone One room control",
-    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). The only writer for Zone One: applies the scheduled temperatures (never the mode) and steers the thermostat so the selected room reaches the scheduled target (command = target + thermostat reading - room reading, capped). Falls back to the thermostat when the room sensor goes silent (15 min into a heating or cooling run, 65 min idle) and returns when it reports again. A change made at the thermostat holds until the next block. [mzcs-sig:7cac13ca]",
+    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). The only writer for Zone One: applies the scheduled temperatures (never the mode) and steers the thermostat so the selected room reaches the scheduled target (command = target + thermostat reading - room reading, capped). Falls back to the thermostat when the room sensor goes silent (15 min into a heating or cooling run, 65 min idle) and returns when it reports again. A change made at the thermostat holds until the next block. [mzcs-sig:86112268]",
     "mode": "queued",
     "max": 10,
     "max_exceeded": "silent",
@@ -398,11 +384,12 @@
           "input_text.climate_zone_one_room_hold",
           "schedule.climate_zone_one_sensor_schedule",
           "input_boolean.climate_zone_one_enabled",
-          "input_select.climate_season",
-          "schedule.climate_zone_one_summer",
-          "schedule.climate_zone_one_winter",
-          "schedule.climate_zone_one_summer_holiday",
-          "schedule.climate_zone_one_winter_holiday"
+          "schedule.climate_zone_one_heat",
+          "schedule.climate_zone_one_cool",
+          "schedule.climate_zone_one_heat_cool",
+          "schedule.climate_zone_one_heat_holiday",
+          "schedule.climate_zone_one_cool_holiday",
+          "schedule.climate_zone_one_heat_cool_holiday"
         ],
         "alias": "A room, the thermostat, a schedule or a choice changed"
       },
@@ -419,12 +406,6 @@
     ],
     "conditions": [],
     "actions": [
-      {
-        "alias": "Resolve the active season key",
-        "variables": {
-          "season": "{{ {'Summer': 'summer', 'Winter': 'winter'}.get(states('input_select.climate_season'), states('input_select.climate_season') | lower) }}"
-        }
-      },
       {
         "alias": "This zone",
         "repeat": {
@@ -449,23 +430,34 @@
               "seens": {
                 "sensor.room_a_temperature": "sensor.room_a_last_seen"
               },
+              "modes": [
+                "heat",
+                "cool",
+                "heat_cool"
+              ],
               "holiday_source": "input_select.climate_zone_one_holiday_source"
             }
           ],
           "sequence": [
             {
+              "alias": "Which schedule the thermostat's mode follows",
+              "variables": {
+                "sm": "{{ states(repeat.item.climate) if states(repeat.item.climate) in repeat.item.modes else '' }}"
+              }
+            },
+            {
               "alias": "Resolve today's schedule (off-peak holiday source)",
               "variables": {
                 "op_day": "{{ is_state('binary_sensor.off_peak_today', 'on') and ((states('input_text.climate_off_peak_paused_on') | as_datetime) is none or (states('input_text.climate_off_peak_paused_on') | as_datetime | as_local).date() != now().date()) }}",
-                "hol_id": "{{ 'schedule.climate_' ~ repeat.item.zone ~ '_' ~ season ~ '_holiday' }}",
+                "hol_id": "{{ 'schedule.climate_' ~ repeat.item.zone ~ '_' ~ sm ~ '_holiday' }}",
                 "hol": "{{ op_day and states(repeat.item.holiday_source) not in ['Weekday rows', 'unknown', 'unavailable'] and state_attr(hol_id, 'block') is not none }}",
-                "sched": "{{ hol_id if hol else 'schedule.climate_' ~ repeat.item.zone ~ '_' ~ season }}"
+                "sched": "{{ hol_id if hol else 'schedule.climate_' ~ repeat.item.zone ~ '_' ~ sm }}"
               }
             },
             {
               "alias": "Read this zone's active block",
               "variables": {
-                "blk": "{{ state_attr(sched, 'block') }}",
+                "blk": "{{ state_attr(sched, 'block') if sm != '' and state_attr(sched, 'mode') != 'off' else none }}",
                 "blk_mode": "{{ state_attr(sched, 'mode') }}",
                 "blk_cool": "{{ state_attr(sched, 'cool_temp') }}",
                 "blk_heat": "{{ state_attr(sched, 'heat_temp') }}",
@@ -511,9 +503,9 @@
             {
               "alias": "Read the stored state and whether to stand down",
               "variables": {
-                "mark": "{{ season ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat }}",
+                "mark": "{{ sm ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat }}",
                 "st": "{{ states(repeat.item.state) | from_json(default={}) if states(repeat.item.state)[:1] == '{' else {} }}",
-                "stand_down": "{{ 'disabled' if not is_state(repeat.item.enabled, 'on') else ('offline' if states(repeat.item.climate) in ['unavailable', 'unknown'] else ('eco' if state_attr(repeat.item.climate, 'preset_mode') == 'eco' else ('noblock' if blk is none else ''))) }}"
+                "stand_down": "{{ 'disabled' if not is_state(repeat.item.enabled, 'on') else ('offline' if states(repeat.item.climate) in ['unavailable', 'unknown'] else ('eco' if state_attr(repeat.item.climate, 'preset_mode') == 'eco' else ('nomode' if sm == '' else ('noblock' if blk is none else '')))) }}"
               }
             },
             {
@@ -779,7 +771,7 @@
   "climate_mzcs_room_zone_two": {
     "id": "climate_mzcs_room_zone_two",
     "alias": "Climate: Zone Two room control",
-    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). The only writer for Zone Two: applies the scheduled temperatures (never the mode) and steers the thermostat so the selected room reaches the scheduled target (command = target + thermostat reading - room reading, capped). Falls back to the thermostat when the room sensor goes silent (15 min into a heating or cooling run, 65 min idle) and returns when it reports again. A change made at the thermostat holds until the next block. [mzcs-sig:d0dfb2bf]",
+    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). The only writer for Zone Two: applies the scheduled temperatures (never the mode) and steers the thermostat so the selected room reaches the scheduled target (command = target + thermostat reading - room reading, capped). Falls back to the thermostat when the room sensor goes silent (15 min into a heating or cooling run, 65 min idle) and returns when it reports again. A change made at the thermostat holds until the next block. [mzcs-sig:998b7dcd]",
     "mode": "queued",
     "max": 10,
     "max_exceeded": "silent",
@@ -793,11 +785,12 @@
           "input_text.climate_zone_two_room_hold",
           "schedule.climate_zone_two_sensor_schedule",
           "input_boolean.climate_zone_two_enabled",
-          "input_select.climate_season",
-          "schedule.climate_zone_two_summer",
-          "schedule.climate_zone_two_winter",
-          "schedule.climate_zone_two_summer_holiday",
-          "schedule.climate_zone_two_winter_holiday"
+          "schedule.climate_zone_two_heat",
+          "schedule.climate_zone_two_cool",
+          "schedule.climate_zone_two_heat_cool",
+          "schedule.climate_zone_two_heat_holiday",
+          "schedule.climate_zone_two_cool_holiday",
+          "schedule.climate_zone_two_heat_cool_holiday"
         ],
         "alias": "A room, the thermostat, a schedule or a choice changed"
       },
@@ -814,12 +807,6 @@
     ],
     "conditions": [],
     "actions": [
-      {
-        "alias": "Resolve the active season key",
-        "variables": {
-          "season": "{{ {'Summer': 'summer', 'Winter': 'winter'}.get(states('input_select.climate_season'), states('input_select.climate_season') | lower) }}"
-        }
-      },
       {
         "alias": "This zone",
         "repeat": {
@@ -840,23 +827,34 @@
                 "sensor.room_c_temperature"
               ],
               "seens": {},
+              "modes": [
+                "heat",
+                "cool",
+                "heat_cool"
+              ],
               "holiday_source": "input_select.climate_zone_two_holiday_source"
             }
           ],
           "sequence": [
             {
+              "alias": "Which schedule the thermostat's mode follows",
+              "variables": {
+                "sm": "{{ states(repeat.item.climate) if states(repeat.item.climate) in repeat.item.modes else '' }}"
+              }
+            },
+            {
               "alias": "Resolve today's schedule (off-peak holiday source)",
               "variables": {
                 "op_day": "{{ is_state('binary_sensor.off_peak_today', 'on') and ((states('input_text.climate_off_peak_paused_on') | as_datetime) is none or (states('input_text.climate_off_peak_paused_on') | as_datetime | as_local).date() != now().date()) }}",
-                "hol_id": "{{ 'schedule.climate_' ~ repeat.item.zone ~ '_' ~ season ~ '_holiday' }}",
+                "hol_id": "{{ 'schedule.climate_' ~ repeat.item.zone ~ '_' ~ sm ~ '_holiday' }}",
                 "hol": "{{ op_day and states(repeat.item.holiday_source) not in ['Weekday rows', 'unknown', 'unavailable'] and state_attr(hol_id, 'block') is not none }}",
-                "sched": "{{ hol_id if hol else 'schedule.climate_' ~ repeat.item.zone ~ '_' ~ season }}"
+                "sched": "{{ hol_id if hol else 'schedule.climate_' ~ repeat.item.zone ~ '_' ~ sm }}"
               }
             },
             {
               "alias": "Read this zone's active block",
               "variables": {
-                "blk": "{{ state_attr(sched, 'block') }}",
+                "blk": "{{ state_attr(sched, 'block') if sm != '' and state_attr(sched, 'mode') != 'off' else none }}",
                 "blk_mode": "{{ state_attr(sched, 'mode') }}",
                 "blk_cool": "{{ state_attr(sched, 'cool_temp') }}",
                 "blk_heat": "{{ state_attr(sched, 'heat_temp') }}",
@@ -902,9 +900,9 @@
             {
               "alias": "Read the stored state and whether to stand down",
               "variables": {
-                "mark": "{{ season ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat }}",
+                "mark": "{{ sm ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat }}",
                 "st": "{{ states(repeat.item.state) | from_json(default={}) if states(repeat.item.state)[:1] == '{' else {} }}",
-                "stand_down": "{{ 'disabled' if not is_state(repeat.item.enabled, 'on') else ('offline' if states(repeat.item.climate) in ['unavailable', 'unknown'] else ('eco' if state_attr(repeat.item.climate, 'preset_mode') == 'eco' else ('noblock' if blk is none else ''))) }}"
+                "stand_down": "{{ 'disabled' if not is_state(repeat.item.enabled, 'on') else ('offline' if states(repeat.item.climate) in ['unavailable', 'unknown'] else ('eco' if state_attr(repeat.item.climate, 'preset_mode') == 'eco' else ('nomode' if sm == '' else ('noblock' if blk is none else '')))) }}"
               }
             },
             {

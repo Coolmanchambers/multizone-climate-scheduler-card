@@ -145,11 +145,11 @@ describe('inventory scales with the config', () => {
     expect(new Set(inv.map((o) => o.id)).size).toBe(inv.length);
   });
 
-  it('a third season adds a schedule per zone and appears in the engine map', () => {
+  it('a third season adds a schedule per zone and stays out of the engine (contract v2)', () => {
     const v = VARIANTS.find((x) => x.name === 'three-seasons')!;
     const input = canonicalInput(v.overrides);
     expect(inventoryFor(input).filter((o) => o.kind === 'schedule')).toHaveLength(9);
-    expect(JSON.stringify(allPayloads(input)['climate_mzcs_engine'])).toContain("'Shoulder': 'shoulder'");
+    expect(JSON.stringify(allPayloads(input)['climate_mzcs_engine'])).not.toContain('shoulder');
   });
 
   it('turning fan timers off removes both the timers and their automations', () => {

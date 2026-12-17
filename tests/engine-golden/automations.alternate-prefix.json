@@ -2,21 +2,34 @@
   "hvac_mzcs_engine": {
     "id": "hvac_mzcs_engine",
     "alias": "Hvac: schedule engine",
-    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Applies the active season's schedule block to each ENABLED zone at block transitions. Per-zone applied-block markers mean manual changes and external raises HOLD until the next block; the 15-minute tick only recovers missed transitions. Zones stand down while their Eco preset is active. heat_cool blocks apply dual setpoints. On off-peak days (per the configured entity) applied setpoints shift toward comfort by the off-peak offset helper. [mzcs-sig:c1771de1]",
+    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Applies each ENABLED zone's schedule for the mode its thermostat is in (heat, cool or heat_cool) at block transitions and mode changes. It never changes the mode: another mode, or off, writes nothing. Per-zone applied-block markers mean manual changes and external raises HOLD until the next block; the 15-minute tick only recovers missed transitions. Zones stand down while their Eco preset is active. [mzcs-sig:02e44794]",
     "mode": "queued",
     "max": 5,
     "triggers": [
       {
         "trigger": "state",
         "entity_id": [
-          "schedule.hvac_zone_one_summer",
-          "schedule.hvac_zone_one_winter",
-          "schedule.hvac_zone_two_summer",
-          "schedule.hvac_zone_two_winter",
-          "schedule.hvac_zone_three_summer",
-          "schedule.hvac_zone_three_winter"
+          "schedule.hvac_zone_one_heat",
+          "schedule.hvac_zone_one_cool",
+          "schedule.hvac_zone_one_heat_cool",
+          "schedule.hvac_zone_two_heat",
+          "schedule.hvac_zone_two_cool",
+          "schedule.hvac_zone_two_heat_cool",
+          "schedule.hvac_zone_three_heat",
+          "schedule.hvac_zone_three_cool",
+          "schedule.hvac_zone_three_heat_cool"
         ],
         "alias": "Any zone schedule changed"
+      },
+      {
+        "trigger": "state",
+        "entity_id": [
+          "climate.zone_one",
+          "climate.zone_two",
+          "climate.zone_three"
+        ],
+        "to": null,
+        "alias": "A thermostat changed mode"
       },
       {
         "trigger": "homeassistant",
@@ -27,11 +40,6 @@
         "trigger": "time_pattern",
         "minutes": "/15",
         "alias": "Safety tick"
-      },
-      {
-        "trigger": "state",
-        "entity_id": "input_select.hvac_season",
-        "alias": "Season changed"
       },
       {
         "trigger": "state",
@@ -47,12 +55,6 @@
     "conditions": [],
     "actions": [
       {
-        "alias": "Resolve the active season key",
-        "variables": {
-          "season": "{{ {'Summer': 'summer', 'Winter': 'winter'}.get(states('input_select.hvac_season'), states('input_select.hvac_season') | lower) }}"
-        }
-      },
-      {
         "alias": "Apply per zone",
         "repeat": {
           "for_each": [
@@ -60,35 +62,56 @@
               "zone": "zone_one",
               "climate": "climate.zone_one",
               "marker": "input_text.hvac_zone_one_applied_block",
-              "enabled": "input_boolean.hvac_zone_one_enabled"
+              "enabled": "input_boolean.hvac_zone_one_enabled",
+              "modes": [
+                "heat",
+                "cool",
+                "heat_cool"
+              ]
             },
             {
               "zone": "zone_two",
               "climate": "climate.zone_two",
               "marker": "input_text.hvac_zone_two_applied_block",
-              "enabled": "input_boolean.hvac_zone_two_enabled"
+              "enabled": "input_boolean.hvac_zone_two_enabled",
+              "modes": [
+                "heat",
+                "cool",
+                "heat_cool"
+              ]
             },
             {
               "zone": "zone_three",
               "climate": "climate.zone_three",
               "marker": "input_text.hvac_zone_three_applied_block",
-              "enabled": "input_boolean.hvac_zone_three_enabled"
+              "enabled": "input_boolean.hvac_zone_three_enabled",
+              "modes": [
+                "heat",
+                "cool",
+                "heat_cool"
+              ]
             }
           ],
           "sequence": [
             {
+              "alias": "Which schedule the thermostat's mode follows",
+              "variables": {
+                "sm": "{{ states(repeat.item.climate) if states(repeat.item.climate) in repeat.item.modes else '' }}"
+              }
+            },
+            {
               "alias": "Read this zone's active block",
               "variables": {
-                "blk": "{{ state_attr('schedule.hvac_' ~ repeat.item.zone ~ '_' ~ season, 'block') }}",
-                "blk_mode": "{{ state_attr('schedule.hvac_' ~ repeat.item.zone ~ '_' ~ season, 'mode') }}",
-                "blk_cool": "{{ state_attr('schedule.hvac_' ~ repeat.item.zone ~ '_' ~ season, 'cool_temp') }}",
-                "blk_heat": "{{ state_attr('schedule.hvac_' ~ repeat.item.zone ~ '_' ~ season, 'heat_temp') }}"
+                "blk": "{{ state_attr('schedule.hvac_' ~ repeat.item.zone ~ '_' ~ sm, 'block') if sm != '' and state_attr('schedule.hvac_' ~ repeat.item.zone ~ '_' ~ sm, 'mode') != 'off' else none }}",
+                "blk_mode": "{{ state_attr('schedule.hvac_' ~ repeat.item.zone ~ '_' ~ sm, 'mode') }}",
+                "blk_cool": "{{ state_attr('schedule.hvac_' ~ repeat.item.zone ~ '_' ~ sm, 'cool_temp') }}",
+                "blk_heat": "{{ state_attr('schedule.hvac_' ~ repeat.item.zone ~ '_' ~ sm, 'heat_temp') }}"
               }
             },
             {
               "alias": "Compute the applied-block marker",
               "variables": {
-                "mark": "{{ season ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat }}"
+                "mark": "{{ sm ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat }}"
               }
             },
             {
@@ -97,27 +120,26 @@
               "value_template": "{{ is_state(repeat.item.enabled, 'on') and blk is not none and states(repeat.item.climate) not in ['unavailable', 'unknown'] and mark != states(repeat.item.marker) and state_attr(repeat.item.climate, 'preset_mode') != 'eco' }}"
             },
             {
-              "alias": "Apply the block (dual range, off, or single target)",
+              "alias": "Apply the block's temperatures for the live mode",
               "continue_on_error": true,
               "choose": [
                 {
                   "conditions": [
                     {
                       "condition": "template",
-                      "value_template": "{{ blk_mode == 'heat_cool' }}"
+                      "value_template": "{{ sm == 'heat_cool' and blk_cool is not none and blk_heat is not none }}"
                     }
                   ],
                   "sequence": [
                     {
-                      "alias": "Apply heat_cool range",
+                      "alias": "Apply the heat_cool range",
                       "action": "climate.set_temperature",
                       "target": {
                         "entity_id": "{{ repeat.item.climate }}"
                       },
                       "data": {
                         "target_temp_high": "{{ blk_cool }}",
-                        "target_temp_low": "{{ blk_heat }}",
-                        "hvac_mode": "heat_cool"
+                        "target_temp_low": "{{ blk_heat }}"
                       }
                     }
                   ]
@@ -126,65 +148,38 @@
                   "conditions": [
                     {
                       "condition": "template",
-                      "value_template": "{{ blk_mode == 'off' }}"
+                      "value_template": "{{ sm == 'heat' and blk_heat is not none }}"
                     }
                   ],
                   "sequence": [
                     {
-                      "alias": "Turn the zone off",
-                      "action": "climate.set_hvac_mode",
-                      "target": {
-                        "entity_id": "{{ repeat.item.climate }}"
-                      },
-                      "data": {
-                        "hvac_mode": "off"
-                      }
-                    }
-                  ]
-                },
-                {
-                  "conditions": [
-                    {
-                      "condition": "template",
-                      "value_template": "{{ blk_cool is not none or blk_heat is not none }}"
-                    }
-                  ],
-                  "sequence": [
-                    {
-                      "alias": "Set the mode first when the thermostat is not already in it",
-                      "if": [
-                        {
-                          "condition": "template",
-                          "value_template": "{{ blk_mode is not none and not is_state(repeat.item.climate, blk_mode) }}"
-                        }
-                      ],
-                      "then": [
-                        {
-                          "alias": "Switch the mode",
-                          "action": "climate.set_hvac_mode",
-                          "target": {
-                            "entity_id": "{{ repeat.item.climate }}"
-                          },
-                          "data": {
-                            "hvac_mode": "{{ blk_mode }}"
-                          }
-                        },
-                        {
-                          "alias": "Wait for the thermostat to report the new mode",
-                          "wait_template": "{{ is_state(repeat.item.climate, blk_mode) }}",
-                          "timeout": "00:00:15",
-                          "continue_on_timeout": true
-                        }
-                      ]
-                    },
-                    {
-                      "alias": "Apply single target (temperature only)",
+                      "alias": "Apply the heat target (temperature only)",
                       "action": "climate.set_temperature",
                       "target": {
                         "entity_id": "{{ repeat.item.climate }}"
                       },
                       "data": {
-                        "temperature": "{{ blk_heat if blk_mode == 'heat' else (blk_cool if blk_cool is not none else blk_heat) }}"
+                        "temperature": "{{ blk_heat }}"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "conditions": [
+                    {
+                      "condition": "template",
+                      "value_template": "{{ sm == 'cool' and blk_cool is not none }}"
+                    }
+                  ],
+                  "sequence": [
+                    {
+                      "alias": "Apply the cool target (temperature only)",
+                      "action": "climate.set_temperature",
+                      "target": {
+                        "entity_id": "{{ repeat.item.climate }}"
+                      },
+                      "data": {
+                        "temperature": "{{ blk_cool }}"
                       }
                     }
                   ]

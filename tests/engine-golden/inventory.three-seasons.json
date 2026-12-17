@@ -2559,7 +2559,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Climate: schedule engine",
-      "sig": "d50b6c76"
+      "sig": "8dc3f9e9"
     }
   },
   {

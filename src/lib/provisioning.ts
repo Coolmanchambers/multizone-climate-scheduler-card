@@ -15,6 +15,7 @@ import {
   RESERVED_SLUGS,
   type ZoneClass,
   type GlobalClass,
+  type ScheduleMode,
 } from './naming';
 import { roomLimits } from './room-control';
 import { buildWeeklySchedule, type ScheduleBlock, type TimeRange, type DayKey } from './schedule-ranges';
@@ -47,6 +48,8 @@ export interface ProvisionZone {
   /** Item 66: per-zone running-detection overrides - creation-only meta of
    * the running sensor (like `power`), never spec. */
   running?: { power_w?: number; delta_deg?: number; trend_rate?: number };
+  /** Contract v2: the modes this zone has a schedule for; absent = all of MODE_KEYS. */
+  modes?: ScheduleMode[];
 }
 
 /**
@@ -642,7 +645,6 @@ export function buildDesired(input: ProvisionInput): DesiredObject[] {
   const sigs = automationSignatures(
     p,
     zoneRefs,
-    input.seasons,
     input.features.fan_guard,
     resolveEcoPreset(input.features),
     offPeak?.entity ?? null,

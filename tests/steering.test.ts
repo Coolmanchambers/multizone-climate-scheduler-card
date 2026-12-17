@@ -49,28 +49,28 @@ const byAlias = (p: Node, prefix: string): Node | undefined =>
   walk(p).find((n) => typeof n.alias === 'string' && (n.alias as string).startsWith(prefix));
 const forEach = (p: Node): Node[] => (walk(p).find((n) => n.repeat)!.repeat as Node).for_each as Node[];
 const gate = (step: Node): string => String((step.if as Node[])[0]!.value_template);
-const room = (zone = ZONES[0]!, eco: string | null = 'eco'): Node => roomAutomation('climate', zone, SEASONS, eco);
+const room = (zone = ZONES[0]!, eco: string | null = 'eco'): Node => roomAutomation('climate', zone, eco);
 
 describe('the engine changes ONLY under the flag', () => {
   it('steering off (or omitted) produces the byte-identical default engine', () => {
-    expect(engineAutomation('climate', ZONES, SEASONS, 'eco', null, false)).toEqual(
-      engineAutomation('climate', ZONES, SEASONS),
+    expect(engineAutomation('climate', ZONES, 'eco', null, false)).toEqual(
+      engineAutomation('climate', ZONES),
     );
   });
 
   it('steering on takes the sensor zones out of the loop - one writer per zone', () => {
-    const on = engineAutomation('climate', ZONES, SEASONS, 'eco', null, true);
+    const on = engineAutomation('climate', ZONES, 'eco', null, true);
     expect(forEach(on).map((r) => r.zone)).toEqual(['zone_two']);
     // The remaining gate is exactly the default one.
     expect(byAlias(on, 'Skip when zone disabled')).toEqual(
-      byAlias(engineAutomation('climate', ZONES, SEASONS), 'Skip when zone disabled'),
+      byAlias(engineAutomation('climate', ZONES), 'Skip when zone disabled'),
     );
   });
 
   it('with no room sensors anywhere the flag leaves the engine untouched', () => {
     const bare = [ZONES[1]!];
-    expect(engineAutomation('climate', bare, SEASONS, 'eco', null, true)).toEqual(
-      engineAutomation('climate', bare, SEASONS),
+    expect(engineAutomation('climate', bare, 'eco', null, true)).toEqual(
+      engineAutomation('climate', bare),
     );
   });
 });
@@ -78,14 +78,14 @@ describe('the engine changes ONLY under the flag', () => {
 describe('the room-control automation, pinned', () => {
   it('stands down for disabled, offline, Eco and no block - exactly', () => {
     expect((byAlias(room(), 'Read the stored state')!.variables as Node).stand_down).toBe(
-      "{{ 'disabled' if not is_state(repeat.item.enabled, 'on') else ('offline' if states(repeat.item.climate) in ['unavailable', 'unknown'] else ('eco' if state_attr(repeat.item.climate, 'preset_mode') == 'eco' else ('noblock' if blk is none else ''))) }}",
+      "{{ 'disabled' if not is_state(repeat.item.enabled, 'on') else ('offline' if states(repeat.item.climate) in ['unavailable', 'unknown'] else ('eco' if state_attr(repeat.item.climate, 'preset_mode') == 'eco' else ('nomode' if sm == '' else ('noblock' if blk is none else '')))) }}",
     );
   });
 
   it('adds the guard term for a guarded zone and drops the Eco term when disabled', () => {
     const guarded = { ...ZONES[0]!, guard: 'input_boolean.zone_one_guard' };
     expect((byAlias(room(guarded, null), 'Read the stored state')!.variables as Node).stand_down).toBe(
-      "{{ 'disabled' if not is_state(repeat.item.enabled, 'on') else ('guard' if is_state(repeat.item.guard, 'on') else ('offline' if states(repeat.item.climate) in ['unavailable', 'unknown'] else ('noblock' if blk is none else ''))) }}",
+      "{{ 'disabled' if not is_state(repeat.item.enabled, 'on') else ('guard' if is_state(repeat.item.guard, 'on') else ('offline' if states(repeat.item.climate) in ['unavailable', 'unknown'] else ('nomode' if sm == '' else ('noblock' if blk is none else '')))) }}",
     );
   });
 

@@ -99,6 +99,8 @@ describe('item 38: every repeat.for_each carries EXACTLY the rows the naming con
           climate: z.climate,
           marker: zoneEntityId('applied_block_marker', p, z.slug),
           enabled: zoneEntityId('zone_enabled', p, z.slug),
+          // Contract v2: the modes the zone has a schedule for (the live mode must be one).
+          modes: ['heat', 'cool', 'heat_cool'],
           // Item 63: off-peak installs carry the zone's holiday-source select.
           ...(input.features.off_peak_entity ? { holiday_source: zoneEntityId('holiday_source', p, z.slug) } : {}),
           // Item 44: only a zone WITH a guard carries the key.
@@ -156,6 +158,7 @@ describe('item 38: every repeat.for_each carries EXACTLY the rows the naming con
                 rooms: z.rooms!.map((x) => x.entity),
                 names: z.rooms!.map((x) => x.label),
                 seens: Object.fromEntries(z.rooms!.filter((x) => x.seen).map((x) => [x.entity, x.seen])),
+                modes: ['heat', 'cool', 'heat_cool'],
                 ...(input.features.off_peak_entity ? { holiday_source: zoneEntityId('holiday_source', p, z.slug) } : {}),
                 ...(z.guard ? { guard: z.guard } : {}),
               },
@@ -194,10 +197,14 @@ describe('item 38: every choose branch order is pinned (choose is first-match, s
           default: n.default,
         }));
 
-    it(`${r.name}: the engine has exactly one choose - heat_cool, then off, then single target`, () => {
+    it(`${r.name}: the engine has exactly one choose - heat_cool, then heat, then cool (by live mode)`, () => {
       expect(choosesOf(`${p}_mzcs_engine`)).toEqual([
         {
-          conditions: [["{{ blk_mode == 'heat_cool' }}"], ["{{ blk_mode == 'off' }}"], ['{{ blk_cool is not none or blk_heat is not none }}']],
+          conditions: [
+            ["{{ sm == 'heat_cool' and blk_cool is not none and blk_heat is not none }}"],
+            ["{{ sm == 'heat' and blk_heat is not none }}"],
+            ["{{ sm == 'cool' and blk_cool is not none }}"],
+          ],
           default: [],
         },
       ]);
@@ -255,23 +262,15 @@ describe('item 38: every service call sends EXACTLY its expected data, in order'
 
     it(`${r.name}: the engine's writes`, () => {
       expect(callsOf(`${p}_mzcs_engine`)).toEqual([
+        // Contract v2: the block's own values for the LIVE mode, temperatures
+        // only - the mode is never written (M1, item 62).
         {
           action: 'climate.set_temperature',
           target: { entity_id: '{{ repeat.item.climate }}' },
-          // 0.7.12: the block's own values on EVERY install (the off-peak
-          // offset and its app_* expressions are retired).
-          data: { target_temp_high: '{{ blk_cool }}', target_temp_low: '{{ blk_heat }}', hvac_mode: 'heat_cool' },
+          data: { target_temp_high: '{{ blk_cool }}', target_temp_low: '{{ blk_heat }}' },
         },
-        { action: 'climate.set_hvac_mode', target: { entity_id: '{{ repeat.item.climate }}' }, data: { hvac_mode: 'off' } },
-        // Item 62: mode first (when it differs), then the temperature ALONE.
-        { action: 'climate.set_hvac_mode', target: { entity_id: '{{ repeat.item.climate }}' }, data: { hvac_mode: '{{ blk_mode }}' } },
-        {
-          action: 'climate.set_temperature',
-          target: { entity_id: '{{ repeat.item.climate }}' },
-          data: {
-            temperature: "{{ blk_heat if blk_mode == 'heat' else (blk_cool if blk_cool is not none else blk_heat) }}",
-          },
-        },
+        { action: 'climate.set_temperature', target: { entity_id: '{{ repeat.item.climate }}' }, data: { temperature: '{{ blk_heat }}' } },
+        { action: 'climate.set_temperature', target: { entity_id: '{{ repeat.item.climate }}' }, data: { temperature: '{{ blk_cool }}' } },
         { action: 'input_text.set_value', target: { entity_id: '{{ repeat.item.marker }}' }, data: { value: '{{ mark }}' } },
       ]);
     });
@@ -279,7 +278,7 @@ describe('item 38: every service call sends EXACTLY its expected data, in order'
     it(`${r.name}: the marker step is exactly the reviewed expression, and an off-peak install adds only the resolution step`, () => {
       const step = walk(payloads[`${p}_mzcs_engine`]!).find((n) => (n.variables as Node | undefined)?.mark)!;
       // 0.7.12: the same marker on EVERY install - no |op suffix, no adj.
-      expect(step.variables).toEqual({ mark: "{{ season ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat }}" });
+      expect(step.variables).toEqual({ mark: "{{ sm ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat }}" });
       const resolve = walk(payloads[`${p}_mzcs_engine`]!).find((n) => n.alias === "Resolve today's schedule (off-peak holiday source)");
       if (!offPeak) {
         expect(resolve).toBeUndefined();
@@ -741,6 +740,23 @@ describe('item 38: labels fail-safe - management is the mzcs label, and an unrea
     const res = await executePlan(hass, p, execContextFor(input, () => {}));
     expect(res.deleted).toBe(0);
     expect(deleted).toEqual([]);
+  });
+
+  it('contract v2: the engine remembers a zone\'s MODE schedules through its row, and only the ones it watches', async () => {
+    const cfg = JSON.parse(JSON.stringify(current)) as Record<string, unknown>;
+    const rep = walk(cfg).find((n) => n.repeat && Array.isArray((n.repeat as Node).for_each))!;
+    // `dry` is in the row too: only the generator's own mode keys are ever claimed (review L1).
+    ((rep.repeat as Node).for_each as unknown[]).push({ zone: 'zone_four', modes: ['heat', 'dry'] });
+    const trig = (cfg.triggers as Node[])[0]!;
+    // Watched but not in the row's modes: never claimed (another instance's, or a hand edit).
+    trig.entity_id = [...(trig.entity_id as string[]), 'schedule.climate_zone_four_heat', 'schedule.climate_zone_four_dry'];
+    const sched = { state: 'off', attributes: {} };
+    const { hass } = registryWithEngine(input, resigned(cfg), {
+      extraStates: { 'schedule.climate_zone_four_heat': sched, 'schedule.climate_zone_four_dry': sched },
+    });
+    const ids = (await fetchExisting(hass, 'climate', input.zones.map((z) => z.slug), ['summer', 'winter'])).map((e) => e.id);
+    expect(ids).toContain('schedule.climate_zone_four_heat');
+    expect(ids).not.toContain('schedule.climate_zone_four_dry');
   });
 
   it('registry readable but the label is ABSENT -> unmanaged too (an id that merely looks like ours is never delete-eligible)', async () => {

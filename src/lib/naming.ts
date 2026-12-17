@@ -146,6 +146,19 @@ export function zoneScheduleId(prefix: string, zone: string, season: string): st
   return `schedule.${prefix}_${zone}_${season}`;
 }
 
+/**
+ * Contract v2: the thermostat modes a zone can have a schedule for. The key is
+ * the id tail (`schedule.<prefix>_<zone>_<mode>`) and equals the climate
+ * entity's state in that mode, so the live mode names its schedule.
+ */
+export const MODE_KEYS = ['heat', 'cool', 'heat_cool'] as const;
+export type ScheduleMode = (typeof MODE_KEYS)[number];
+
+/** The modes a zone is scheduled in (absent = all), in MODE_KEYS order. */
+export function zoneModes(z: { modes?: readonly string[] }): ScheduleMode[] {
+  return MODE_KEYS.filter((m) => !z.modes || z.modes.includes(m));
+}
+
 /** Suffix that turns a zone x season schedule id into its holiday twin (item 63). */
 export const HOLIDAY_SUFFIX = '_holiday';
 

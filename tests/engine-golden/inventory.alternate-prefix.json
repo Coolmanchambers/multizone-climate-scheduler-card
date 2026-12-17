@@ -1853,7 +1853,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Hvac: schedule engine",
-      "sig": "c1771de1"
+      "sig": "02e44794"
     }
   },
   {

@@ -166,54 +166,51 @@ describe('engine: the skip gate (invariants 1-3)', () => {
 });
 
 describe('engine: applying a block (invariants 4-5, 7)', () => {
-  const apply = () => zoneStep(engine(), 'Apply the block')!;
+  const apply = () => zoneStep(engine(), "Apply the block's temperatures")!;
+  const branch = (cond: string) => (apply().choose as Node[]).find((c) => JSON.stringify(c).includes(cond))!;
 
-  it('emits BOTH setpoints for a heat_cool block', () => {
+  it('picks the schedule from the LIVE mode, and only a mode the zone is scheduled in (contract v2)', () => {
+    const seq = zoneSequence(engine());
+    expect(seq[0]!.variables).toEqual({
+      sm: "{{ states(repeat.item.climate) if states(repeat.item.climate) in repeat.item.modes else '' }}",
+    });
+    const read = zoneStep(engine(), "Read this zone's active block")!.variables as Node;
+    // No live-mode schedule, or an `off` row, is no block: the gate then skips.
+    expect(read.blk).toBe(
+      "{{ state_attr('schedule.climate_' ~ repeat.item.zone ~ '_' ~ sm, 'block') if sm != '' and state_attr('schedule.climate_' ~ repeat.item.zone ~ '_' ~ sm, 'mode') != 'off' else none }}",
+    );
+  });
+
+  it('emits BOTH setpoints for heat_cool, and never the mode', () => {
     // A dual-setpoint thermostat given only one bound silently widens or
     // narrows the other, which is a comfort and a cost problem.
-    const branch = (apply().choose as Node[]).find((c) =>
-      JSON.stringify(c).includes("blk_mode == 'heat_cool'"),
-    )!;
-    const data = walk(branch).find((n) => actionOf(n) === 'climate.set_temperature')!.data as Node;
-    // QA finding H5: this used to assert only that both keys EXIST, so SWAPPING
-    // them passed. A heat_cool block of cool 85 / heat 65 would then command
-    // high=65, low=85 - an inverted range on live equipment.
-    expect(data.target_temp_high).toBe('{{ blk_cool }}');
-    expect(data.target_temp_low).toBe('{{ blk_heat }}');
-    expect(data.hvac_mode).toBe('heat_cool');
-  });
-
-  it('turns the zone off with set_hvac_mode, not a temperature write', () => {
-    const branch = (apply().choose as Node[]).find((c) => JSON.stringify(c).includes("blk_mode == 'off'"))!;
-    const call = walk(branch).find((n) => actionOf(n)?.startsWith('climate.'))!;
-    expect(actionOf(call)).toBe('climate.set_hvac_mode');
-    expect((call.data as Node).hvac_mode).toBe('off');
-  });
-
-  it('applies a single target for cool/heat blocks, cool-side preferred, mode FIRST and only when it differs (item 62)', () => {
-    const branch = (apply().choose as Node[]).find((c) =>
-      JSON.stringify(c).includes('blk_cool is not none or blk_heat is not none'),
-    )!;
-    const seq = branch.sequence as Node[];
-    expect(seq).toHaveLength(2);
-    // Step 1: the mode, guarded so an already-correct mode sends nothing.
-    const modeStep = seq[0]!;
-    expect((modeStep.if as Node[])[0]!.value_template).toBe(
-      '{{ blk_mode is not none and not is_state(repeat.item.climate, blk_mode) }}',
+    const b = branch("sm == 'heat_cool'");
+    expect((b.conditions as Node[])[0]!.value_template).toBe(
+      "{{ sm == 'heat_cool' and blk_cool is not none and blk_heat is not none }}",
     );
-    const then = modeStep.then as Node[];
-    expect(actionOf(then[0]!)).toBe('climate.set_hvac_mode');
-    expect((then[0]!.data as Node).hvac_mode).toBe('{{ blk_mode }}');
-    expect(then[1]!.wait_template).toBe('{{ is_state(repeat.item.climate, blk_mode) }}');
-    expect(then[1]!.continue_on_timeout).toBe(true);
-    // Step 2: the temperature ALONE - a combined call snapped back on a
-    // Samsung mini-split (live 2026-09-07).
-    const data = walk(seq[1]!).find((n) => actionOf(n) === 'climate.set_temperature')!.data as Node;
-    // Presence alone let the preference be inverted (H5). Item 51: a heat
-    // block prefers heat_temp even when it also carries a cool_temp.
-    expect(data.temperature).toBe("{{ blk_heat if blk_mode == 'heat' else (blk_cool if blk_cool is not none else blk_heat) }}");
-    expect(data.hvac_mode).toBeUndefined();
-    expect(data.target_temp_high).toBeUndefined();
+    const data = walk(b).find((n) => actionOf(n) === 'climate.set_temperature')!.data as Node;
+    // QA finding H5: SWAPPING the bounds used to pass. A block of cool 85 /
+    // heat 65 would then command high=65, low=85 - an inverted range.
+    expect(data).toEqual({ target_temp_high: '{{ blk_cool }}', target_temp_low: '{{ blk_heat }}' });
+  });
+
+  it('writes heat_temp in heat and cool_temp in cool, temperature only (M1, item 62)', () => {
+    for (const [mode, temp] of [['heat', 'blk_heat'], ['cool', 'blk_cool']] as const) {
+      const b = branch(`sm == '${mode}'`);
+      expect((b.conditions as Node[])[0]!.value_template).toBe(`{{ sm == '${mode}' and ${temp} is not none }}`);
+      const seq = b.sequence as Node[];
+      expect(seq).toHaveLength(1);
+      expect(actionOf(seq[0]!)).toBe('climate.set_temperature');
+      expect(seq[0]!.data).toEqual({ temperature: `{{ ${temp} }}` });
+    }
+  });
+
+  it('has exactly the three mode branches, in order', () => {
+    expect((apply().choose as Node[]).map((c) => (c.conditions as Node[])[0]!.value_template)).toEqual([
+      "{{ sm == 'heat_cool' and blk_cool is not none and blk_heat is not none }}",
+      "{{ sm == 'heat' and blk_heat is not none }}",
+      "{{ sm == 'cool' and blk_cool is not none }}",
+    ]);
   });
 
   it('continues past a failing zone instead of starving the rest of the loop', () => {
@@ -232,22 +229,17 @@ describe('engine: ordering and triggers (invariants 6, 8, 9)', () => {
     // recorded as done, and the zone holds the wrong setpoint until the next
     // block boundary.
     const seq = zoneSequence(engine());
-    const applyAt = seq.findIndex((s) => String(s.alias).startsWith('Apply the block'));
+    const applyAt = seq.findIndex((s) => String(s.alias).startsWith("Apply the block's temperatures"));
     const markAt = seq.findIndex((s) => actionOf(s) === 'input_text.set_value');
     expect(applyAt).toBeGreaterThanOrEqual(0);
     expect(markAt).toBeGreaterThan(applyAt);
   });
 
-  it('resolves the season through an explicit name->key map with a lowercase fallback', () => {
-    // Season display names are renameable; keys are not. The fallback keeps
-    // pre-rename installs working, where key === lower(name).
-    const vars = walk(engine()).find((n) => (n.variables as Node)?.season)!.variables as Node;
-    expect(String(vars.season)).toContain("'Summer': 'summer'");
-    expect(String(vars.season)).toContain("'Winter': 'winter'");
-    expect(String(vars.season)).toContain('| lower');
+  it('reads no season: the live mode replaced the season select (contract v2)', () => {
+    expect(JSON.stringify(engine())).not.toContain('season');
   });
 
-  it('fires on all five triggers, including the zone re-enable edge', () => {
+  it('fires on all five triggers, including the zone re-enable edge and a mode change', () => {
     const triggers = engine().triggers as Node[];
     const kinds = triggers.map((t) => `${t.trigger}:${t.event ?? t.minutes ?? t.to ?? ''}`);
     expect(kinds).toContain('homeassistant:start');
@@ -255,6 +247,14 @@ describe('engine: ordering and triggers (invariants 6, 8, 9)', () => {
     // Re-enabling a zone must re-assert its block immediately, not at the next
     // 15-minute tick.
     expect(triggers.some((t) => t.trigger === 'state' && t.to === 'on')).toBe(true);
+    // A mode change picks another schedule; `to: null` = the state, not attribute noise.
+    const mode = triggers.find((t) => t.alias === 'A thermostat changed mode')!;
+    expect(mode).toEqual({
+      trigger: 'state',
+      entity_id: zoneRefs(canonicalInput()).map((z) => z.climate),
+      to: null,
+      alias: 'A thermostat changed mode',
+    });
     expect(triggers.filter((t) => t.trigger === 'state')).toHaveLength(3);
   });
 
@@ -323,9 +323,7 @@ describe('every generated automation (invariants 10, 12, 13)', () => {
     // wins. An exhaustive ordered list has no "first match" to hide behind.
     expect(callsOf(payloads['climate_mzcs_engine'] as Node)).toEqual([
       'climate.set_temperature -> {{ repeat.item.climate }}',
-      'climate.set_hvac_mode -> {{ repeat.item.climate }}',
-      // Item 62: the single-target branch is now mode (when it differs), then temperature.
-      'climate.set_hvac_mode -> {{ repeat.item.climate }}',
+      'climate.set_temperature -> {{ repeat.item.climate }}',
       'climate.set_temperature -> {{ repeat.item.climate }}',
       'input_text.set_value -> {{ repeat.item.marker }}',
     ]);
@@ -567,24 +565,26 @@ describe('the safety-critical invariants hold across EVERY variant (QA NEW-4)', 
 
     it(`${name}: the marker write still comes after the apply step`, () => {
       const seq = zoneSequence(eng);
-      const applyAt = seq.findIndex((x) => String(x.alias).startsWith('Apply the block'));
+      const applyAt = seq.findIndex((x) => String(x.alias).startsWith("Apply the block's temperatures"));
       const markAt = seq.findIndex((x) => actionOf(x) === 'input_text.set_value');
       expect(markAt).toBeGreaterThan(applyAt);
       expect(applyAt).toBeGreaterThanOrEqual(0);
     });
 
-    it(`${name}: every season is in the engine name->key map`, () => {
-      const season = String(
-        (walk(eng).find((n) => (n.variables as Node)?.season)!.variables as Node).season,
-      );
-      for (const s of input.seasons) {
-        // Item 47's emission rule: the key is double-quoted only when the name
-        // carries a single quote (exact strings pinned in season-map.test.ts).
-        const key = s.name.includes("'")
-          ? `"${s.name.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
-          : `'${s.name}'`;
-        expect(season, `${name}/${s.key}`).toContain(`${key}: '${s.key}'`);
+    it(`${name}: nothing generated ever sets the thermostat's mode (M1)`, () => {
+      for (const [uid, p] of Object.entries(payloads)) {
+        for (const node of walk(p as Node)) {
+          expect(actionOf(node), `${name}/${uid}`).not.toBe('climate.set_hvac_mode');
+          expect(Object.keys((node.data as Node) ?? {}), `${name}/${uid}`).not.toContain('hvac_mode');
+        }
       }
+    });
+
+    it(`${name}: the engine watches every mode schedule of every zone, and nothing else`, () => {
+      const scheds = ((eng.triggers as Node[])[0]!.entity_id as string[]).filter((e) => !e.endsWith('_holiday'));
+      expect(scheds).toEqual(
+        zoneRefs(input).flatMap((z) => ['heat', 'cool', 'heat_cool'].map((m) => `schedule.${input.prefix}_${z.slug}_${m}`)),
+      );
     });
 
     it(`${name}: every climate call targets a configured zone`, () => {
@@ -674,10 +674,10 @@ describe('item 38: exact gate + ordered calls across the WHOLE matrix', () => {
 
     it(`${v.name}: every automation performs EXACTLY its expected calls, in order`, () => {
       const expected: Record<string, string[]> = {
+        // Contract v2: one temperature-only write per live mode, never the mode.
         [`${pfx}_mzcs_engine`]: [
           'climate.set_temperature -> {{ repeat.item.climate }}',
-          'climate.set_hvac_mode -> {{ repeat.item.climate }}',
-          'climate.set_hvac_mode -> {{ repeat.item.climate }}',
+          'climate.set_temperature -> {{ repeat.item.climate }}',
           'climate.set_temperature -> {{ repeat.item.climate }}',
           'input_text.set_value -> {{ repeat.item.marker }}',
         ],
@@ -729,8 +729,9 @@ describe('item 38: exact gate + ordered calls across the WHOLE matrix', () => {
  * content changed without its name changing was never applied - a season
  * switch whose current block shared a name with the old season's (every seeded
  * install: both seeds are 'Day'), a weekday/weekend clone edited on one side
- * only, consecutive same-named blocks. The marker is now COMPOSED of season,
- * block, mode and both setpoints, so a content change re-applies at the next
+ * only, consecutive same-named blocks. The marker is now COMPOSED of the live
+ * mode (contract v2; the season until then), block, block mode and both
+ * setpoints, so a content change or a mode change re-applies at the next
  * trigger while a manual thermostat change (touching none of these) still
  * holds until the next block. Pinned across the whole matrix, exactly.
  */
@@ -740,7 +741,7 @@ const MODEL_WRITE_VALUE_UNUSED =
 
 describe('0.7.7 review: the applied-block marker is composed of the block CONTENT', () => {
   const rows = [{ name: 'default', overrides: {} as Record<string, unknown> }, ...VARIANTS];
-  const BASE = "season ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat";
+  const BASE = "sm ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat";
   for (const v of rows) {
     const input = canonicalInput(v.overrides as Parameters<typeof canonicalInput>[0]);
     const eng = (allPayloads(input) as Record<string, Node>)[`${input.prefix}_mzcs_engine`]!;
@@ -798,12 +799,12 @@ describe('0.7.7 review: the applied-block marker is composed of the block CONTEN
       // heat_cool branch behind the single-target one (a heat_cool block then
       // applies `temperature: blk_cool, hvac_mode: heat_cool`), and only the
       // hash pins objected. `choose` is first-match, so order IS behaviour.
-      const apply = zoneStep(eng, 'Apply the block') as Node;
+      const apply = zoneStep(eng, "Apply the block's temperatures") as Node;
       const conds = (apply.choose as Node[]).map((c) => String(((c.conditions as Node[])[0] as Node).value_template));
       expect(conds).toEqual([
-        "{{ blk_mode == 'heat_cool' }}",
-        "{{ blk_mode == 'off' }}",
-        '{{ blk_cool is not none or blk_heat is not none }}',
+        "{{ sm == 'heat_cool' and blk_cool is not none and blk_heat is not none }}",
+        "{{ sm == 'heat' and blk_heat is not none }}",
+        "{{ sm == 'cool' and blk_cool is not none }}",
       ]);
       expect(apply.default).toEqual([]);
     });
@@ -895,6 +896,20 @@ describe('room control automation (beta.5)', () => {
         const seens = (z.rooms ?? []).map((r) => r.seen).filter(Boolean) as string[];
         for (const s of seens) expect(ids).toContain(s);
         expect(new Set(ids).size).toBe(ids.length);
+      });
+      it(`${v.name} ${z.slug}: it watches the zone's mode schedules, and reads the one the live mode names (contract v2)`, () => {
+        const ids = ((room.triggers as Array<{ entity_id?: string[] }>)[0]!.entity_id ?? []) as string[];
+        const mode = ['heat', 'cool', 'heat_cool'].map((m) => `schedule.${input.prefix}_${z.slug}_${m}`);
+        const twins = input.features.off_peak_entity ? mode.map((id) => `${id}_holiday`) : [];
+        expect(ids.filter((id) => id.startsWith('schedule.') && !id.endsWith('_sensor_schedule'))).toEqual([...mode, ...twins]);
+        expect(JSON.stringify(room)).not.toContain('season');
+        // Off, dry or fan_only is its own stand-down, not "no block" (review L3).
+        expect(String(find(room, 'stand_down'))).toContain("'nomode' if sm == '' else ('noblock' if blk is none else '')");
+        const seq = ((room.actions as Array<{ repeat: { sequence: Array<Record<string, unknown>> } }>)[0]!).repeat.sequence;
+        expect(seq[0]).toEqual({
+          alias: "Which schedule the thermostat's mode follows",
+          variables: { sm: "{{ states(repeat.item.climate) if states(repeat.item.climate) in repeat.item.modes else '' }}" },
+        });
       });
     }
   }

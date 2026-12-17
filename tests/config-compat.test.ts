@@ -67,7 +67,6 @@ function expectSameProvisioning(a: ProvisionInput, b: ProvisionInput): void {
     automationSignatures(
       i.prefix,
       refs(i),
-      i.seasons,
       i.features.fan_guard,
       resolveEcoPreset(i.features),
       resolveOffPeak(i.features)?.entity ?? null,
@@ -300,8 +299,8 @@ describe('registry row: features.eco_preset (absent -> string | false)', () => {
 
   it('(b)(c) a different preset IS a signature change, and only of the engine', () => {
     const refs = ZONES;
-    const base = automationSignatures('climate', refs, SEASONS, undefined, 'eco');
-    const away = automationSignatures('climate', refs, SEASONS, undefined, 'away');
+    const base = automationSignatures('climate', refs, undefined, 'eco');
+    const away = automationSignatures('climate', refs, undefined, 'away');
     expect(away['climate_mzcs_engine']).not.toBe(base['climate_mzcs_engine']);
     for (const uid of Object.keys(base)) {
       if (uid === 'climate_mzcs_engine') continue;

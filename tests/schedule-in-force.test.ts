@@ -146,13 +146,14 @@ describe('the card rule and the ENGINE rule are the same rule', () => {
     );
   });
 
-  it("the engine's single-target write is: heat_temp on a heat block, else cool_temp, else heat_temp", () => {
-    const call = walk(eng).find(
-      (n) => n.action === 'climate.set_temperature' && (n.data as Record<string, unknown> | undefined)?.temperature,
-    )!;
-    expect((call.data as Record<string, string>).temperature).toBe(
-      "{{ blk_heat if blk_mode == 'heat' else (blk_cool if blk_cool is not none else blk_heat) }}",
-    );
+  // Contract v2 (engine side): the setpoint follows the LIVE mode, not the
+  // block's mode. `scheduleInForce` still reads the season rows by block mode;
+  // moving it to the live mode is the Schedule page stage (P2).
+  it("the engine's single-target writes are: heat_temp in heat, cool_temp in cool", () => {
+    const temps = walk(eng)
+      .filter((n) => n.action === 'climate.set_temperature' && (n.data as Record<string, unknown> | undefined)?.temperature)
+      .map((n) => (n.data as Record<string, string>).temperature);
+    expect(temps).toEqual(['{{ blk_heat }}', '{{ blk_cool }}']);
   });
 
   it('the dual-range branch writes a PAIR, which is why heat_cool has no single setpoint card-side', () => {
@@ -162,7 +163,6 @@ describe('the card rule and the ENGINE rule are the same rule', () => {
     expect(dual.data).toEqual({
       target_temp_high: '{{ blk_cool }}',
       target_temp_low: '{{ blk_heat }}',
-      hvac_mode: 'heat_cool',
     });
   });
 });

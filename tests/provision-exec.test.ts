@@ -28,16 +28,18 @@ const SEASONS = [
 ];
 
 describe('automation payload generators', () => {
-  it('engine covers every zone x season schedule and gates on enable + marker + eco', () => {
-    const a = engineAutomation('climate', ZONES, SEASONS);
+  it('engine covers every zone x mode schedule and gates on enable + marker + eco', () => {
+    const a = engineAutomation('climate', ZONES);
     expect(a.id).toBe('climate_mzcs_engine');
     expect(a.alias).toBe('Climate: schedule engine');
     const triggers = a.triggers as Array<Record<string, unknown>>;
     expect(triggers[0]!.entity_id).toEqual([
-      'schedule.climate_upstairs_summer',
-      'schedule.climate_upstairs_winter',
-      'schedule.climate_downstairs_summer',
-      'schedule.climate_downstairs_winter',
+      'schedule.climate_upstairs_heat',
+      'schedule.climate_upstairs_cool',
+      'schedule.climate_upstairs_heat_cool',
+      'schedule.climate_downstairs_heat',
+      'schedule.climate_downstairs_cool',
+      'schedule.climate_downstairs_heat_cool',
     ]);
     const json = JSON.stringify(a);
     expect(json).toContain("is_state(repeat.item.enabled, 'on')");
@@ -253,8 +255,8 @@ describe('configurable eco/standby preset (initial release)', () => {
     (JSON.stringify(a).match(/is_state.repeat.item.enabled[^"]*/) ?? [''])[0]!;
 
   it('default output is BYTE-IDENTICAL to the original generator (no drift on upgrade)', () => {
-    const def = engineAutomation('climate', ZONES, SEASONS);
-    const explicit = engineAutomation('climate', ZONES, SEASONS, 'eco');
+    const def = engineAutomation('climate', ZONES);
+    const explicit = engineAutomation('climate', ZONES, 'eco');
     expect(contentHash(def)).toBe(contentHash(explicit));
     // The exact legacy strings: any change here re-plans an engine Update on
     // EVERY existing install - that is a deliberate act, never an accident.
@@ -264,29 +266,29 @@ describe('configurable eco/standby preset (initial release)', () => {
   });
 
   it('a custom preset name lands in the condition and changes the signature', () => {
-    const away = engineAutomation('climate', ZONES, SEASONS, 'away');
+    const away = engineAutomation('climate', ZONES, 'away');
     expect(cond(away)).toContain("preset_mode') != 'away'");
     expect(String(away.description)).toContain("their 'away' preset");
     expect(parseSignature(away.description)).not.toBe(
-      parseSignature(engineAutomation('climate', ZONES, SEASONS).description),
+      parseSignature(engineAutomation('climate', ZONES).description),
     );
   });
 
   it('null disables the stand-down gate entirely', () => {
-    const off = engineAutomation('climate', ZONES, SEASONS, null);
+    const off = engineAutomation('climate', ZONES, null);
     expect(JSON.stringify(off)).not.toContain('preset_mode');
     expect(String(off.description)).not.toContain('stand down');
     expect(JSON.stringify(off)).toContain('Skip when zone disabled, already applied, or no block data');
   });
 
   it('preset names are sanitized against template injection (quotes/backslashes stripped)', () => {
-    const evil = engineAutomation('climate', ZONES, SEASONS, "a'way\\");
+    const evil = engineAutomation('climate', ZONES, "a'way\\");
     expect(cond(evil)).toContain("preset_mode') != 'away'");
   });
 
   it('signatures and executor payload agree for a custom preset (parity)', () => {
-    const sigs = automationSignatures('climate', ZONES, SEASONS, undefined, 'away');
-    const payload = engineAutomation('climate', ZONES, SEASONS, 'away');
+    const sigs = automationSignatures('climate', ZONES, undefined, 'away');
+    const payload = engineAutomation('climate', ZONES, 'away');
     expect(sigs['climate_mzcs_engine']).toBe(parseSignature(payload.description));
     expect(sigs['climate_mzcs_engine']).toBe(contentHash(payload));
   });
@@ -421,7 +423,7 @@ describe('executePlan', () => {
   });
 
   it('description-only hand edits count as customized (QA-R B2-7)', async () => {
-    const cfg = engineAutomation('climate', ZONES, SEASONS);
+    const cfg = engineAutomation('climate', ZONES);
     const sig = parseSignature(cfg.description)!;
     expect(contentHash(cfg)).toBe(sig);
     const edited = { ...cfg, description: `${cfg.description} my private note` };
@@ -503,35 +505,32 @@ describe('executePlan', () => {
 
 describe('automation signatures + safe regeneration', () => {
   it('signatures change only for automations whose inputs changed', () => {
-    const base = automationSignatures('climate', ZONES, SEASONS);
+    const base = automationSignatures('climate', ZONES);
     const moreZones = automationSignatures(
       'climate',
       [...ZONES, { slug: 'office', name: 'Office', climate: 'climate.office' }],
-      SEASONS,
     );
     expect(moreZones['climate_mzcs_engine']).not.toBe(base['climate_mzcs_engine']);
     expect(moreZones['climate_mzcs_runtime_learning']).not.toBe(base['climate_mzcs_runtime_learning']);
     expect(moreZones['climate_mzcs_watchdog']).toBe(base['climate_mzcs_watchdog']);
-    // season rename (stable key) does NOT change the schedule ids but DOES
-    // change the engine's name->key map, so the engine regenerates - correct.
-    const renamed = automationSignatures('climate', ZONES, [
-      { key: 'summer', name: 'Hot Season', default_mode: 'cool' },
-      SEASONS[1]!,
-    ]);
-    expect(renamed['climate_mzcs_engine']).not.toBe(base['climate_mzcs_engine']);
-    expect(renamed['climate_mzcs_runtime_alert']).toBe(base['climate_mzcs_runtime_alert']);
+    // A zone scheduled in fewer modes watches fewer schedules: the engine
+    // regenerates, nothing else does.
+    const fewer = automationSignatures('climate', [{ ...ZONES[0]!, modes: ['heat', 'cool'] }, ...ZONES.slice(1)]);
+    expect(fewer['climate_mzcs_engine']).not.toBe(base['climate_mzcs_engine']);
+    expect(fewer['climate_mzcs_runtime_alert']).toBe(base['climate_mzcs_runtime_alert']);
+    expect(fewer['climate_mzcs_runtime_learning']).toBe(base['climate_mzcs_runtime_learning']);
   });
 
   it('fan guard is part of the fan automation signature and payload', () => {
-    const un = automationSignatures('climate', ZONES, SEASONS);
-    const gu = automationSignatures('climate', ZONES, SEASONS, 'input_boolean.hvac_fan_guard');
+    const un = automationSignatures('climate', ZONES);
+    const gu = automationSignatures('climate', ZONES, 'input_boolean.hvac_fan_guard');
     expect(gu['climate_mzcs_fan_timer_upstairs']).not.toBe(un['climate_mzcs_fan_timer_upstairs']);
     const payload = fanAutomation('climate', ZONES[0]!, 'input_boolean.hvac_fan_guard');
     expect(JSON.stringify(payload)).toContain('input_boolean.hvac_fan_guard');
   });
 
   it('generated payloads verify against their own embedded signature', () => {
-    const cfg = engineAutomation('climate', ZONES, SEASONS);
+    const cfg = engineAutomation('climate', ZONES);
     expect(parseSignature(cfg.description)).toBe(contentHash(cfg));
   });
 
@@ -555,7 +554,7 @@ describe('automation signatures + safe regeneration', () => {
     expect(r2.updated).toBe(1);
     const regen = autos.get('climate_mzcs_engine')!;
     expect(regen).not.toEqual(created);
-    expect(JSON.stringify(regen)).toContain('schedule.climate_office_summer');
+    expect(JSON.stringify(regen)).toContain('schedule.climate_office_heat_cool');
     // Hand-edit the stored config: next update must KEEP it.
     autos.set('climate_mzcs_engine', { ...regen, mode: 'single' });
     const log: string[] = [];
@@ -886,7 +885,7 @@ describe('config-entry sensor deletion (teardown / zone removal)', () => {
 
 describe('pristine reporting for the Objects tab (initial release)', () => {
   it('reports pristine=false for a hand-edited automation and true for a generated one', async () => {
-    const generated = engineAutomation('climate', ZONES, SEASONS);
+    const generated = engineAutomation('climate', ZONES);
     const edited = { ...generated, description: String(generated.description) + ' my own note' };
     const hass: HassLike = {
       states: {
@@ -929,7 +928,7 @@ describe('pristine reporting for the Objects tab (initial release)', () => {
   });
 
   it('pristine is reporting-only: it never reaches spec, so the differ is unaffected', async () => {
-    const generated = engineAutomation('climate', ZONES, SEASONS);
+    const generated = engineAutomation('climate', ZONES);
     const hass: HassLike = {
       states: {
         'automation.climate_schedule_engine': {
@@ -1851,12 +1850,13 @@ describe('room control: the old writers are retired before the new one exists', 
     'input_text.climate_upstairs_room_state',
     'input_text.climate_upstairs_room_hold',
     'input_select.climate_upstairs_target_room',
-    ...roomCtx([]).seasons.flatMap((s) => [`schedule.climate_upstairs_${s.key}`, `schedule.climate_upstairs_${s.key}_holiday`]),
+    // Contract v2: the mode schedules the room automation triggers on, by literal id.
+    ...['heat', 'cool', 'heat_cool'].flatMap((m) => [`schedule.climate_upstairs_${m}`, `schedule.climate_upstairs_${m}_holiday`]),
   ];
   // The real config: what is kept is what the writer reads.
   const writer = () => {
     const c = roomCtx([]);
-    return roomAutomation(c.prefix, c.zones[0]!, c.seasons, 'eco', 'input_boolean.off_peak_day');
+    return roomAutomation(c.prefix, c.zones[0]!, 'eco', 'input_boolean.off_peak_day');
   };
   for (const [how, edit, failDelete] of [['the delete fails', false, true], ['it was customized', true, false], ['', false, false]] as const) {
     const name = how ? `keeps the room helpers when ${how}` : 'deletes the room helpers once the room automation is gone';

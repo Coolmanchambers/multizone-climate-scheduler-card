@@ -2,7 +2,7 @@
 // Runs in the browser with the user's session - same websocket commands the
 // core helpers UI uses. NEVER writes.
 import type { HassLike } from './ha-types';
-import { parseEntityId, type ZoneClass, type GlobalClass } from './lib/naming';
+import { parseEntityId, MODE_KEYS, type ZoneClass, type GlobalClass } from './lib/naming';
 import { parseSignature, contentHash } from './lib/automation-payloads';
 import type { ExistingObject, ObjectKind } from './lib/provisioning';
 import { MZCS_LABEL } from './lib/provisioning';
@@ -156,7 +156,7 @@ interface EngineMemory {
   read: boolean;
   /** zone slugs of its per-zone for_each rows */
   zones: string[];
-  /** every `schedule.<prefix>_<zone>_<season>` its state trigger watches */
+  /** every `schedule.<prefix>_<zone>_<season or mode>` its state trigger watches */
   schedules: Set<string>;
 }
 
@@ -167,6 +167,8 @@ async function previouslyProvisioned(hass: HassLike, prefix: string): Promise<En
     const cfg = await hass.callApi('GET', `config/automation/config/${prefix}_mzcs_engine`);
     const zones = new Set<string>();
     const seasonKeys = new Set<string>();
+    // Contract v2: each row names the modes its zone is scheduled in.
+    const own = new Set<string>();
     const watched = new Set<string>();
     const visit = (n: unknown): void => {
       if (Array.isArray(n)) {
@@ -179,11 +181,21 @@ async function previouslyProvisioned(hass: HassLike, prefix: string): Promise<En
         if (rep && Array.isArray(rep.for_each)) {
           for (const row of rep.for_each) {
             const z = (row as Record<string, unknown> | null)?.zone;
-            if (typeof z === 'string' && /^[a-z0-9_]+$/.test(z)) zones.add(z);
+            if (typeof z !== 'string' || !/^[a-z0-9_]+$/.test(z)) continue;
+            zones.add(z);
+            const modes = (row as Record<string, unknown>).modes;
+            if (Array.isArray(modes)) {
+              for (const m of modes) {
+                // Only the generator's own keys: a hand-edited row must not make another instance's schedule claimable.
+                if (!(MODE_KEYS as readonly unknown[]).includes(m)) continue;
+                own.add(`schedule.${prefix}_${z}_${m}`);
+                own.add(`schedule.${prefix}_${z}_${m}_holiday`);
+              }
+            }
           }
         }
-        // The engine's season name->key map (`{'Summer': 'summer', ...}.get(`):
-        // the generator always single-quotes the KEY side.
+        // A beta.6 or older engine's season name->key map (`{'Summer':
+        // 'summer', ...}.get(`): the generator always single-quotes the KEY side.
         const season = (o.variables as Record<string, unknown> | undefined)?.season;
         if (typeof season === 'string' && season.includes('.get(')) {
           for (const m of season.matchAll(/: '([a-z0-9_]+)'/g)) seasonKeys.add(m[1]!);
@@ -197,12 +209,11 @@ async function previouslyProvisioned(hass: HassLike, prefix: string): Promise<En
       }
     };
     visit(cfg);
-    // Only the engine's OWN zone x season schedules - the exact ids the
+    // Only the engine's OWN zone x season (or x mode) schedules - the exact ids the
     // generator emits - so a hand-edited trigger that watches some other
     // instance's schedule cannot make it claimable (0.7.7 refutation LOW-2),
     // and `<prefix>_<zone>_` as a mere string prefix cannot either
     // (`climate_house_` also prefixes `climate_house_upstairs_summer`).
-    const own = new Set<string>();
     for (const z of zones) {
       for (const k of seasonKeys) {
         own.add(`schedule.${prefix}_${z}_${k}`);

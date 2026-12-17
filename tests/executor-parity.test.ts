@@ -46,11 +46,11 @@ function executorPayload(uid: string, input: ProvisionInput): Record<string, unk
   const fanGuard = input.features.fan_guard;
   const offPeakEntity = resolveOffPeak(input.features)?.entity ?? null;
   if (uid === `${p}_mzcs_engine`)
-    return engineAutomation(p, zones, seasons, ecoPreset, offPeakEntity, input.features.steering);
+    return engineAutomation(p, zones, ecoPreset, offPeakEntity, input.features.steering);
   const roomMatch = uid.match(new RegExp(`^${p}_mzcs_room_(.+)$`));
   if (roomMatch) {
     const zone = zones.find((z) => z.slug === roomMatch[1]);
-    return zone?.rooms?.length ? roomAutomation(p, zone, seasons, ecoPreset, offPeakEntity, input.units) : null;
+    return zone?.rooms?.length ? roomAutomation(p, zone, ecoPreset, offPeakEntity, input.units) : null;
   }
   if (uid === `${p}_mzcs_watchdog`) return watchdogAutomation(p);
   if (uid === `${p}_mzcs_runtime_learning`) return learningAutomation(p, zones, input.units);
@@ -175,7 +175,7 @@ describe('the executor mapping above still mirrors its source', () => {
   );
 
   it('passes the eco preset to the engine generator', () => {
-    expect(body).toMatch(/engineAutomation\(\s*p,\s*ctx\.zones,\s*ctx\.seasons,/);
+    expect(body).toMatch(/engineAutomation\(\s*p,\s*ctx\.zones,\s*ctx\.ecoPreset\b/);
     expect(body).toContain('ctx.ecoPreset');
   });
 
@@ -188,7 +188,7 @@ describe('the executor mapping above still mirrors its source', () => {
 
   it('passes the steering flag to the engine and maps the room uid', () => {
     expect(body).toContain('ctx.steering');
-    expect(body).toMatch(/roomAutomation\(\s*p,\s*zone,\s*ctx\.seasons,/);
+    expect(body).toMatch(/roomAutomation\(\s*p,\s*zone,\s*ctx\.ecoPreset\b/);
   });
 
   it('passes the off-peak entity to the room generator too (item 63)', () => {

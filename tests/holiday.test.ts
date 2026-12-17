@@ -59,9 +59,9 @@ const EXPECTED_RESOLVE = {
   variables: {
     op_day:
       "{{ is_state('binary_sensor.off_peak_today', 'on') and ((states('input_text.climate_off_peak_paused_on') | as_datetime) is none or (states('input_text.climate_off_peak_paused_on') | as_datetime | as_local).date() != now().date()) }}",
-    hol_id: "{{ 'schedule.climate_' ~ repeat.item.zone ~ '_' ~ season ~ '_holiday' }}",
+    hol_id: "{{ 'schedule.climate_' ~ repeat.item.zone ~ '_' ~ sm ~ '_holiday' }}",
     hol: "{{ op_day and states(repeat.item.holiday_source) not in ['Weekday rows', 'unknown', 'unavailable'] and state_attr(hol_id, 'block') is not none }}",
-    sched: "{{ hol_id if hol else 'schedule.climate_' ~ repeat.item.zone ~ '_' ~ season }}",
+    sched: "{{ hol_id if hol else 'schedule.climate_' ~ repeat.item.zone ~ '_' ~ sm }}",
   },
 };
 
@@ -214,13 +214,15 @@ describe('item 63: the pure derivation', () => {
 });
 
 describe('item 63: the engine resolves the schedule per zone on off-peak installs ONLY', () => {
-  it('without off-peak there is no resolution step, no holiday_source row, and the block read is the legacy inline id', () => {
+  it('without off-peak there is no resolution step, no holiday_source row, and the block read is the inline live-mode id', () => {
     const eng = allPayloads(canonicalInput())['climate_mzcs_engine'] as Node;
     expect(zoneSeq(eng).find((s) => s.alias === RESOLVE_ALIAS)).toBeUndefined();
     const rows = (walk(eng).find((n) => n.repeat)!.repeat as Node).for_each as Node[];
     for (const row of rows) expect(row).not.toHaveProperty('holiday_source');
     const read = zoneSeq(eng).find((s) => String(s.alias).startsWith("Read this zone's active block")) as Node;
-    expect((read.variables as Node).blk).toBe("{{ state_attr('schedule.climate_' ~ repeat.item.zone ~ '_' ~ season, 'block') }}");
+    expect((read.variables as Node).blk).toBe(
+      "{{ state_attr('schedule.climate_' ~ repeat.item.zone ~ '_' ~ sm, 'block') if sm != '' and state_attr('schedule.climate_' ~ repeat.item.zone ~ '_' ~ sm, 'mode') != 'off' else none }}",
+    );
     expect(JSON.stringify(eng)).not.toContain('_holiday');
   });
 
@@ -229,11 +231,12 @@ describe('item 63: the engine resolves the schedule per zone on off-peak install
     const seq = zoneSeq(eng);
     const resolveAt = seq.findIndex((s) => s.alias === RESOLVE_ALIAS);
     const readAt = seq.findIndex((s) => String(s.alias).startsWith("Read this zone's active block"));
-    expect(resolveAt).toBe(0);
-    expect(readAt).toBe(1);
+    // The live-mode step comes first: the resolution step reads `sm`.
+    expect(resolveAt).toBe(1);
+    expect(readAt).toBe(2);
     expect(seq[resolveAt]).toEqual(EXPECTED_RESOLVE);
     expect((seq[readAt]!.variables as Node)).toEqual({
-      blk: "{{ state_attr(sched, 'block') }}",
+      blk: "{{ state_attr(sched, 'block') if sm != '' and state_attr(sched, 'mode') != 'off' else none }}",
       blk_mode: "{{ state_attr(sched, 'mode') }}",
       blk_cool: "{{ state_attr(sched, 'cool_temp') }}",
       blk_heat: "{{ state_attr(sched, 'heat_temp') }}",
@@ -256,23 +259,13 @@ describe('item 63: the engine resolves the schedule per zone on off-peak install
     expect(JSON.stringify(eng)).not.toContain('adj');
   });
 
-  it('holiday schedule transitions fire the engine: the schedule trigger lists the twins after the season schedules', () => {
+  it('holiday schedule transitions fire the engine: the schedule trigger lists the twins after the mode schedules', () => {
     const eng = allPayloads(canonicalInput(OFF_PEAK))['climate_mzcs_engine'] as Node;
     const trig = (eng.triggers as Node[]).find((t) => t.alias === 'Any zone schedule changed') as Node;
-    expect(trig.entity_id).toEqual([
-      'schedule.climate_zone_one_summer',
-      'schedule.climate_zone_one_winter',
-      'schedule.climate_zone_two_summer',
-      'schedule.climate_zone_two_winter',
-      'schedule.climate_zone_three_summer',
-      'schedule.climate_zone_three_winter',
-      'schedule.climate_zone_one_summer_holiday',
-      'schedule.climate_zone_one_winter_holiday',
-      'schedule.climate_zone_two_summer_holiday',
-      'schedule.climate_zone_two_winter_holiday',
-      'schedule.climate_zone_three_summer_holiday',
-      'schedule.climate_zone_three_winter_holiday',
-    ]);
+    const ids = ['zone_one', 'zone_two', 'zone_three'].flatMap((z) =>
+      ['heat', 'cool', 'heat_cool'].map((m) => `schedule.climate_${z}_${m}`),
+    );
+    expect(trig.entity_id).toEqual([...ids, ...ids.map((id) => `${id}_holiday`)]);
   });
 
   it('the skip gate and the marker are the DEFAULT strings on an off-peak install (no hold term, no |op part, 0.7.12)', () => {
@@ -283,7 +276,7 @@ describe('item 63: the engine resolves the schedule per zone on off-peak install
     );
     const step = zoneSeq(eng).find((s) => String(s.alias) === 'Compute the applied-block marker') as Node;
     expect((step.variables as Node).mark).toBe(
-      "{{ season ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat }}",
+      "{{ sm ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat }}",
     );
   });
 
@@ -291,7 +284,7 @@ describe('item 63: the engine resolves the schedule per zone on off-peak install
     expect(holidayResolutionStep('climate', 'binary_sensor.off_peak_today', 'input_text.climate_off_peak_paused_on')).toEqual(
       EXPECTED_RESOLVE,
     );
-    const p = engineAutomation('climate', ZONES, SEASONS, 'eco', "binary_sensor.off'peak");
+    const p = engineAutomation('climate', ZONES, 'eco', "binary_sensor.off'peak");
     const resolve = zoneSeq(p).find((s) => s.alias === RESOLVE_ALIAS) as Node;
     expect(String((resolve.variables as Node).op_day)).toContain("is_state('binary_sensor.offpeak', 'on')");
   });
@@ -307,11 +300,11 @@ describe('item 63: room control reads the SAME resolved schedule', () => {
     expect(JSON.stringify(st)).not.toContain('holiday');
   });
 
-  it('with off-peak it resolves first and reads the block from `sched`', () => {
+  it('with off-peak it resolves right after the live mode and reads the block from `sched`', () => {
     const st = allPayloads(canonicalInput(both))[ROOM] as Node;
     const rep = walk(st).find((n) => n.repeat) as Node;
     const seq = (rep.repeat as Node).sequence as Node[];
-    expect(seq[0]).toEqual(EXPECTED_RESOLVE);
+    expect(seq[1]).toEqual(EXPECTED_RESOLVE);
     const read = seq.find((s) => s.alias === "Read this zone's active block") as Node;
     expect((read.variables as Node).blk_mode).toBe("{{ state_attr(sched, 'mode') }}");
     expect((read.variables as Node).blk_cool).toBe("{{ state_attr(sched, 'cool_temp') }}");

@@ -548,7 +548,6 @@ function automationPayload(uid: string, ctx: ExecContext): Record<string, unknow
     return engineAutomation(
       p,
       ctx.zones,
-      ctx.seasons,
       ctx.ecoPreset === undefined ? 'eco' : ctx.ecoPreset,
       ctx.offPeakEntity ?? null,
       ctx.steering ?? false,
@@ -560,7 +559,6 @@ function automationPayload(uid: string, ctx: ExecContext): Record<string, unknow
       ? roomAutomation(
           p,
           zone,
-          ctx.seasons,
           ctx.ecoPreset === undefined ? 'eco' : ctx.ecoPreset,
           ctx.offPeakEntity ?? null,
           ctx.units ?? 'F',

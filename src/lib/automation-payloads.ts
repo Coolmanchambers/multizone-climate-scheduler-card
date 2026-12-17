@@ -9,6 +9,7 @@ import {
   globalEntityId,
   automationUniqueId,
   automationAlias,
+  zoneModes,
 } from './naming';
 import { ROOM_OFFLINE, ROOM_PACE_S, ROOM_RETRIES, roomLimits } from './room-control';
 import type { ProvisionZone, ProvisionSeason } from './provisioning';
@@ -105,7 +106,6 @@ function signed(config: Record<string, unknown>): Record<string, unknown> {
 export function automationSignatures(
   prefix: string,
   zones: ZoneRef[],
-  seasons: ProvisionSeason[],
   fanGuard?: string,
   ecoPreset: string | null = 'eco',
   offPeakEntity: string | null = null,
@@ -118,7 +118,7 @@ export function automationSignatures(
   const sigOf = (p: Record<string, unknown>): string => parseSignature(p.description)!;
   const out: Record<string, string> = {
     [automationUniqueId(prefix, 'engine')]: sigOf(
-      engineAutomation(prefix, zones, seasons, ecoPreset, offPeakEntity, steering),
+      engineAutomation(prefix, zones, ecoPreset, offPeakEntity, steering),
     ),
     [automationUniqueId(prefix, 'watchdog')]: sigOf(watchdogAutomation(prefix)),
     [automationUniqueId(prefix, 'runtime_learning')]: sigOf(learningAutomation(prefix, zones, units)),
@@ -129,7 +129,7 @@ export function automationSignatures(
   if (steering) {
     for (const z of zones.filter((z) => z.rooms?.length)) {
       out[automationUniqueId(prefix, `room_${z.slug}`)] = sigOf(
-        roomAutomation(prefix, z, seasons, ecoPreset, offPeakEntity, units),
+        roomAutomation(prefix, z, ecoPreset, offPeakEntity, units),
       );
     }
   }
@@ -140,49 +140,62 @@ export function automationSignatures(
 }
 
 /**
- * Seam 1 - the applied-setpoint step. Any feature that adjusts what the
- * engine writes plugs in HERE, never as its own template branch: one place
- * computes the applied values, so two features can never fight over the same
- * setpoint. Nothing adjusts today: the off-peak comfort OFFSET was retired in
- * 0.7.12 (maintainer, 2026-09-07: the holiday source picks WHICH rows run on
- * an off-peak day, and they run as written - no offset on top, for any
- * choice). The seam stays because it is where such a feature would go.
- *
- * Every expression is the legacy `blk_*` string VERBATIM on every install -
- * the default engine output must stay byte-identical (pinned by the
- * golden/signature tests).
+ * Which schedule a zone follows and what the marker records. Contract v2
+ * (per-mode schedules): the thermostat's LIVE mode names the schedule
+ * (`schedule.<prefix>_<zone>_<mode>`); the engine and the room automations
+ * never write the mode (M1). Off-peak installs add the holiday resolution
+ * step before the block read (item 63).
  */
-interface AdjustmentSeam {
+interface ScheduleSeam {
   /** Item 63: the schedule-resolution step BEFORE the block read (off-peak
-   * only) and the schedule expression the block read uses; null / the legacy
-   * inline id otherwise. */
+   * only); null otherwise. */
   resolve: Record<string, unknown> | null;
+  /** The schedule id expression the block read uses. */
   schedExpr: string;
-  /** Extra variables step after the block read; null = nothing emitted. */
-  step: Record<string, unknown> | null;
-  /** heat_cool branch: cool / heat values. */
-  coolExpr: string;
-  heatExpr: string;
-  /** Single-target branch temperature. */
-  singleExpr: string;
-  /** What the skip gate compares and the record step writes. */
-  markerExpr: string;
 }
 
 /**
- * The marker's content expression, the same on every install. Every field
- * that changes what the engine WRITES is in it, so a block whose content
- * changed re-applies at the next trigger while a manual thermostat change
- * (which touches none of these) still holds until the next block. Off-peak
- * installs carried an `|op<adj>` suffix until 0.7.12; a holiday block differs
- * by content, so nothing is lost without it.
+ * The marker's content expression. `sm` is the live mode the schedule was
+ * picked by, so a mode change is a new block (and ends a hold), and a block
+ * whose content changed re-applies at the next trigger while a manual
+ * thermostat change (which touches none of these) still holds until the next
+ * block.
  */
-const MARKER_BASE = "season ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat";
+const MARKER_BASE = "sm ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat";
 const MARKER_BASE_EXPR = `{{ ${MARKER_BASE} }}`;
 
-/** The season schedule id for the zone in the current repeat row - the
- * historical inline expression, shared by every reader so it cannot drift. */
-const SEASON_SCHED = (prefix: string): string => `'schedule.${prefix}_' ~ repeat.item.zone ~ '_' ~ season`;
+/** The live-mode schedule id for the zone in the current repeat row, shared by
+ * every reader so it cannot drift. */
+const MODE_SCHED = (prefix: string): string => `'schedule.${prefix}_' ~ repeat.item.zone ~ '_' ~ sm`;
+
+/**
+ * The live mode, when the zone has a schedule for it; '' otherwise (off, auto,
+ * dry, fan only, unavailable), which reads as no block, so nothing is written.
+ */
+const LIVE_MODE_STEP = {
+  alias: "Which schedule the thermostat's mode follows",
+  variables: { sm: "{{ states(repeat.item.climate) if states(repeat.item.climate) in repeat.item.modes else '' }}" },
+};
+
+/**
+ * The block read, shared by the engine and the room automations. No live-mode
+ * schedule, or an `off` row (Nest schedules never switch off; decided
+ * 2026-12-12), reads as no block.
+ */
+function blockReadStep(sched: string, withNext = false): Record<string, unknown> {
+  return {
+    alias: "Read this zone's active block",
+    variables: {
+      blk: `{{ state_attr(${sched}, 'block') if sm != '' and state_attr(${sched}, 'mode') != 'off' else none }}`,
+      blk_mode: `{{ state_attr(${sched}, 'mode') }}`,
+      blk_cool: `{{ state_attr(${sched}, 'cool_temp') }}`,
+      blk_heat: `{{ state_attr(${sched}, 'heat_temp') }}`,
+      ...(withNext
+        ? { blk_next: `{{ (as_timestamp(state_attr(${sched}, 'next_event')) | int) if state_attr(${sched}, 'next_event') is not none else 0 }}` }
+        : {}),
+    },
+  };
+}
 
 /** Cleaned entity id for a Jinja string literal (same rule as the eco preset). */
 function cleanEntity(id: string | null): string {
@@ -191,12 +204,12 @@ function cleanEntity(id: string | null): string {
 
 /**
  * Item 63 - which schedule a zone follows TODAY, resolved per repeat row.
- * Shared VERBATIM by the engine and the steering automation so the two can
- * never disagree about which block is in force.
+ * Shared VERBATIM by the engine and the room automations so they can never
+ * disagree about which block is in force.
  *
  *   op_day  - the off-peak day entity is on and today is not paused (the
  *             same expression the offset used to gate on);
- *   hol_id  - the zone x season holiday schedule id;
+ *   hol_id  - the holiday twin of the zone's live-mode schedule;
  *   hol     - op_day AND the zone's holiday-source select is anything but the
  *             default "Weekday rows" (unknown/unavailable read as default)
  *             AND the holiday schedule has a CURRENT block - an empty Custom
@@ -206,62 +219,29 @@ function cleanEntity(id: string | null): string {
  * Whatever `sched` resolves to runs AS WRITTEN (maintainer decision
  * 2026-09-07, completed in 0.7.12 when the comfort offset was retired): a
  * zone on the default keeps its normal rows, any other choice runs the
- * holiday twin, and nothing is shifted on top. The strings here are shared
- * with the steering automation and pinned - the retirement changed none of
- * them, so steering signatures did not move.
+ * holiday twin, and nothing is shifted on top.
  */
 export function holidayResolutionStep(prefix: string, entity: string, pausedHelper: string): Record<string, unknown> {
   return {
     alias: "Resolve today's schedule (off-peak holiday source)",
     variables: {
       op_day: `{{ is_state('${entity}', 'on') and ((states('${pausedHelper}') | as_datetime) is none or (states('${pausedHelper}') | as_datetime | as_local).date() != now().date()) }}`,
-      hol_id: `{{ ${SEASON_SCHED(prefix)} ~ '_holiday' }}`,
+      hol_id: `{{ ${MODE_SCHED(prefix)} ~ '_holiday' }}`,
       hol: "{{ op_day and states(repeat.item.holiday_source) not in ['Weekday rows', 'unknown', 'unavailable'] and state_attr(hol_id, 'block') is not none }}",
-      sched: `{{ hol_id if hol else ${SEASON_SCHED(prefix)} }}`,
+      sched: `{{ hol_id if hol else ${MODE_SCHED(prefix)} }}`,
     },
   };
 }
 
-function adjustmentSeam(prefix: string, offPeakEntity: string | null): AdjustmentSeam {
-  // The applied-block marker is COMPOSED (0.7.7, review finding found by three
-  // independent lenses): season, block name, mode and both setpoints. It used
-  // to be the block NAME alone, so anything that changed the block's content
-  // without changing its name was never applied: a season switch whose
-  // current block shared a name with the old season's (every seeded install -
-  // both seeds are 'Day'), a weekday/weekend clone edited on one side only
-  // ('Sleep' -> 'Sleep' at Saturday 00:00), consecutive same-named blocks.
-  // Consequence for existing installs: their stored markers are the old form,
-  // so every ENABLED zone re-asserts its current block once after the upgrade.
-  const legacy: AdjustmentSeam = {
-    resolve: null,
-    schedExpr: SEASON_SCHED(prefix),
-    step: {
-      alias: 'Compute the applied-block marker',
-      variables: { mark: MARKER_BASE_EXPR },
-    },
-    coolExpr: '{{ blk_cool }}',
-    heatExpr: '{{ blk_heat }}',
-    // Item 51: a HEAT block with both temperatures (a heat_cool row edited to
-    // heat, a hand-written schedule) used to send its cool_temp.
-    singleExpr: '{{ blk_heat if blk_mode == \'heat\' else (blk_cool if blk_cool is not none else blk_heat) }}',
-    markerExpr: 'mark',
-  };
+function scheduleSeam(prefix: string, offPeakEntity: string | null): ScheduleSeam {
   // Same quote-stripping the eco preset gets: a stray apostrophe in a
   // hand-edited entity id would terminate the Jinja string literal.
   const entity = cleanEntity(offPeakEntity);
-  if (!entity) return legacy;
-  const pausedHelper = globalEntityId('off_peak_paused_on', prefix);
-  // Off-peak installs differ from the legacy seam ONLY in resolving which
-  // schedule the block read uses (item 63). The setpoints, the marker and the
-  // record step are the legacy strings: the comfort offset that used to be
-  // applied here (`adj` / `hc_adj` / `app_*`, marker suffix `|op<adj>`) was
-  // retired in 0.7.12. The day entity and the pause helper still gate the
-  // holiday resolution; a missing/unavailable entity reads as a normal day.
+  if (!entity) return { resolve: null, schedExpr: MODE_SCHED(prefix) };
   // The pause helper holds an ISO INSTANT written by the card; the engine
   // derives "paused today" in ITS OWN local day (QA findings C4/E-L4).
   return {
-    ...legacy,
-    resolve: holidayResolutionStep(prefix, entity, pausedHelper),
+    resolve: holidayResolutionStep(prefix, entity, globalEntityId('off_peak_paused_on', prefix)),
     schedExpr: 'sched',
   };
 }
@@ -287,14 +267,10 @@ function skipGateTemplate(markerExpr: string, presetClause: string, extraTerms: 
 export function engineAutomation(
   prefix: string,
   zones: ZoneRef[],
-  seasons: ProvisionSeason[],
   ecoPreset: string | null = 'eco',
   offPeakEntity: string | null = null,
   steering = false,
 ): Record<string, unknown> {
-  // For the default 'eco' every string below is byte-identical to the
-  // original generator, so existing installs keep their signature and plan
-  // NO engine update. Only a changed setting regenerates.
   const preset = ecoPreset === null ? null : ecoPreset.replace(/['"\\]/g, '').trim() || 'eco';
   const standDown =
     preset === null
@@ -309,26 +285,17 @@ export function engineAutomation(
         ? 'Skip when zone disabled, already applied, Eco active, or no block data'
         : 'Skip when zone disabled, already applied, standby preset active, or no block data';
   const presetClause = preset === null ? '' : ` and state_attr(repeat.item.climate, 'preset_mode') != '${preset}'`;
-  const seam = adjustmentSeam(prefix, offPeakEntity);
-  const schedules = zones.flatMap((z) => seasons.map((s) => zoneScheduleId(prefix, z.slug, s.key)));
+  const seam = scheduleSeam(prefix, offPeakEntity);
+  const schedules = zones.flatMap((z) => zoneModes(z).map((m) => zoneScheduleId(prefix, z.slug, m)));
   // Item 63: the holiday twins fire the engine too (a holiday block
   // transition must not wait for the 15-minute tick). Off-peak installs only.
   const holidaySchedules = seam.resolve
-    ? zones.flatMap((z) => seasons.map((s) => zoneHolidayScheduleId(prefix, z.slug, s.key)))
+    ? zones.flatMap((z) => zoneModes(z).map((m) => zoneHolidayScheduleId(prefix, z.slug, m)))
     : [];
   const enables = zones.map((z) => zoneEntityId('zone_enabled', prefix, z.slug));
-  // Season keys are STABLE while display names can be renamed - resolve the
-  // schedule key through an explicit name->key map, falling back to lowercase
-  // for pre-rename installs where key == lower(name).
-  const seasonMap = seasonMapExpr(seasons);
-  // The legacy sentence has been emitted on EVERY install since 0.7.5 and is
-  // part of the pinned default description, so installs WITHOUT off-peak keep
-  // it verbatim (it describes nothing they have; retire it at the next
-  // intentional default move, never on its own). Off-peak installs, whose
-  // signature moves in 0.7.12 anyway, get the sentence that is true.
   const offPeakSentence = seam.resolve
-    ? ' On off-peak days (per the configured entity) each zone follows the rows its holiday-source select names, as written: "Weekday rows" keeps its normal rows, any other choice runs its holiday schedule. Nothing is offset.'
-    : ' On off-peak days (per the configured entity) applied setpoints shift toward comfort by the off-peak offset helper.';
+    ? ' On off-peak days (per the configured entity) each zone follows the rows its holiday-source select names, as written: "Weekday rows" keeps its normal rows, any other choice runs its holiday schedule.'
+    : '';
   // Zones with room sensors have their own writer (roomAutomation); two
   // controllers on one thermostat would fight.
   const owned = steering ? zones.filter((z) => !z.rooms?.length) : zones;
@@ -337,27 +304,35 @@ export function engineAutomation(
   // Item 44: only installs that configure a guard say so (and gain the term).
   const anyGuard = owned.some((z) => z.guard);
   const guardSentence = anyGuard ? ' A zone stands down while its guard entity is on.' : '';
+  const single = (mode: 'heat' | 'cool', temp: string): Record<string, unknown> => ({
+    conditions: [{ condition: 'template', value_template: `{{ sm == '${mode}' and ${temp} is not none }}` }],
+    sequence: [
+      {
+        alias: `Apply the ${mode} target (temperature only)`,
+        action: 'climate.set_temperature',
+        target: { entity_id: '{{ repeat.item.climate }}' },
+        data: { temperature: `{{ ${temp} }}` },
+      },
+    ],
+  });
   return signed({
     id: automationUniqueId(prefix, 'engine'),
     alias: automationAlias(prefix, 'engine'),
-    description: `${MANAGED} Applies the active season's schedule block to each ENABLED zone at block transitions. Per-zone applied-block markers mean manual changes and external raises HOLD until the next block; the 15-minute tick only recovers missed transitions.${standDown} heat_cool blocks apply dual setpoints.${offPeakSentence}${steeringSentence}${guardSentence}`,
+    description: `${MANAGED} Applies each ENABLED zone's schedule for the mode its thermostat is in (heat, cool or heat_cool) at block transitions and mode changes. It never changes the mode: another mode, or off, writes nothing. Per-zone applied-block markers mean manual changes and external raises HOLD until the next block; the 15-minute tick only recovers missed transitions.${standDown}${offPeakSentence}${steeringSentence}${guardSentence}`,
     mode: 'queued',
     max: 5,
     triggers: [
       { trigger: 'state', entity_id: [...schedules, ...holidaySchedules], alias: 'Any zone schedule changed' },
+      // `to: null`: the mode (the climate state) changed, not an attribute.
+      ...(owned.length
+        ? [{ trigger: 'state', entity_id: owned.map((z) => z.climate), to: null, alias: 'A thermostat changed mode' }]
+        : []),
       { trigger: 'homeassistant', event: 'start', alias: 'HA started' },
       { trigger: 'time_pattern', minutes: '/15', alias: 'Safety tick' },
-      { trigger: 'state', entity_id: globalEntityId('season_select', prefix), alias: 'Season changed' },
       { trigger: 'state', entity_id: enables, to: 'on', alias: 'Zone re-enabled' },
     ],
     conditions: [],
     actions: [
-      {
-        alias: 'Resolve the active season key',
-        variables: {
-          season: `{{ ${seasonMap}.get(states('${globalEntityId('season_select', prefix)}'), states('${globalEntityId('season_select', prefix)}') | lower) }}`,
-        },
-      },
       {
         alias: 'Apply per zone',
         repeat: {
@@ -366,121 +341,53 @@ export function engineAutomation(
             climate: z.climate,
             marker: zoneEntityId('applied_block_marker', prefix, z.slug),
             enabled: zoneEntityId('zone_enabled', prefix, z.slug),
+            modes: zoneModes(z),
             ...(seam.resolve ? { holiday_source: zoneEntityId('holiday_source', prefix, z.slug) } : {}),
             ...(z.guard ? { guard: z.guard } : {}),
           })),
           sequence: [
+            LIVE_MODE_STEP,
             ...(seam.resolve ? [seam.resolve] : []),
-            {
-              alias: "Read this zone's active block",
-              variables: {
-                blk: `{{ state_attr(${seam.schedExpr}, 'block') }}`,
-                blk_mode: `{{ state_attr(${seam.schedExpr}, 'mode') }}`,
-                blk_cool: `{{ state_attr(${seam.schedExpr}, 'cool_temp') }}`,
-                blk_heat: `{{ state_attr(${seam.schedExpr}, 'heat_temp') }}`,
-              },
-            },
-            ...(seam.step ? [seam.step] : []),
+            blockReadStep(seam.schedExpr),
+            { alias: 'Compute the applied-block marker', variables: { mark: MARKER_BASE_EXPR } },
             {
               alias: skipAlias,
               condition: 'template',
               value_template: skipGateTemplate(
-                seam.markerExpr,
+                'mark',
                 presetClause,
-                [
-                  // Item 65's hold term ("a hand OFF survives a marker change
-                  // in the |op part only") left with the |op part in 0.7.12:
-                  // the marker is now pure block content on every install, so
-                  // the `mark != states(marker)` term above already holds a
-                  // hand OFF until the block itself changes.
-                  // Item 44: a configured guard entity holds the zone while it
-                  // is on. Rows without a guard have no key, so the term is
-                  // vacuously true for them; emitted only when some zone has
-                  // one, so every other install's gate is byte-identical.
-                  ...(anyGuard ? ["not (repeat.item.guard is defined and is_state(repeat.item.guard, 'on'))"] : []),
-                ],
+                // Item 44: a configured guard entity holds the zone while it
+                // is on. Rows without a guard have no key, so the term is
+                // vacuously true for them; emitted only when some zone has one.
+                anyGuard ? ["not (repeat.item.guard is defined and is_state(repeat.item.guard, 'on'))"] : [],
               ),
             },
             {
-              alias: 'Apply the block (dual range, off, or single target)',
+              // The mode is never written (M1). Each branch sends only the
+              // temperatures the live mode uses: item 62 found a combined
+              // mode + temperature call made a mini-split restore its
+              // remembered setpoint.
+              alias: "Apply the block's temperatures for the live mode",
               // One zone's service failure must not starve the zones after it
               // in the loop; the marker below still records the attempt so the
               // engine does not retry-spam every trigger.
               continue_on_error: true,
               choose: [
                 {
-                  conditions: [{ condition: 'template', value_template: "{{ blk_mode == 'heat_cool' }}" }],
-                  sequence: [
-                    {
-                      alias: 'Apply heat_cool range',
-                      action: 'climate.set_temperature',
-                      target: { entity_id: '{{ repeat.item.climate }}' },
-                      data: { target_temp_high: seam.coolExpr, target_temp_low: seam.heatExpr, hvac_mode: 'heat_cool' },
-                    },
-                  ],
-                },
-                {
-                  conditions: [{ condition: 'template', value_template: "{{ blk_mode == 'off' }}" }],
-                  sequence: [
-                    {
-                      alias: 'Turn the zone off',
-                      action: 'climate.set_hvac_mode',
-                      target: { entity_id: '{{ repeat.item.climate }}' },
-                      data: { hvac_mode: 'off' },
-                    },
-                  ],
-                },
-                {
                   conditions: [
-                    {
-                      condition: 'template',
-                      value_template: '{{ blk_cool is not none or blk_heat is not none }}',
-                    },
+                    { condition: 'template', value_template: "{{ sm == 'heat_cool' and blk_cool is not none and blk_heat is not none }}" },
                   ],
                   sequence: [
                     {
-                      // Item 62 (live 2026-09-07): a single call carrying BOTH
-                      // hvac_mode and temperature made a SmartThings/Samsung
-                      // mini-split restore the mode's remembered setpoint over
-                      // the temperature it had just accepted (78 landed, 80
-                      // snapped back 0.65 s later); a temperature-only call
-                      // stuck. So the mode is set FIRST, only when the
-                      // thermostat is not already in it, and the temperature
-                      // goes in its own call afterwards - after the
-                      // thermostat reports the mode, or 15 s, whichever comes
-                      // first (cloud round trips measured at ~2 s). A block
-                      // without a mode (native-editor rows) skips the mode
-                      // step instead of sending "None".
-                      alias: 'Set the mode first when the thermostat is not already in it',
-                      if: [
-                        {
-                          condition: 'template',
-                          value_template: '{{ blk_mode is not none and not is_state(repeat.item.climate, blk_mode) }}',
-                        },
-                      ],
-                      then: [
-                        {
-                          alias: 'Switch the mode',
-                          action: 'climate.set_hvac_mode',
-                          target: { entity_id: '{{ repeat.item.climate }}' },
-                          data: { hvac_mode: '{{ blk_mode }}' },
-                        },
-                        {
-                          alias: 'Wait for the thermostat to report the new mode',
-                          wait_template: '{{ is_state(repeat.item.climate, blk_mode) }}',
-                          timeout: '00:00:15',
-                          continue_on_timeout: true,
-                        },
-                      ],
-                    },
-                    {
-                      alias: 'Apply single target (temperature only)',
+                      alias: 'Apply the heat_cool range',
                       action: 'climate.set_temperature',
                       target: { entity_id: '{{ repeat.item.climate }}' },
-                      data: { temperature: seam.singleExpr },
+                      data: { target_temp_high: '{{ blk_cool }}', target_temp_low: '{{ blk_heat }}' },
                     },
                   ],
                 },
+                single('heat', 'blk_heat'),
+                single('cool', 'blk_cool'),
               ],
               default: [],
             },
@@ -488,7 +395,7 @@ export function engineAutomation(
               alias: 'Record the applied block',
               action: 'input_text.set_value',
               target: { entity_id: '{{ repeat.item.marker }}' },
-              data: { value: `{{ ${seam.markerExpr} }}` },
+              data: { value: '{{ mark }}' },
             },
           ],
         },
@@ -675,7 +582,6 @@ const jsonRead = (expr: string): string =>
 export function roomAutomation(
   prefix: string,
   zone: ZoneRef,
-  seasons: ProvisionSeason[],
   ecoPreset: string | null = 'eco',
   offPeakEntity: string | null = null,
   units: TemperatureUnits = 'F',
@@ -683,10 +589,9 @@ export function roomAutomation(
   const preset = ecoPreset === null ? null : ecoPreset.replace(/['"\\]/g, '').trim() || 'eco';
   const lim = roomLimits(units);
   const rooms = zone.rooms ?? [];
-  const seam = adjustmentSeam(prefix, offPeakEntity);
-  const sched = seam.schedExpr;
+  const seam = scheduleSeam(prefix, offPeakEntity);
+  const modes = zoneModes(zone);
   const id = (cls: Parameters<typeof zoneEntityId>[0]): string => zoneEntityId(cls, prefix, zone.slug);
-  const sel = globalEntityId('season_select', prefix);
   const row = {
     zone: zone.slug,
     climate: zone.climate,
@@ -699,6 +604,7 @@ export function roomAutomation(
     rooms: rooms.map((r) => r.entity),
     names: rooms.map((r) => r.label),
     seens: Object.fromEntries(rooms.filter((r) => r.seen).map((r) => [r.entity, r.seen!])),
+    modes,
     ...(seam.resolve ? { holiday_source: id('holiday_source') } : {}),
     ...(zone.guard ? { guard: zone.guard } : {}),
   };
@@ -736,9 +642,8 @@ export function roomAutomation(
           row.periods,
           row.enabled,
           ...(zone.guard ? [zone.guard] : []),
-          sel,
-          ...seasons.map((s) => zoneScheduleId(prefix, zone.slug, s.key)),
-          ...(seam.resolve ? seasons.map((s) => zoneHolidayScheduleId(prefix, zone.slug, s.key)) : []),
+          ...modes.map((m) => zoneScheduleId(prefix, zone.slug, m)),
+          ...(seam.resolve ? modes.map((m) => zoneHolidayScheduleId(prefix, zone.slug, m)) : []),
         ],
         alias: 'A room, the thermostat, a schedule or a choice changed',
       },
@@ -748,27 +653,13 @@ export function roomAutomation(
     conditions: [],
     actions: [
       {
-        alias: 'Resolve the active season key',
-        variables: {
-          season: `{{ ${seasonMapExpr(seasons)}.get(states('${sel}'), states('${sel}') | lower) }}`,
-        },
-      },
-      {
         alias: 'This zone',
         repeat: {
           for_each: [row],
           sequence: [
+            LIVE_MODE_STEP,
             ...(seam.resolve ? [seam.resolve] : []),
-            {
-              alias: "Read this zone's active block",
-              variables: {
-                blk: `{{ state_attr(${sched}, 'block') }}`,
-                blk_mode: `{{ state_attr(${sched}, 'mode') }}`,
-                blk_cool: `{{ state_attr(${sched}, 'cool_temp') }}`,
-                blk_heat: `{{ state_attr(${sched}, 'heat_temp') }}`,
-                blk_next: `{{ (as_timestamp(state_attr(${sched}, 'next_event')) | int) if state_attr(${sched}, 'next_event') is not none else 0 }}`,
-              },
-            },
+            blockReadStep(seam.schedExpr, true),
             {
               // From the trigger, not a live read: a queued run may start after the zone is back on.
               alias: 'Switching off forgets the command',
@@ -791,7 +682,8 @@ export function roomAutomation(
                   (zone.guard ? "'guard' if is_state(repeat.item.guard, 'on') else (" : '') +
                   `'offline' if states(${climate}) in ['unavailable', 'unknown'] else (` +
                   (preset === null ? '' : `'eco' if ${attr('preset_mode')} == '${preset}' else (`) +
-                  "'noblock' if blk is none else ''" +
+                  // A mode with no schedule (off, dry, fan_only) is not a missing block.
+                  "'nomode' if sm == '' else ('noblock' if blk is none else '')" +
                   ')'.repeat(2 + (zone.guard ? 1 : 0) + (preset === null ? 0 : 1)) +
                   ' }}',
               },

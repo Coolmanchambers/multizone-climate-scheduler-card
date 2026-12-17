@@ -1952,7 +1952,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Climate: schedule engine",
-      "sig": "7d02ae6d"
+      "sig": "53a9725b"
     }
   },
   {
@@ -2008,7 +2008,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Climate: Zone One room control",
-      "sig": "f9d54c35"
+      "sig": "cba669e5"
     }
   },
   {
@@ -2016,7 +2016,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Climate: Zone Two room control",
-      "sig": "b4893422"
+      "sig": "44bf6c4a"
     }
   }
 ]

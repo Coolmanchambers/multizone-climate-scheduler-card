@@ -36,9 +36,9 @@ function walk(n: unknown): Node[] {
   return [];
 }
 /** The full season-resolution expression of a generated automation. */
-function seasonVar(payload: Record<string, unknown>): string {
+function seasonVar(payload: Record<string, unknown>): string | undefined {
   const node = walk(payload).find((x) => (x.variables as Node)?.season);
-  return String((node!.variables as Node).season);
+  return node ? String((node.variables as Node).season) : undefined;
 }
 
 describe('season map emission (item 47)', () => {
@@ -68,23 +68,13 @@ describe('season map emission (item 47)', () => {
     );
   });
 
-  it("the engine's season resolution uses the quoted map, pinned exactly", () => {
+  // Contract v2: the engine and the room automation follow the thermostat's
+  // live mode and read no season at all; the map (pinned above) survives for
+  // the executor's next-block sensor until the Schedule page stage moves it.
+  it('neither the engine nor the room automation reads the season map any more', () => {
     const v = VARIANTS.find((x) => x.name === 'apostrophe-season')!;
-    const engine = allPayloads(canonicalInput(v.overrides))['climate_mzcs_engine']!;
-    expect(seasonVar(engine)).toBe(
-      `{{ {"Owner's Summer": 'owners_summer', 'Winter': 'winter'}.get(states('input_select.climate_season'), states('input_select.climate_season') | lower) }}`,
-    );
-  });
-
-  it("the room automation's season resolution shares the same map, pinned exactly", () => {
-    const input = canonicalInput({
-      zones: STEERING_ZONES,
-      seasons: APOSTROPHE_SEASONS,
-      features: { steering: true },
-    });
-    const room = allPayloads(input)['climate_mzcs_room_zone_one']!;
-    expect(seasonVar(room)).toBe(
-      `{{ {"Owner's Summer": 'owners_summer', 'Winter': 'winter'}.get(states('input_select.climate_season'), states('input_select.climate_season') | lower) }}`,
-    );
+    expect(seasonVar(allPayloads(canonicalInput(v.overrides))['climate_mzcs_engine']!)).toBeUndefined();
+    const input = canonicalInput({ zones: STEERING_ZONES, seasons: APOSTROPHE_SEASONS, features: { steering: true } });
+    expect(seasonVar(allPayloads(input)['climate_mzcs_room_zone_one']!)).toBeUndefined();
   });
 });
