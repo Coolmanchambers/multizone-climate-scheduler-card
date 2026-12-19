@@ -16,6 +16,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 - The Config tab lists old seasons as "upgrade only"; diagnostics no longer report an active season.
 - Apply reads every new schedule back before deleting anything. If a create or update fails, updated automations go back to what they were and new objects are removed. If a delete fails, Apply stops deleting and keeps everything it created, so no zone is left without a schedule.
 
+### Added
+- **Restore old season objects from a snapshot** (Advanced > Setup and health): the way back to beta.6. It loads the pre-Apply snapshot, checks it belongs to this install, previews, then creates only the season schedules, their holiday rows, the season select and its 3 settings as saved, and reads each back. It never changes or removes anything and keeps objects that already exist. Steps in `docs/upgrade-beta7.md`.
+
 ### Removed
 - The season selector, its mode and its two day settings, and the next-block sensor. The first Apply deletes them along with the season schedules and their holiday twins.
 

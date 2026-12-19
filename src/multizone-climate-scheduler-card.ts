@@ -242,6 +242,7 @@ import {
 import { defaultSchedules } from './lib/default-schedules';
 import { withModeSeeds } from './lib/mode-migration';
 import { buildApplySnapshot, snapshotFileName } from './apply-snapshot';
+import { previewRestore, executeRestore, type RestorePreview } from './restore-snapshot';
 
 /** Save a JSON file through the browser's download. */
 function downloadJson(name: string, data: unknown): void {
@@ -359,6 +360,10 @@ export class MzcsCard extends LitElement {
   @state() private _execConfirm = false;
   @state() private _execRunning = false;
   @state() private _execLog: string[] = [];
+  @state() private _restorePreview?: RestorePreview;
+  @state() private _restoreError?: string;
+  @state() private _restoreRunning = false;
+  @state() private _restoreLog: string[] = [];
   @state() private _execResult?: ExecResult;
   @state() private _tdArmed = false;
   @state() private _tdRunning = false;
@@ -390,6 +395,9 @@ export class MzcsCard extends LitElement {
     // A config change invalidates any previewed plan (QA-R C1-1): Apply must
     // never execute a plan computed for a different config.
     this._dryRun = undefined;
+    // Same for a restore preview: it was checked against the old prefix and zones.
+    this._restorePreview = undefined;
+    this._restoreError = undefined;
     // A report describes a configuration; keeping it on screen after an edit
     // leaves a copyable artifact about a config that no longer exists (QA D6).
     this._diagText = undefined;
@@ -575,7 +583,7 @@ export class MzcsCard extends LitElement {
   }
 
   private async _runDryRun(): Promise<void> {
-    if (!this.hass || this._dryRunning) return;
+    if (!this.hass || this._dryRunning || this._restoreRunning) return;
     this._dryRunning = true;
     this._dryRunError = undefined;
     try {
@@ -687,7 +695,7 @@ export class MzcsCard extends LitElement {
     const hass = this.hass;
     const cfg = this._config;
     const p = this._dryRunKind === 'teardown' ? this._dryRun : undefined;
-    if (!hass || !cfg || !p || this._tdRunning) return;
+    if (!hass || !cfg || !p || this._tdRunning || this._restoreRunning) return;
     // HARD gate, independent of the button's disabled state: the typed
     // confirmation must match the install's prefix, and it is single-use -
     // consumed here so a completed run can never leave a pre-filled box that
@@ -762,7 +770,7 @@ export class MzcsCard extends LitElement {
     const hass = this.hass;
     const cfg = this._config;
     const p = this._dryRun;
-    if (!hass || !cfg || !p || this._execRunning) return;
+    if (!hass || !cfg || !p || this._execRunning || this._restoreRunning) return;
     if (!hass.callWS || !hass.callApi) {
       this._execLog = ['This HA frontend session does not expose the required APIs (callWS/callApi).'];
       return;
@@ -1033,7 +1041,7 @@ export class MzcsCard extends LitElement {
         </p>
         <button
           class="chip"
-          .disabled=${this._dryRunning || this._execRunning || this._execConfirm}
+          .disabled=${this._dryRunning || this._execRunning || this._execConfirm || this._restoreRunning}
           @click=${() => void this._runDryRun()}
         >
           ${this._dryRunning ? 'Reading registry…' : 'Run dry-run preview'}
@@ -1071,7 +1079,141 @@ export class MzcsCard extends LitElement {
               ${this._renderApply(p)}
             `
           : nothing}
+        ${this._renderRestore()}
       </div>
+    `;
+  }
+
+  /** Read a snapshot file the user picked and show what a restore would create. */
+  private async _loadRestoreFile(e: Event) {
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    this._restorePreview = undefined;
+    this._restoreError = undefined;
+    this._restoreLog = [];
+    const cfg = this._config;
+    if (!file || !this.hass) return;
+    if (file.size > 5_000_000) {
+      this._restoreError = 'That file is too large to be an MZCS snapshot.';
+      return;
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(await file.text());
+    } catch {
+      this._restoreError = 'That file is not valid JSON.';
+      return;
+    }
+    try {
+      const pv = await previewRestore(this.hass, raw, {
+        prefix: this._prefix,
+        zoneNames: (cfg?.zones ?? []).map((z) => z.name).filter((n): n is string => !!n),
+      });
+      // The config may have changed while the file was read: that preview is stale.
+      if (this._config === cfg) this._restorePreview = pv;
+    } catch (err) {
+      if (this._config === cfg) this._restoreError = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  /** Zones whose Card control is on: a restore must not run beside a live writer. */
+  private _zonesUnderControl(): string[] {
+    return (this._config?.zones ?? [])
+      .filter((z) => z.name && this.hass?.states[zoneEntityId('zone_enabled', this._prefix, slugify(z.name))]?.state === 'on')
+      .map((z) => z.name!);
+  }
+
+  private async _runRestore() {
+    const preview = this._restorePreview;
+    if (!preview || !this.hass || this._restoreRunning || this._execRunning || this._tdRunning || this._dryRunning) return;
+    const cfg = this._config;
+    if (preview.prefix !== this._prefix) {
+      this._restorePreview = undefined;
+      this._restoreError = 'The card prefix changed since the file was checked. Load it again.';
+      return;
+    }
+    if (this._zonesUnderControl().length) return;
+    this._restoreRunning = true;
+    this._restoreLog = [];
+    try {
+      const res = await executeRestore(
+        this.hass,
+        preview,
+        (line) => (this._restoreLog = [...this._restoreLog, line]),
+        (id) => this.hass?.states[id]?.state,
+        () => {
+          if (this._config !== cfg) return 'the card config changed';
+          const on = this._zonesUnderControl();
+          return on.length ? `Card control was turned on for ${on.join(', ')}` : null;
+        },
+      );
+      this._restoreLog = [
+        ...this._restoreLog,
+        `Done: ${res.restored.length} restored, ${res.kept.length} already there (kept), ${res.failed.length} not restored.`,
+      ];
+    } finally {
+      this._restoreRunning = false;
+      this._restorePreview = undefined;
+    }
+  }
+
+  /** "Restore old season objects from a snapshot": the way back to beta.6 (docs/upgrade-beta7.md). */
+  private _renderRestore() {
+    const pv = this._restorePreview;
+    const ready = pv?.items.filter((i) => i.status === 'ready') ?? [];
+    const on = this._zonesUnderControl();
+    return html`
+      <details class="restore">
+        <summary>Restore old season objects from a snapshot</summary>
+        <p class="setup-sub">
+          Only for going back to beta.6. Load the snapshot this card downloaded before the beta.7 Apply. It creates
+          the season schedules, their holiday rows, the season select and its 3 settings as saved. It never changes or
+          removes anything, never touches automations or thermostats, and keeps any object that already exists.
+        </p>
+        ${on.length
+          ? html`<p class="setup-err">Card control is on for ${on.join(', ')}. Turn it off first.</p>`
+          : nothing}
+        <input
+          type="file"
+          accept=".json,application/json"
+          .disabled=${this._restoreRunning || this._execRunning || this._tdRunning}
+          @change=${(e: Event) => void this._loadRestoreFile(e)}
+        />
+        ${this._restoreError ? html`<p class="setup-err">${this._restoreError}</p>` : nothing}
+        ${pv
+          ? html`
+              <p class="setup-sub">
+                Snapshot from ${pv.created || 'an unknown time'}${pv.cardVersion ? ` (card ${pv.cardVersion})` : ''}:
+                ${ready.length} to create, ${pv.items.filter((i) => i.status === 'exists').length} already there (kept),
+                ${pv.items.filter((i) => i.status === 'refused').length} refused. ${pv.ignored} other objects in the
+                file are not part of a restore.
+              </p>
+              <div class="planwrap">
+                <ul class="plan-list">
+                  ${pv.items.map(
+                    (i) =>
+                      html`<li class=${i.status === 'refused' ? 'del' : i.status === 'exists' ? 'quiet' : ''}>
+                        ${i.id}${i.status === 'ready' ? (i.state !== undefined ? ` · ${i.state}` : '') : ` · ${i.reason}`}
+                      </li>`,
+                  )}
+                </ul>
+              </div>
+              <button
+                class="chip"
+                .disabled=${ready.length === 0 || this._restoreRunning || this._execRunning || this._tdRunning || this._dryRunning || on.length > 0}
+                @click=${() => void this._runRestore()}
+              >
+                ${this._restoreRunning ? 'Restoring…' : `Restore ${ready.length} objects`}
+              </button>
+            `
+          : nothing}
+        ${this._restoreLog.length
+          ? html`<ul class="plan-list exec-log">
+              ${this._restoreLog.map((l) => html`<li class=${/^(FAILED|REFUSED)/.test(l) ? 'del' : ''}>${l}</li>`)}
+            </ul>`
+          : nothing}
+      </details>
     `;
   }
 
@@ -4280,6 +4422,21 @@ export class MzcsCard extends LitElement {
     .setup-err {
       color: var(--mzcs-bad);
       font-size: 12px;
+    }
+    details.restore {
+      width: 100%;
+      margin-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    details.restore summary {
+      cursor: pointer;
+      font-size: 13px;
+    }
+    details.restore input[type='file'] {
+      font-size: 12px;
+      max-width: 100%;
     }
     .planwrap {
       width: 100%;

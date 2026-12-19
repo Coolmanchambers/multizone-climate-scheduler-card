@@ -236,10 +236,9 @@ export class MockHass implements HassLike {
         };
       });
       // Stored like HA does, so the executor's read-back check can list it.
-      if (domain === 'schedule') {
-        const { type: _t, ...item } = msg;
-        this.extraSchedules.set(objectId, { ...item, id: objectId });
-      }
+      const { type: _t, ...item } = msg;
+      if (domain === 'schedule') this.extraSchedules.set(objectId, { ...item, id: objectId });
+      if (domain === 'input_select' || domain === 'input_number') this.createdHelpers.set(`${domain}.${objectId}`, { ...item, id: objectId });
       return { id: objectId, ...msg };
     }
     if (t === 'config/label_registry/create') return { label_id: 'mzcs' };
@@ -260,9 +259,17 @@ export class MockHass implements HassLike {
     if (t === 'input_number/list') {
       return Object.keys(this.states)
         .filter((id) => id.startsWith('input_number.'))
-        .map((id) => ({ id: id.slice('input_number.'.length), min: 1, max: 15, step: 1 }));
+        .map((id) => this.createdHelpers.get(id) ?? { id: id.slice('input_number.'.length), min: 1, max: 15, step: 1 });
     }
-    if (t === 'input_select/list') return [];
+    if (t === 'input_select/list') return [...this.createdHelpers.entries()].filter(([k]) => k.startsWith('input_select.')).map(([, v]) => v);
+    const helperUpdate = t.match(/^(input_select|input_number)\/update$/);
+    if (helperUpdate) {
+      const { type: _t, [`${helperUpdate[1]}_id`]: id, ...rest } = msg;
+      const key = `${helperUpdate[1]}.${String(id)}`;
+      const updated = { ...(this.createdHelpers.get(key) ?? { id }), ...rest };
+      this.createdHelpers.set(key, updated);
+      return updated;
+    }
     if (t === 'schedule/list') return [this.scheduleFixture, ...this.extraSchedules.values()];
     if (t === 'schedule/update') {
       const { type: _t, schedule_id: id, ...days } = msg;
@@ -287,7 +294,10 @@ export class MockHass implements HassLike {
           // A registry row exists for anything with a label or any real entity;
           // returning null for a live entity would hide its area/device/labels.
           if (labels || this.states[id]) {
-            return [id, { area_id: null, device_id: null, labels: labels ?? [] }];
+            // Storage collection helpers carry their storage id as unique_id, like HA.
+            const dot = id.indexOf('.');
+            const created = this.createdHelpers.has(id) || (id.startsWith('schedule.') && this.extraSchedules.has(id.slice(dot + 1)));
+            return [id, { area_id: null, device_id: null, labels: labels ?? [], ...(created ? { unique_id: id.slice(dot + 1) } : {}) }];
           }
           return [id, null];
         }),
@@ -516,6 +526,8 @@ export class MockHass implements HassLike {
   /** Upstairs Summer weekend/weekday week matching the prod S7 provisioning. */
   /** Additional schedule storage items (sensor schedules etc.), keyed by id. */
   public extraSchedules = new Map<string, Record<string, unknown>>();
+  /** input_select / input_number storage items created through the mock, keyed by entity id. */
+  public createdHelpers = new Map<string, Record<string, unknown>>();
 
   public scheduleFixture: Record<string, unknown> = (() => {
     const wd = [
