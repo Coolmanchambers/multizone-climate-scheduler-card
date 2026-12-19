@@ -175,6 +175,8 @@
   .n-phead h2 { flex: 1; text-align: center; font-size: 18px; font-weight: 400; margin: 0 40px 0 0; }
   .n-pbody { padding: 12px; }
   .n-pbody.schedule { padding: 0; }
+  /* The sheet runs edge to edge; the mode pills keep clear of the rounded corners. */
+  .n-pbody.schedule .modetabs { margin: 8px 12px; }
   .n-pad { padding: 12px; }
   .n-root .reminder button.chip, .n-root .n-pad button.chip { padding: 6px 12px; border-radius: 14px; background: var(--mzcs-chip); border: 0.5px solid var(--mzcs-border); color: var(--mzcs-text-dim); font-size: 12px; }
   .n-root .n-pad button.chip.mode-on { background: var(--mzcs-accent); border-color: var(--mzcs-accent); color: #fff; }

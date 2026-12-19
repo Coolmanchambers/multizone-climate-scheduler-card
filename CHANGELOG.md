@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ### Fixed
 - Round-dial layout: the background follows the card's rounded corners.
+- Round-dial layout: the outer mode pills on the Schedule page no longer touch the card's rounded corners.
 
 ### Upgrading
 **Read [docs/upgrade-beta7.md](docs/upgrade-beta7.md) before the first Apply.** It covers what gets deleted, the snapshot, mixed-mode seasons and how to go back to beta.6.
