@@ -22,35 +22,6 @@ export interface ZoneRef extends ProvisionZone {
 }
 
 /**
- * The season name -> key map, shared VERBATIM by the engine, the room-control
- * automations, AND the executor's next-block template (which imports this
- * function). One construction so the generated maps cannot drift apart.
- *
- * Item 47: the map is keyed by the season select's options, which are the RAW
- * display names - so the key must be the name verbatim. A quote-free name
- * keeps the historical single-quoted form byte-for-byte; a name containing a
- * single quote is emitted as a double-quoted Jinja literal instead. The old
- * emission stripped the quote from the key only, so a name like Owner's
- * Summer missed the map, missed the lowercase fallback too, and the engine
- * resolved no block anywhere - applying nothing, with no error.
- */
-export function seasonMapExpr(seasons: ProvisionSeason[]): string {
-  return `{${seasons.map((s) => `${jinjaStr(s.name)}: '${s.key}'`).join(', ')}}`;
-}
-
-/** A Jinja string literal: single-quoted unless the value contains a single
- * quote, then double-quoted with backslash and double quote escaped. The
- * single-quoted path deliberately does NOT escape backslashes - it must stay
- * byte-identical to the historical emission, which means a quote-free name
- * with a trailing backslash (invalid Jinja) or a `\n` pair (decodes to a
- * newline) keeps its pre-existing pathology rather than moving every clean
- * install's signature (QA 0.7.7 review, accepted). */
-function jinjaStr(v: string): string {
-  if (!v.includes("'")) return `'${v}'`;
-  return `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
-}
-
-/**
  * Canonical (key-order independent) string form of a JSON-serializable value.
  * SHARED by the differ's specEqual and the signature system - if these two
  * canonicalizations ever diverged, phantom Updates or wrongly-"customized"
@@ -886,11 +857,14 @@ export function learningAutomation(prefix: string, zones: ZoneRef[], units: Temp
   const tScale = units === 'C' ? '((t_raw | float) - 24) / 5' : '((t_raw | float) - 75) / 10';
   const nightly =
     MODEL_READ +
-    `{% set season = states('${globalEntityId('season_select', prefix)}') %}` +
-    // A season switch restarts learning: a straight line in temperature
-    // cannot serve both sides of a heat pump's balance point, and the drift
-    // rule would read the change as a fault.
-    "{% set reset = m.get('s', '') != '' and m.get('s', '') != season %}" +
+    // Contract v2: the model's `s` is the thermostat mode it was learned in. A
+    // switch between heat, cool and heat_cool restarts learning: a straight
+    // line in temperature cannot serve both sides of a heat pump's balance
+    // point, and the drift rule would read the change as a fault. Off, dry or
+    // fan keep the recorded mode; an old season name is adopted, no reset.
+    "{% set live = states(repeat.item.climate) %}" +
+    "{% set season = live if live in ['heat', 'cool', 'heat_cool'] else m.get('s', '') %}" +
+    "{% set reset = m.get('s', '') in ['heat', 'cool', 'heat_cool'] and m.get('s', '') != season %}" +
     '{% set y = states(repeat.item.runtime) | float(-1) %}' +
     `{% set t = ${tScale} %}` +
     "{% set w = 0 if reset else (m.get('w', 0) | float(0)) %}" +
@@ -961,6 +935,7 @@ export function learningAutomation(prefix: string, zones: ZoneRef[], units: Temp
             name: z.name,
             model: zoneEntityId('runtime_model', prefix, z.slug),
             runtime: zoneEntityId('runtime_today', prefix, z.slug),
+            climate: z.climate,
           })),
           sequence: [
             {

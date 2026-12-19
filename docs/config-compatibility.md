@@ -112,6 +112,8 @@ One row per config shape that has ever changed. Add a row and a compat test in t
 | `units` | absent (pre-0.7.10) | optional `F` \| `C`; absent = `F` (never Home Assistant's unit system on its own); decides the degree-valued helper specs/seeds, the outdoor and room-temp sensor units, the learning fallback, the largest room-control correction | `resolveUnits` (junk = default) |
 | `zones[].running` | absent (pre-0.7.10) | optional `{ power_w, delta_deg, trend_rate }` overrides of the running-detection helpers; running-sensor CREATION meta only (with a power sensor), never compared | `runningOverrides` (finite, non-negative numbers kept; junk dropped) |
 | `features.run_trend_minutes` | absent (pre-0.7.10) | optional 1-240; the room-trend helper's window; CREATION meta only | `resolveTrendMinutes` (junk = default 15) |
+| `zones[].modes` | absent (pre-0.8.0-beta.7) | optional list of `heat`, `cool`, `heat_cool`; absent = all three; `[]` = no schedules for the zone; anything else refused with a message naming the zone | `normalizeCardConfig` + `zoneModesFromConfig` |
+| `seasons` (0.8.0-beta.7) | names the active schedules | names only the OLD season schedules, read once as migration seeds and then deleted; provisions nothing | `provisionInputFromConfig` |
 | `zones[].guard_entity` | absent (pre-0.7.10) | optional `input_boolean` / `binary_sensor` id; the engine stands down for the zone while it is on (one for_each key + one gate term, engine signature only) | `provisionInputFromConfig` (quotes stripped, trimmed; blank = absent) |
 
 The three 0.7.5 rows (`features.off_peak_*` and `features.steering`) ride the same exemption as
@@ -120,6 +122,13 @@ additive keys inside `features`, which every prior bundle spreads through untouc
 generator or renderer reads - a cached old bundle on a new-shape config degrades to exactly its
 old behavior. The engine-safety half is pinned by the off-peak compat cases: an absent option
 provisions and signs byte-identically to the pre-0.7.5 shape.
+
+The 0.8.0-beta.7 row (`zones[].modes`) is additive and the previous bundle provably ignores
+it, measured against a worktree pinned at `v0.8.0-beta.6`: its `normalizeCardConfig` keeps the
+key, its `provisionInputFromConfig` builds zones field by field and never reads it (a config with
+`modes: []` provisions byte-identically to one without), and its editor's `_setZone` spreads
+unknown zone keys through. So a rollback to beta.6 leaves a `modes: []` config working (that
+zone simply gets its season schedules back) and the key survives edits there.
 
 The 0.7.10 row (`zones[].guard_entity`, item 44) rides the same exemption as `power_entity`
 below: an additive zone key the 0.7.9 bundle spreads through untouched and never reads; absent

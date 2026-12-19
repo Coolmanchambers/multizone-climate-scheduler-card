@@ -1,7 +1,30 @@
-# MZCS CONTRACT.md - v1.2 (config-migration policy)
+# MZCS CONTRACT.md - v2.0 (schedules per thermostat mode)
 
 The naming/schema contract. Everything in the card, wizard, differ, and engine builds against
 this file. Changes after freeze require a version bump + migration note.
+
+**v2.0 (0.8.0-beta.7): one schedule per zone x thermostat mode; seasons retire.** Each zone has
+`schedule.{prefix}_{zone}_{mode}` for `heat`, `cool` and `heat_cool` (`zones[].modes` narrows
+the list; `[]` = none), plus `_holiday` twins on off-peak installs. The engine and room control
+follow the thermostat's LIVE mode: in a listed mode they read that mode's schedule; in any other
+mode (off, auto, dry, fan) they write nothing. Neither ever sets the mode. Marker
+`<mode>|<block>|<mode>|<cool>|<heat>`. Runtime learning keys its reset on the live mode (a
+switch between heat, cool and heat_cool restarts it; off/dry/fan keep the recorded mode; a model
+learned under an old season name keeps its history). Retired and deleted on the first Apply:
+every `schedule.{prefix}_{zone}_{season}` and its twin, `input_select.{prefix}_season`,
+`input_select.{prefix}_season_mode`, `input_number.{prefix}_season_confirm_days`,
+`input_number.{prefix}_season_dwell_days` and `sensor.{prefix}_next_block`. **Migration:** at
+plan time each mode schedule is seeded (creation-only `meta`) from the zone's old season with
+the most minutes in that mode (tie = config order); heat or cool with no such season take the
+season with the most heat_cool time and its heat or cool temperatures; rows lacking the
+temperatures a mode needs (and `off` rows) are dropped, which leaves "no block" there; each twin
+seeds from the same season's twin. `seasons:` in the card config now only names the old
+schedules to read and delete. **Apply safety:** an Apply that updates or deletes downloads a
+complete snapshot first and refuses without it (format: `docs/apply-snapshot.md`); every created
+schedule is read back and compared to its seed; a create or update failure restores every
+updated automation and removes the creates; a delete failure stops deleting and keeps
+everything created and updated. Every install plans Updates for the engine, room control and
+runtime learning (signatures move).
 
 **v1.2 (2026-08-26, message-only - no behaviour change):** added the config-migration policy
 pointer to §6 and made the uniqueness of `seasons[].key` normative. `buildDesired` refuses season
@@ -58,6 +81,10 @@ block = { time: "HH:MM", name: string, mode: "cool" | "heat" | "heat_cool" | "of
   (midnight wrap).
 
 ## 4. Schedule storage - DECIDED (S1): native `schedule` helper per zone x season
+
+> **Superseded by v2.0:** read "season" as "thermostat mode" below: one
+> `schedule.{prefix}_{zone}_{mode}` per zone x heat/cool/heat_cool, and the engine follows the
+> thermostat's live mode instead of `input_select.{prefix}_season`.
 
 **One `schedule.{prefix}_{zone}_{season}` entity per zone x season** (e.g.
 `schedule.climate_upstairs_summer`). Verified against HA docs 2026-08-23: schedule blocks carry
@@ -131,13 +158,13 @@ never collide in HA's name→object_id slugification (S12c incident rule).
   deleted on the next Apply)
 - `input_boolean.climate_<zone>_enabled` (kill switch, §7c)
 
-**Per zone x season:** schedule storage per §4.
+**Per zone x mode (v2.0):** `schedule.climate_<zone>_<mode>` for each of heat, cool,
+heat_cool in `zones[].modes` (absent = all three), schedule storage per §4.
 
 **Global:**
-- `input_select.climate_season` (active season; options = season names)
-- `input_select.climate_season_mode` (manual | semi | full) [reserved: recommender is post-v1]
-- `input_number.climate_season_confirm_days` (3), `input_number.climate_season_dwell_days` (14)
-  [reserved: recommender]
+- ~~`input_select.climate_season`, `input_select.climate_season_mode`,
+  `input_number.climate_season_confirm_days`, `input_number.climate_season_dwell_days`~~
+  retired in v2.0 (deleted on the first Apply)
 - `input_number.climate_dev_green_max` (2), `input_number.climate_dev_amber_max` (4)
   (**units, item 51:** every degree-valued helper - these two and `steer_max_offset` - takes its range, seed and unit from the
   install's units: `units:` in the config, default F (never Home Assistant's unit system on
@@ -166,8 +193,8 @@ never collide in HA's name→object_id slugification (S12c incident rule).
   `zone_holiday_schedule`; name-only spec like every schedule; seeded from the season seed
   week; the card keeps it equal to the rows the select names, or leaves it alone for
   `Custom`). See §7d.
-- `sensor.climate_next_block` (template; state = earliest next_event across the active season's
-  schedules; the card computes its next-block line locally)
+- ~~`sensor.climate_next_block`~~ retired in v2.0 (it read the season select; nothing else
+  referenced it; the card computes its next-block line locally)
 - `sensor.climate_outdoor_temp` (template from the configured weather entity) +
   `sensor.climate_outdoor_daily_mean` (statistics mean, 24h window) - the runtime learning chain;
   creation is skipped with a note when no weather entity is configured, but both are always

@@ -194,13 +194,10 @@ describe('inventory and cross-variant properties', () => {
       'input_select.climate_zone_three_holiday_source',
       'input_select.climate_zone_two_holiday_source',
       'input_text.climate_off_peak_paused_on',
-      'schedule.climate_zone_one_summer_holiday',
-      'schedule.climate_zone_one_winter_holiday',
-      'schedule.climate_zone_three_summer_holiday',
-      'schedule.climate_zone_three_winter_holiday',
-      'schedule.climate_zone_two_summer_holiday',
-      'schedule.climate_zone_two_winter_holiday',
-    ]);
+      ...['one', 'three', 'two'].flatMap((z) =>
+        ['cool', 'heat', 'heat_cool'].map((m) => `schedule.climate_zone_${z}_${m}_holiday`),
+      ),
+    ].sort());
   });
 
   it('a config that still carries the retired off_peak_offset key provisions IDENTICALLY (the key is ignored, 0.7.12)', () => {

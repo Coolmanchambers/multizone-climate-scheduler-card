@@ -1,3 +1,4 @@
+import { withScheduleStore } from './fixtures/schedule-store';
 import { describe, it, expect } from 'vitest';
 import { executePlan, type ExecContext } from '../src/provision-exec';
 import {
@@ -117,7 +118,7 @@ function fakeHass(failOn?: (c: Call) => boolean): {
       calls.push({ via: 'svc' as 'ws', key: `svc ${domain}.${service}`, data });
       return undefined;
     },
-    callWS: async (msg) => {
+    callWS: withScheduleStore(async (msg) => {
       const c: Call = { via: 'ws', key: String(msg.type), data: msg };
       calls.push(c);
       if (failOn?.(c)) throw new Error(`forced failure at ${c.key}`);
@@ -159,7 +160,7 @@ function fakeHass(failOn?: (c: Call) => boolean): {
       }
       if (c.key.endsWith('/create')) return { id: String(msg.name ?? 'x').toLowerCase().replace(/[^a-z0-9]+/g, '_') };
       return {};
-    },
+    }),
     callApi: async (method, path, data) => {
       const c: Call = { via: 'api', key: `${method} ${path}`, data };
       calls.push(c);
@@ -612,59 +613,11 @@ describe('flow-entity resolution (S12c incident regression)', () => {
     const nameOf = (d: ReturnType<typeof mk>, id: string) => d.find((x) => x.id.endsWith(id))!.spec.name;
     expect(nameOf(a, '_outdoor_daily_mean')).toBe('Climate outdoor daily mean');
     expect(nameOf(b, '_outdoor_daily_mean')).toBe('Mzcsqa outdoor daily mean');
-    expect(nameOf(b, '_next_block')).toBe('Mzcsqa next block');
+    expect(nameOf(b, '_office_heat_cool')).toBe('Mzcsqa Office Heat Cool');
     const aNames = new Set(a.map((x) => x.spec.name).filter((n) => typeof n === 'string'));
     for (const x of b) {
       if (typeof x.spec.name === 'string') expect(aNames.has(x.spec.name)).toBe(false);
     }
-  });
-});
-
-describe('next-block sensor season map (item 47)', () => {
-  const flowFields = (calls: Call[]) => {
-    const steps = calls.filter((c) => /^POST config\/config_entries\/flow\/f\d+$/.test(c.key));
-    return Object.assign({}, ...steps.map((c) => c.data ?? {}));
-  };
-
-  it('an apostrophe season name gets the double-quoted map key, pinned exactly', async () => {
-    const { hass, calls } = fakeHass();
-    const octx: ExecContext = {
-      prefix: 'climate',
-      zones: ZONES,
-      seasons: [
-        { key: 'owners_summer', name: "Owner's Summer", default_mode: 'cool' },
-        { key: 'winter', name: 'Winter', default_mode: 'heat_cool' },
-      ],
-      log: () => undefined,
-    };
-    const p = emptyPlan();
-    p.create.push(create('sensor.climate_next_block', 'template_sensor', { name: 'Climate next block' }));
-    const res = await executePlan(hass, p, octx);
-    expect(res.ok).toBe(true);
-    expect(flowFields(calls).state).toBe(
-      `{% set season = {"Owner's Summer": 'owners_summer', 'Winter': 'winter'}.get(states('input_select.climate_season'), states('input_select.climate_season') | lower) %}` +
-        `{% set others = ['owners_summer', 'winter'] | reject('eq', season) | select('search', '_' ~ season ~ '$') | list %}` +
-        `{% set ns = namespace(ids=states.schedule | selectattr('entity_id', 'search', '^schedule\\.climate_[a-z0-9_]+_' ~ season ~ '$') | list) %}` +
-        `{% if others %}{% set ns.ids = ns.ids | rejectattr('entity_id', 'search', '_(' ~ (others | join('|')) ~ ')$') | list %}{% endif %}` +
-        `{% set evs = ns.ids | map(attribute='attributes.next_event') | reject('none') | list %}` +
-        `{{ evs | min if evs | count > 0 else 'unknown' }}`,
-    );
-  });
-
-  it('quote-free seasons keep the pre-change template, byte-for-byte', async () => {
-    const { hass, calls } = fakeHass();
-    const p = emptyPlan();
-    p.create.push(create('sensor.climate_next_block', 'template_sensor', { name: 'Climate next block' }));
-    const res = await executePlan(hass, p, ctx());
-    expect(res.ok).toBe(true);
-    expect(flowFields(calls).state).toBe(
-      `{% set season = {'Summer': 'summer', 'Winter': 'winter'}.get(states('input_select.climate_season'), states('input_select.climate_season') | lower) %}` +
-        `{% set others = ['summer', 'winter'] | reject('eq', season) | select('search', '_' ~ season ~ '$') | list %}` +
-        `{% set ns = namespace(ids=states.schedule | selectattr('entity_id', 'search', '^schedule\\.climate_[a-z0-9_]+_' ~ season ~ '$') | list) %}` +
-        `{% if others %}{% set ns.ids = ns.ids | rejectattr('entity_id', 'search', '_(' ~ (others | join('|')) ~ ')$') | list %}{% endif %}` +
-        `{% set evs = ns.ids | map(attribute='attributes.next_event') | reject('none') | list %}` +
-        `{{ evs | min if evs | count > 0 else 'unknown' }}`,
-    );
   });
 });
 
@@ -878,7 +831,9 @@ describe('config-entry sensor deletion (teardown / zone removal)', () => {
       expect(res.ok).toBe(false);
       expect(log.some((l) => l.includes('ERROR during delete: boom'))).toBe(true);
       expect(calls.some((c) => c.key === `DELETE config/config_entries/entry/${expectedEntry}`)).toBe(false);
-      expect(log.some((l) => l.includes('sensor.climate_upstairs_runtime_expected'))).toBe(false);
+      expect(log.some((l) => l.startsWith('Deleted sensor.climate_upstairs_runtime_expected'))).toBe(false);
+      // Contract v2: the stop names what was not deleted, and nothing is rolled back.
+      expect(log.some((l) => l.includes('Not deleted:') && l.includes('sensor.climate_upstairs_runtime_expected'))).toBe(true);
     });
   });
 });
@@ -1657,6 +1612,30 @@ describe('room control: the old writers are retired before the new one exists', 
     });
   }
 
+  it('room control moved from one zone to another: if the new room automation fails, the engine covers both zones', async () => {
+    const DOWN = 'climate_mzcs_room_downstairs';
+    const { hass, autos } = seeded([], (c) => c.key === `POST config/automation/config/${DOWN}`);
+    autos.set(ROOM, signedAs({ id: ROOM, alias: ROOM, triggers: [], actions: [] }));
+    autos.delete(LEGACY);
+    const log: string[] = [];
+    const c: ExecContext = {
+      ...ctx(log),
+      steering: true,
+      zones: [ZONES[0]!, { ...ZONES[1]!, rooms: [{ label: 'Room B', entity: 'sensor.room_b_temperature' }] }],
+    };
+    const p = emptyPlan();
+    p.create.push(create(`automation:${DOWN}`, 'automation'));
+    p.update.push({ op: 'update', id: `automation:${ENGINE}`, kind: 'automation', spec: {}, from: {} });
+    p.delete.push({ op: 'delete', id: `automation:${ROOM}`, kind: 'automation' });
+    const r = await executePlan(hass, p, c);
+    expect(r.ok).toBe(false);
+    expect(autos.has(ROOM)).toBe(false);
+    expect(autos.has(DOWN)).toBe(false);
+    const engine = JSON.stringify(autos.get(ENGINE));
+    expect(engine).toContain('"climate.upstairs"');
+    expect(engine).toContain('"climate.downstairs"');
+  });
+
   it('creates no room automation when the engine cannot be updated', async () => {
     const { hass, calls } = seeded([], (c) => c.key === `POST config/automation/config/${ENGINE}`);
     const res = await executePlan(hass, migration(), roomCtx([]));
@@ -2019,5 +1998,184 @@ describe('room control: the old writers are retired before the new one exists', 
     p.delete = [];
     expect((await executePlan(hass, p, roomCtx([]))).ok).toBe(false);
     expect(writes(calls)).toEqual([]);
+  });
+});
+
+describe('contract v2 delete safety: one Apply creates the mode schedules, updates, then deletes the season objects', () => {
+  const WEEK = { monday: [{ from: '06:00:00', to: '24:00:00', data: { block: 'Day', mode: 'heat', heat_temp: 68 } }] };
+  const modeSchedule = (): Extract<PlanAction, { op: 'create' }> => ({
+    op: 'create',
+    id: 'schedule.climate_upstairs_heat',
+    kind: 'schedule',
+    spec: { name: 'Climate Upstairs Heat' },
+    meta: { week: WEEK },
+  });
+  // A pristine automation from an older generation: signed, but not what the
+  // current generator emits, so a restore is visible.
+  const oldBody = (uid: string): Record<string, unknown> => {
+    const cfg = { id: uid, alias: `Old ${uid}`, description: 'older generation', triggers: [], actions: [] };
+    return { ...cfg, description: `${cfg.description} [mzcs-sig:${contentHash(cfg)}]` };
+  };
+  const upd = (uid: string): Extract<PlanAction, { op: 'update' }> =>
+    ({ op: 'update', id: `automation:${uid}`, kind: 'automation', spec: {}, from: {} }) as Extract<PlanAction, { op: 'update' }>;
+  const migration = (): Plan => ({
+    create: [modeSchedule()],
+    adopt: [],
+    update: [upd('climate_mzcs_watchdog'), upd('climate_mzcs_runtime_learning')],
+    delete: [
+      { op: 'delete', id: 'schedule.climate_upstairs_summer', kind: 'schedule' },
+      { op: 'delete', id: 'input_select.climate_season', kind: 'helper' },
+    ],
+    noop: [],
+  });
+  const seed = (autos: Map<string, Record<string, unknown>>) => {
+    for (const uid of ['climate_mzcs_watchdog', 'climate_mzcs_runtime_learning']) autos.set(uid, oldBody(uid));
+  };
+  const deletes = (calls: Call[]) => calls.filter((c) => c.key.endsWith('/delete')).map((c) => `${c.key} ${String(c.data?.schedule_id ?? c.data?.input_select_id ?? '')}`);
+
+  it('a created schedule that reads back with a different week undoes the run before any update or delete', async () => {
+    const { hass, calls, autos } = fakeHass();
+    seed(autos);
+    const inner = hass.callWS!;
+    hass.callWS = async (msg) => {
+      const res = await inner(msg);
+      if (msg.type !== 'schedule/list') return res;
+      return (res as Array<Record<string, unknown>>).map((i) => (i.id === 'climate_upstairs_heat' ? { ...i, monday: [] } : i));
+    };
+    const log: string[] = [];
+    const res = await executePlan(hass, migration(), ctx(log));
+    expect(res.ok).toBe(false);
+    expect(log.some((l) => l.startsWith('ERROR during create') && l.includes('read back with a different monday'))).toBe(true);
+    expect(calls.some((c) => c.key.startsWith('POST config/automation/config/'))).toBe(false);
+    // the only delete is the rollback of this run's own create
+    expect(deletes(calls)).toEqual(['schedule/delete climate_upstairs_heat']);
+  });
+
+  it('an update that fails puts every updated automation back and removes the creates; nothing is deleted', async () => {
+    let failed = false;
+    const once = (c: Call) => !failed && c.key === 'POST config/automation/config/climate_mzcs_runtime_learning' && (failed = true);
+    const { hass, calls, autos } = fakeHass(once);
+    seed(autos);
+    const before = oldBody('climate_mzcs_watchdog');
+    const log: string[] = [];
+    const res = await executePlan(hass, migration(), ctx(log));
+    expect(res.ok).toBe(false);
+    expect(res.updated).toBe(0);
+    // the watchdog was regenerated, then restored to its pre-Apply body
+    expect(calls.filter((c) => c.key === 'POST config/automation/config/climate_mzcs_watchdog')).toHaveLength(2);
+    expect(autos.get('climate_mzcs_watchdog')).toEqual(before);
+    expect(log).toContain('RESTORED climate_mzcs_watchdog to its previous config');
+    expect(deletes(calls)).toEqual(['schedule/delete climate_upstairs_heat']);
+  });
+
+  it('when a restore also fails, the creates are KEPT (the new automation still reads them) and nothing is deleted', async () => {
+    const { hass, calls, autos } = fakeHass((c) => c.key === 'POST config/automation/config/climate_mzcs_runtime_learning');
+    seed(autos);
+    const log: string[] = [];
+    const res = await executePlan(hass, migration(), ctx(log));
+    expect(res.ok).toBe(false);
+    expect(log.some((l) => l.startsWith('RESTORE FAILED for climate_mzcs_runtime_learning'))).toBe(true);
+    expect(log.some((l) => l.startsWith("KEPT this run's creates"))).toBe(true);
+    expect(deletes(calls)).toEqual([]);
+  });
+
+  it('a customized engine is kept, and then the old schedules and helpers it may read are kept too', async () => {
+    const { hass, calls, autos } = fakeHass();
+    seed(autos);
+    autos.set('climate_mzcs_engine', { id: 'climate_mzcs_engine', alias: 'mine', description: 'hand-built' });
+    const p = migration();
+    p.update.push(upd('climate_mzcs_engine'));
+    const log: string[] = [];
+    const res = await executePlan(hass, p, ctx(log));
+    expect(res.ok).toBe(false);
+    expect(deletes(calls)).toEqual([]);
+    expect(log).toContain('KEEP schedule.climate_upstairs_summer - a customized schedule automation was kept and may still read it');
+    expect(res.created).toBe(1);
+  });
+
+  it('an automation overwritten by a Create upsert is journaled and put back like an Update', async () => {
+    let failed = false;
+    const { hass, autos } = fakeHass((c) => !failed && c.key === 'POST config/automation/config/climate_mzcs_runtime_learning' && (failed = true));
+    seed(autos);
+    const p = migration();
+    p.update = [upd('climate_mzcs_runtime_learning')];
+    p.create.push(create('automation:climate_mzcs_watchdog', 'automation'));
+    const log: string[] = [];
+    await executePlan(hass, p, ctx(log));
+    expect(autos.get('climate_mzcs_watchdog')).toEqual(oldBody('climate_mzcs_watchdog'));
+    expect(log).toContain('RESTORED climate_mzcs_watchdog to its previous config');
+  });
+
+  it('room automations removed early: the new engine is KEPT (it alone covers those zones) and so are the creates', async () => {
+    let failed = false;
+    const { hass, calls, autos } = fakeHass((c) => !failed && c.key === 'POST config/automation/config/climate_mzcs_runtime_learning' && (failed = true));
+    seed(autos);
+    autos.set('climate_mzcs_room_upstairs', oldBody('climate_mzcs_room_upstairs'));
+    autos.set('climate_mzcs_engine', oldBody('climate_mzcs_engine'));
+    const p = migration();
+    p.update = [upd('climate_mzcs_engine'), upd('climate_mzcs_runtime_learning')];
+    p.delete.push({ op: 'delete', id: 'automation:climate_mzcs_room_upstairs', kind: 'automation' });
+    const log: string[] = [];
+    const res = await executePlan(hass, p, ctx(log));
+    expect(res.ok).toBe(false);
+    expect(autos.has('climate_mzcs_room_upstairs')).toBe(false);
+    expect(autos.get('climate_mzcs_engine')).not.toEqual(oldBody('climate_mzcs_engine'));
+    expect(log).toContain('KEPT the new automations: room automations were removed earlier in this run');
+    expect(deletes(calls)).toEqual([]);
+  });
+
+  it('a created automation that cannot be rolled back keeps the schedules it reads', async () => {
+    let failed = false;
+    const { hass, calls } = fakeHass(
+      (c) =>
+        (!failed && c.key === 'POST config/automation/config/climate_mzcs_runtime_learning' && (failed = true)) ||
+        c.key === 'DELETE config/automation/config/climate_mzcs_watchdog',
+    );
+    const p = migration();
+    p.update = [];
+    p.create.push(create('automation:climate_mzcs_watchdog', 'automation'), create('automation:climate_mzcs_runtime_learning', 'automation'));
+    const log: string[] = [];
+    await executePlan(hass, p, ctx(log));
+    expect(log.some((l) => l.startsWith('ROLLBACK FAILED for climate_mzcs_watchdog'))).toBe(true);
+    expect(deletes(calls).filter((d) => d.startsWith('schedule/'))).toEqual([]);
+  });
+
+  it('a customized engine met by a Create or a Delete keeps the old schedules and helpers too', async () => {
+    for (const where of ['create', 'delete'] as const) {
+      const { hass, calls, autos } = fakeHass();
+      seed(autos);
+      autos.set('climate_mzcs_engine', { id: 'climate_mzcs_engine', alias: 'mine', description: 'hand-built' });
+      const p = migration();
+      if (where === 'create') p.create.push(create('automation:climate_mzcs_engine', 'automation'));
+      else p.delete.unshift({ op: 'delete', id: 'schedule.climate_upstairs_winter', kind: 'schedule' }, { op: 'delete', id: 'automation:climate_mzcs_engine', kind: 'automation' });
+      const res = await executePlan(hass, p, ctx([]));
+      expect(res.ok, where).toBe(false);
+      expect(deletes(calls), where).toEqual([]);
+    }
+  });
+
+  it('a restored Create upsert is no longer counted as created', async () => {
+    let failed = false;
+    const { hass, autos } = fakeHass((c) => !failed && c.key === 'POST config/automation/config/climate_mzcs_runtime_learning' && (failed = true));
+    seed(autos);
+    const p = migration();
+    p.create = [create('automation:climate_mzcs_watchdog', 'automation')];
+    p.update = [upd('climate_mzcs_runtime_learning')];
+    const res = await executePlan(hass, p, ctx([]));
+    expect(res).toMatchObject({ created: 0, updated: 0, ok: false });
+  });
+
+  it('a delete that fails stops deleting and KEEPS the creates and updates, naming what is left', async () => {
+    const { hass, calls, autos } = fakeHass((c) => c.key === 'schedule/delete' && c.data?.schedule_id === 'climate_upstairs_summer');
+    seed(autos);
+    const log: string[] = [];
+    const res = await executePlan(hass, migration(), ctx(log));
+    expect(res.ok).toBe(false);
+    expect(res).toMatchObject({ created: 1, updated: 2, deleted: 0 });
+    expect(autos.get('climate_mzcs_watchdog')).not.toEqual(oldBody('climate_mzcs_watchdog'));
+    // no rollback: the created schedule is never deleted, the select never reached
+    expect(deletes(calls)).toEqual(['schedule/delete climate_upstairs_summer']);
+    expect(log.some((l) => l.includes('Not deleted: schedule.climate_upstairs_summer, input_select.climate_season'))).toBe(true);
+    expect(log.some((l) => l.includes('rolling back'))).toBe(false);
   });
 });

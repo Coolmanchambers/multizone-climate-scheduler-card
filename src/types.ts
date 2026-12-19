@@ -73,6 +73,12 @@ export interface ZoneConfig {
    */
   guard_entity?: string;
   /**
+   * Contract v2: the thermostat modes this zone has a schedule for. Absent =
+   * heat, cool and heat_cool. `[]` = no schedules: the zone keeps its switch,
+   * runtime and learning objects, and the engine never writes it.
+   */
+  modes?: Array<'heat' | 'cool' | 'heat_cool'>;
+  /**
    * Item 66: per-zone overrides of the running-detection tunables (power
    * zones only). Each one, when set, is baked into THIS zone's running
    * template at creation instead of the global helper read. Absent = the
@@ -301,6 +307,10 @@ export function normalizeCardConfig(config: MzcsCardConfig): MzcsCardConfig {
     if (!z || typeof z !== 'object') throw new Error(`Zone ${i + 1} must be a { entity, name } item.`);
     if (z.room_sensors !== undefined && !Array.isArray(z.room_sensors)) {
       throw new Error(`Zone ${i + 1}: room_sensors must be a list of sensor entity ids (one per line with a leading "-").`);
+    }
+    const modes = (z as { modes?: unknown }).modes;
+    if (modes !== undefined && (!Array.isArray(modes) || modes.some((m) => m !== 'heat' && m !== 'cool' && m !== 'heat_cool'))) {
+      throw new Error(`Zone ${i + 1}: modes must be a list of heat, cool and heat_cool (or [] for no schedules).`);
     }
   });
   const zones = rawZones.map((z) => ({

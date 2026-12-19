@@ -80,11 +80,18 @@ describe('item 63: naming', () => {
     });
   });
 
-  it('a season literally keyed "<x>_holiday" still parses as that season (plain match wins), so the collision guard sees it', () => {
+  it('a season literally keyed "<x>_holiday" still parses as that season (plain match wins)', () => {
     expect(
       parseEntityId('schedule.climate_zone_one_summer_holiday', 'climate', ['zone_one'], ['summer', 'summer_holiday']),
     ).toEqual({ cls: 'zone_schedule', zone: 'zone_one', season: 'summer_holiday' });
-    expect(() => canonicalInputWithSeasons(['summer', 'summer_holiday'])).toThrow(/collision|resolve to/i);
+  });
+
+  it('contract v2: zones "Up" (heat_cool) and "Up Heat" (cool) would share a schedule id, and are refused', () => {
+    expect(() =>
+      inventoryFor(
+        canonicalInput({ ...OFF_PEAK, zones: [{ entity: 'climate.a', name: 'Up' }, { entity: 'climate.b', name: 'Up Heat' }] }),
+      ),
+    ).toThrow(/collision|resolve to/i);
   });
 
   it('an unknown season tail before _holiday is not ours', () => {
@@ -93,13 +100,6 @@ describe('item 63: naming', () => {
   });
 });
 
-function canonicalInputWithSeasons(keys: string[]) {
-  const input = canonicalInput({
-    ...OFF_PEAK,
-    seasons: keys.map((k) => ({ key: k, name: k, default_mode: 'cool' as const })),
-  });
-  return inventoryFor(input);
-}
 
 describe('item 63: the pure derivation', () => {
   const r = (from: string, to: string, name: string, t: number): TimeRange => ({
@@ -324,7 +324,7 @@ describe('item 63: room control reads the SAME resolved schedule', () => {
 });
 
 describe('item 63: inventory', () => {
-  it('off-peak installs desire one holiday_source select per zone and one holiday schedule per zone x season, seeded as the season seed', () => {
+  it('off-peak installs desire one holiday_source select per zone and one holiday schedule per zone x mode, seeded as the mode seed', () => {
     const inv = inventoryFor(canonicalInput(OFF_PEAK));
     const sel = inv.find((o) => o.id === 'input_select.climate_zone_one_holiday_source')!;
     expect(sel).toEqual({
@@ -332,12 +332,12 @@ describe('item 63: inventory', () => {
       kind: 'helper',
       spec: { name: 'Climate Zone One holiday source', options: [...HOLIDAY_SOURCES] },
     });
-    const hol = inv.find((o) => o.id === 'schedule.climate_zone_one_summer_holiday')!;
-    const main = inv.find((o) => o.id === 'schedule.climate_zone_one_summer')!;
+    const hol = inv.find((o) => o.id === 'schedule.climate_zone_one_heat_cool_holiday')!;
+    const main = inv.find((o) => o.id === 'schedule.climate_zone_one_heat_cool')!;
     expect(hol.kind).toBe('schedule');
-    expect(hol.spec).toEqual({ name: 'Climate Zone One Summer holiday' });
+    expect(hol.spec).toEqual({ name: 'Climate Zone One Heat Cool holiday' });
     expect(hol.meta).toEqual(main.meta);
-    expect(inv.filter((o) => o.id.endsWith('_holiday'))).toHaveLength(6);
+    expect(inv.filter((o) => o.id.endsWith('_holiday'))).toHaveLength(9);
     expect(inv.filter((o) => o.id.endsWith('_holiday_source'))).toHaveLength(3);
   });
 

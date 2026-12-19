@@ -168,6 +168,8 @@ export function buildDiagnostics(input: DiagnosticsInput): string {
             entity: `sensor.<zone_${i + 1}_room_${j + 1}>`,
             ...(r.last_seen ? { last_seen: `sensor.<zone_${i + 1}_room_${j + 1}_last_seen>` } : {}),
           })),
+      // Contract v2: absent = heat, cool and heat_cool; [] = no schedules.
+      modes: Array.isArray(z.modes) ? z.modes : 'all',
       room_sensor_count: rooms.length,
       /** How many rooms carry an explicit label - a labelling bug shows up here. */
       room_sensors_labelled: rooms.filter((r) => !!r.name?.trim()).length,

@@ -35,14 +35,6 @@
       "device_class": "running"
     }
   },
-  "sensor.climate_next_block": {
-    "handler": "template",
-    "menu": "sensor",
-    "fields": {
-      "name": "Climate next block",
-      "state": "{% set season = {'Summer': 'summer', 'Winter': 'winter'}.get(states('input_select.climate_season'), states('input_select.climate_season') | lower) %}{% set others = ['summer', 'winter'] | reject('eq', season) | select('search', '_' ~ season ~ '$') | list %}{% set ns = namespace(ids=states.schedule | selectattr('entity_id', 'search', '^schedule\\.climate_[a-z0-9_]+_' ~ season ~ '$') | list) %}{% if others %}{% set ns.ids = ns.ids | rejectattr('entity_id', 'search', '_(' ~ (others | join('|')) ~ ')$') | list %}{% endif %}{% set evs = ns.ids | map(attribute='attributes.next_event') | reject('none') | list %}{{ evs | min if evs | count > 0 else 'unknown' }}"
-    }
-  },
   "sensor.climate_zone_four_runtime_expected": {
     "handler": "template",
     "menu": "sensor",

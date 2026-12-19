@@ -106,258 +106,87 @@
     }
   },
   {
-    "id": "schedule.climate_zone_one_summer",
+    "id": "schedule.climate_zone_one_heat",
     "kind": "schedule",
     "spec": {
-      "name": "Climate Zone One Summer"
+      "name": "Climate Zone One Heat"
     },
     "meta": {
       "week": {
         "monday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "tuesday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "wednesday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "thursday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "friday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "saturday": [
           {
             "from": "00:00:00",
-            "to": "08:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "08:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "sunday": [
           {
             "from": "00:00:00",
-            "to": "08:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "08:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ]
@@ -365,258 +194,87 @@
     }
   },
   {
-    "id": "schedule.climate_zone_one_summer_holiday",
+    "id": "schedule.climate_zone_one_heat_holiday",
     "kind": "schedule",
     "spec": {
-      "name": "Climate Zone One Summer holiday"
+      "name": "Climate Zone One Heat holiday"
     },
     "meta": {
       "week": {
         "monday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "tuesday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "wednesday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "thursday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "friday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "saturday": [
           {
             "from": "00:00:00",
-            "to": "08:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "08:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "sunday": [
           {
             "from": "00:00:00",
-            "to": "08:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "08:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ]
@@ -624,234 +282,87 @@
     }
   },
   {
-    "id": "schedule.climate_zone_one_winter",
+    "id": "schedule.climate_zone_one_cool",
     "kind": "schedule",
     "spec": {
-      "name": "Climate Zone One Winter"
+      "name": "Climate Zone One Cool"
     },
     "meta": {
       "week": {
         "monday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "tuesday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "wednesday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "thursday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "friday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "saturday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "sunday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ]
@@ -859,234 +370,277 @@
     }
   },
   {
-    "id": "schedule.climate_zone_one_winter_holiday",
+    "id": "schedule.climate_zone_one_cool_holiday",
     "kind": "schedule",
     "spec": {
-      "name": "Climate Zone One Winter holiday"
+      "name": "Climate Zone One Cool holiday"
     },
     "meta": {
       "week": {
         "monday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "tuesday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "wednesday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "thursday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "friday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "saturday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "sunday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "schedule.climate_zone_one_heat_cool",
+    "kind": "schedule",
+    "spec": {
+      "name": "Climate Zone One Heat Cool"
+    },
+    "meta": {
+      "week": {
+        "monday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
               "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "tuesday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "wednesday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "thursday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "friday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "saturday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "sunday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "schedule.climate_zone_one_heat_cool_holiday",
+    "kind": "schedule",
+    "spec": {
+      "name": "Climate Zone One Heat Cool holiday"
+    },
+    "meta": {
+      "week": {
+        "monday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "tuesday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "wednesday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "thursday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "friday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "saturday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "sunday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
             }
           }
         ]
@@ -1218,258 +772,87 @@
     }
   },
   {
-    "id": "schedule.climate_zone_two_summer",
+    "id": "schedule.climate_zone_two_heat",
     "kind": "schedule",
     "spec": {
-      "name": "Climate Zone Two Summer"
+      "name": "Climate Zone Two Heat"
     },
     "meta": {
       "week": {
         "monday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "tuesday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "wednesday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "thursday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "friday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "saturday": [
           {
             "from": "00:00:00",
-            "to": "08:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "08:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "sunday": [
           {
             "from": "00:00:00",
-            "to": "08:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "08:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ]
@@ -1477,258 +860,87 @@
     }
   },
   {
-    "id": "schedule.climate_zone_two_summer_holiday",
+    "id": "schedule.climate_zone_two_heat_holiday",
     "kind": "schedule",
     "spec": {
-      "name": "Climate Zone Two Summer holiday"
+      "name": "Climate Zone Two Heat holiday"
     },
     "meta": {
       "week": {
         "monday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "tuesday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "wednesday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "thursday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "friday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "saturday": [
           {
             "from": "00:00:00",
-            "to": "08:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "08:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "sunday": [
           {
             "from": "00:00:00",
-            "to": "08:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "08:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ]
@@ -1736,234 +948,87 @@
     }
   },
   {
-    "id": "schedule.climate_zone_two_winter",
+    "id": "schedule.climate_zone_two_cool",
     "kind": "schedule",
     "spec": {
-      "name": "Climate Zone Two Winter"
+      "name": "Climate Zone Two Cool"
     },
     "meta": {
       "week": {
         "monday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "tuesday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "wednesday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "thursday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "friday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "saturday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "sunday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ]
@@ -1971,234 +1036,277 @@
     }
   },
   {
-    "id": "schedule.climate_zone_two_winter_holiday",
+    "id": "schedule.climate_zone_two_cool_holiday",
     "kind": "schedule",
     "spec": {
-      "name": "Climate Zone Two Winter holiday"
+      "name": "Climate Zone Two Cool holiday"
     },
     "meta": {
       "week": {
         "monday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "tuesday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "wednesday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "thursday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "friday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "saturday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "sunday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "schedule.climate_zone_two_heat_cool",
+    "kind": "schedule",
+    "spec": {
+      "name": "Climate Zone Two Heat Cool"
+    },
+    "meta": {
+      "week": {
+        "monday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
               "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "tuesday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "wednesday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "thursday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "friday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "saturday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "sunday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "schedule.climate_zone_two_heat_cool_holiday",
+    "kind": "schedule",
+    "spec": {
+      "name": "Climate Zone Two Heat Cool holiday"
+    },
+    "meta": {
+      "week": {
+        "monday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "tuesday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "wednesday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "thursday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "friday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "saturday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "sunday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
             }
           }
         ]
@@ -2313,258 +1421,87 @@
     }
   },
   {
-    "id": "schedule.climate_zone_three_summer",
+    "id": "schedule.climate_zone_three_heat",
     "kind": "schedule",
     "spec": {
-      "name": "Climate Zone Three Summer"
+      "name": "Climate Zone Three Heat"
     },
     "meta": {
       "week": {
         "monday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "tuesday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "wednesday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "thursday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "friday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "saturday": [
           {
             "from": "00:00:00",
-            "to": "08:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "08:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "sunday": [
           {
             "from": "00:00:00",
-            "to": "08:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "08:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ]
@@ -2572,258 +1509,87 @@
     }
   },
   {
-    "id": "schedule.climate_zone_three_summer_holiday",
+    "id": "schedule.climate_zone_three_heat_holiday",
     "kind": "schedule",
     "spec": {
-      "name": "Climate Zone Three Summer holiday"
+      "name": "Climate Zone Three Heat holiday"
     },
     "meta": {
       "week": {
         "monday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "tuesday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "wednesday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "thursday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "friday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "12:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "12:00:00",
-            "to": "20:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "20:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block C",
-              "mode": "cool",
-              "cool_temp": 80
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "saturday": [
           {
             "from": "00:00:00",
-            "to": "08:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "08:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ],
         "sunday": [
           {
             "from": "00:00:00",
-            "to": "08:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
-            }
-          },
-          {
-            "from": "08:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "cool",
-              "cool_temp": 70
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "cool",
-              "cool_temp": 75
+              "block": "Day",
+              "mode": "heat",
+              "heat_temp": 68
             }
           }
         ]
@@ -2831,234 +1597,87 @@
     }
   },
   {
-    "id": "schedule.climate_zone_three_winter",
+    "id": "schedule.climate_zone_three_cool",
     "kind": "schedule",
     "spec": {
-      "name": "Climate Zone Three Winter"
+      "name": "Climate Zone Three Cool"
     },
     "meta": {
       "week": {
         "monday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "tuesday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "wednesday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "thursday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "friday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "saturday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "sunday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ]
@@ -3066,234 +1685,277 @@
     }
   },
   {
-    "id": "schedule.climate_zone_three_winter_holiday",
+    "id": "schedule.climate_zone_three_cool_holiday",
     "kind": "schedule",
     "spec": {
-      "name": "Climate Zone Three Winter holiday"
+      "name": "Climate Zone Three Cool holiday"
     },
     "meta": {
       "week": {
         "monday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "tuesday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "wednesday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "thursday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "friday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "saturday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
             }
           }
         ],
         "sunday": [
           {
             "from": "00:00:00",
-            "to": "04:00:00",
-            "data": {
-              "block": "Block B",
-              "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
-            }
-          },
-          {
-            "from": "04:00:00",
-            "to": "16:00:00",
-            "data": {
-              "block": "Block A",
-              "mode": "heat_cool",
-              "cool_temp": 80,
-              "heat_temp": 60
-            }
-          },
-          {
-            "from": "16:00:00",
             "to": "24:00:00",
             "data": {
-              "block": "Block B",
+              "block": "Day",
+              "mode": "cool",
+              "cool_temp": 78
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "schedule.climate_zone_three_heat_cool",
+    "kind": "schedule",
+    "spec": {
+      "name": "Climate Zone Three Heat Cool"
+    },
+    "meta": {
+      "week": {
+        "monday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
               "mode": "heat_cool",
-              "cool_temp": 85,
-              "heat_temp": 65
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "tuesday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "wednesday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "thursday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "friday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "saturday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "sunday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "schedule.climate_zone_three_heat_cool_holiday",
+    "kind": "schedule",
+    "spec": {
+      "name": "Climate Zone Three Heat Cool holiday"
+    },
+    "meta": {
+      "week": {
+        "monday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "tuesday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "wednesday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "thursday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "friday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "saturday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
+            }
+          }
+        ],
+        "sunday": [
+          {
+            "from": "00:00:00",
+            "to": "24:00:00",
+            "data": {
+              "block": "Day",
+              "mode": "heat_cool",
+              "cool_temp": 84,
+              "heat_temp": 66
             }
           }
         ]
@@ -3317,55 +1979,6 @@
         "Sunday",
         "Custom"
       ]
-    }
-  },
-  {
-    "id": "input_select.climate_season",
-    "kind": "helper",
-    "spec": {
-      "name": "Climate season",
-      "options": [
-        "Summer",
-        "Winter"
-      ]
-    }
-  },
-  {
-    "id": "input_select.climate_season_mode",
-    "kind": "helper",
-    "spec": {
-      "name": "Climate season mode",
-      "options": [
-        "Manual",
-        "Semi-auto",
-        "Full-auto"
-      ]
-    }
-  },
-  {
-    "id": "input_number.climate_season_confirm_days",
-    "kind": "helper",
-    "spec": {
-      "name": "Climate season confirm days",
-      "min": 1,
-      "max": 14,
-      "step": 1
-    },
-    "meta": {
-      "seed": 3
-    }
-  },
-  {
-    "id": "input_number.climate_season_dwell_days",
-    "kind": "helper",
-    "spec": {
-      "name": "Climate season dwell days",
-      "min": 1,
-      "max": 60,
-      "step": 1
-    },
-    "meta": {
-      "seed": 14
     }
   },
   {
@@ -3458,13 +2071,6 @@
     }
   },
   {
-    "id": "sensor.climate_next_block",
-    "kind": "template_sensor",
-    "spec": {
-      "name": "Climate next block"
-    }
-  },
-  {
     "id": "sensor.climate_outdoor_temp",
     "kind": "template_sensor",
     "spec": {
@@ -3515,7 +2121,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Climate: runtime learning",
-      "sig": "2f8f60e1"
+      "sig": "0cad5897"
     }
   },
   {

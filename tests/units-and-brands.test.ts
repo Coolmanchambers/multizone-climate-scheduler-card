@@ -101,21 +101,11 @@ describe('item 51: non-Nest fan timers', () => {
   });
 });
 
-describe('item 51: next-block sensor ignores a sibling season keyed <x>_<season>', () => {
-  it('emits the reject list from the configured keys', async () => {
-    const flows = await captureFlows(
-      canonicalInput({
-        seasons: [
-          { key: 'summer', name: 'Summer', default_mode: 'cool' },
-          { key: 'late_summer', name: 'Late Summer', default_mode: 'cool' },
-        ],
-      }),
-    );
-    const state = String(flows['sensor.climate_next_block']!.fields.state);
-    expect(state).toContain("{% set others = ['summer', 'late_summer'] | reject('eq', season) | select('search', '_' ~ season ~ '$') | list %}");
-    expect(state).toContain("rejectattr('entity_id', 'search', '_(' ~ (others | join('|')) ~ ')$')");
-    // the holiday twins are still excluded by the `$` anchor after the season
-    expect(state).toContain("'^schedule\\.climate_[a-z0-9_]+_' ~ season ~ '$'");
+describe('contract v2: the next-block sensor is retired', () => {
+  it('no install desires it and the executor has no flow for it', async () => {
+    const input = canonicalInput();
+    expect(inventoryFor(input).map((o) => o.id)).not.toContain('sensor.climate_next_block');
+    expect(Object.keys(await captureFlows(input))).not.toContain('sensor.climate_next_block');
   });
 });
 

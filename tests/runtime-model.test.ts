@@ -72,7 +72,7 @@ function replay(temps: number[], hours: number[], opts: { marginPct?: number; le
       today: `2026-01-${String(i + 1).padStart(2, '0')}`,
       lam,
       marginPct: opts.marginPct ?? 20,
-      season: opts.seasons?.[i] ?? 'Summer',
+      mode: opts.seasons?.[i] ?? 'cool',
     });
     m = r.model;
     models.push(m);
@@ -87,7 +87,7 @@ function learned(seed = 11): RuntimeModel {
   return replay(temps, runtime(STEADY, temps, rnd)).models[29]!;
 }
 function step(m: RuntimeModel, y: number, T: number, extra: Partial<Parameters<typeof nightlyStep>[1]> = {}) {
-  return nightlyStep(m, { runtimeHours: y, t: scaleTemp(T, 'F'), today: '2026-03-01', lam: forgetting(30), marginPct: 20, season: 'Summer', ...extra }).model;
+  return nightlyStep(m, { runtimeHours: y, t: scaleTemp(T, 'F'), today: '2026-03-01', lam: forgetting(30), marginPct: 20, mode: 'cool', ...extra }).model;
 }
 
 describe('runtime model blob', () => {
@@ -112,7 +112,7 @@ describe('runtime model blob', () => {
       expect(back.n).toBe(m.n);
       expect(back.d).toBe(m.d);
       expect(back.a).toBe(m.a);
-      expect(back.s).toBe('Summer');
+      expect(back.s).toBe('cool');
       expect(Math.abs(back.w - m.w)).toBeLessThan(1e-3);
       expect(Math.abs(back.sty - m.sty)).toBeLessThan(1e-3);
     }
@@ -168,7 +168,7 @@ describe('learning', () => {
 
   it('an off day (unit never ran) is stamped but never learned from and never alerts', () => {
     const last = learned();
-    const off = nightlyStep(last, { runtimeHours: 0.1, t: 0.4, today: '2026-02-02', lam: 0.9, marginPct: 20, season: 'Summer' });
+    const off = nightlyStep(last, { runtimeHours: 0.1, t: 0.4, today: '2026-02-02', lam: 0.9, marginPct: 20, mode: 'cool' });
     expect(off.outcome).toBe('off_day');
     expect(off.model.n).toBe(last.n);
     expect(off.model.w).toBe(last.w);
@@ -177,21 +177,37 @@ describe('learning', () => {
     expect(off.model.a).toBe('');
   });
 
-  it('a season switch restarts learning from nothing', () => {
+  it('a switch between heating and cooling modes restarts learning from nothing', () => {
     const last = learned();
-    expect(last.s).toBe('Summer');
-    const winter = step(last, 4, 60, { season: 'Winter' });
+    expect(last.s).toBe('cool');
+    const winter = step(last, 4, 60, { mode: 'heat_cool' });
     expect(winter.n).toBe(1);
     expect(winter.w).toBe(1);
-    expect(winter.s).toBe('Winter');
+    expect(winter.s).toBe('heat_cool');
     expect(winter.a).toBe('');
-    // The same season keeps learning.
+    // The same mode keeps learning.
     const same = step(last, 6.5, 88);
     expect(same.n).toBe(last.n + 1);
-    // A model with no season recorded (fresh, or pre-season installs) adopts the current one.
-    const adopted = step({ ...last, s: '' }, 6.5, 88, { season: 'Autumn' });
+    // A model with no mode recorded (fresh, or pre-season installs) adopts the current one.
+    const adopted = step({ ...last, s: '' }, 6.5, 88, { mode: 'heat' });
     expect(adopted.n).toBe(last.n + 1);
-    expect(adopted.s).toBe('Autumn');
+    expect(adopted.s).toBe('heat');
+    // Off, dry or fan_only keep the recorded mode and keep learning.
+    const off = step(last, 6.5, 88, { mode: 'off' });
+    expect(off.n).toBe(last.n + 1);
+    expect(off.s).toBe('cool');
+  });
+
+  it("contract v2 upgrade: a model learned under the season 'Winter' keeps its history in heat_cool (the upgrade shape)", () => {
+    const winter = { ...learned(), s: 'Winter' };
+    const first = step(winter, 6.5, 88, { mode: 'heat_cool' });
+    expect(first.n).toBe(winter.n + 1);
+    expect(first.w).toBeGreaterThan(1);
+    expect(first.s).toBe('heat_cool');
+    // A thermostat that is off that night keeps the season name, and still no reset later.
+    const offNight = step(winter, 6.5, 88, { mode: 'off' });
+    expect(offNight.s).toBe('Winter');
+    expect(step(offNight, 6.5, 88, { mode: 'heat_cool', today: '2026-03-02' }).n).toBe(winter.n + 2);
   });
 });
 
@@ -331,7 +347,7 @@ describe('alerting', () => {
     const m = models[models.length - 1]!;
     expect(inRange(m, scaleTemp(90, 'F'))).toBe(true);
     expect(inRange(m, scaleTemp(62, 'F'))).toBe(false);
-    const cold = nightlyStep(m, { runtimeHours: 30, t: scaleTemp(62, 'F'), today: '2026-03-01', lam: 0.93, marginPct: 20, season: 'Summer' });
+    const cold = nightlyStep(m, { runtimeHours: 30, t: scaleTemp(62, 'F'), today: '2026-03-01', lam: 0.93, marginPct: 20, mode: 'cool' });
     expect(cold.model.a).not.toBe('spike');
     expect(cold.model.ch).toBe(m.ch);
   });

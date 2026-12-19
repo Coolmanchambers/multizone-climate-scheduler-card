@@ -25,10 +25,10 @@ import {
   roomAutomation,
   parseSignature,
   contentHash,
-  seasonMapExpr,
+  canonicalString,
   type ZoneRef,
 } from './lib/automation-payloads';
-import { parseEntityId, zoneEntityId, globalEntityId } from './lib/naming';
+import { parseEntityId, zoneEntityId, globalEntityId, MODE_KEYS } from './lib/naming';
 import type { TimeRange, DayKey } from './lib/schedule-ranges';
 
 export interface ExecContext {
@@ -219,7 +219,7 @@ function zoneFor(entityId: string, ctx: ExecContext): ZoneRef | null {
     entityId,
     ctx.prefix,
     ctx.zones.map((z) => z.slug),
-    ctx.seasons.map((s) => s.key),
+    [...MODE_KEYS, ...ctx.seasons.map((s) => s.key)],
   );
   if (!parsed?.zone) return null;
   return ctx.zones.find((z) => z.slug === parsed.zone) ?? null;
@@ -499,32 +499,6 @@ function templateFlowSpec(id: string, spec: Record<string, unknown>, ctx: ExecCo
       },
     };
   }
-  if (id === `sensor.${p}_next_block`) {
-    // Zone-agnostic on purpose: enumerating schedules dynamically means the
-    // template never goes stale when zones are added, and the season name→key
-    // map survives renames (QA-R finding A2-7).
-    const sel = `input_select.${p}_season`;
-    // Item 51: `^schedule\.p_[a-z0-9_]+_summer$` also matched a season keyed
-    // `late_summer`, because the zone part swallowed `up_late`. Every OTHER
-    // season key that ends in `_<season>` is rejected explicitly; the id list
-    // stays zone-agnostic (QA-R A2-7) and the `$` anchor keeps holiday twins out.
-    const keys = `[${ctx.seasons.map((s) => `'${String(s.key)}'`).join(', ')}]`;
-    return {
-      handler: 'template',
-      menu: 'sensor',
-      domain: 'sensor',
-      fields: {
-        name,
-        state:
-          `{% set season = ${seasonMapExpr(ctx.seasons)}.get(states('${sel}'), states('${sel}') | lower) %}` +
-          `{% set others = ${keys} | reject('eq', season) | select('search', '_' ~ season ~ '$') | list %}` +
-          `{% set ns = namespace(ids=states.schedule | selectattr('entity_id', 'search', '^schedule\\.${p}_[a-z0-9_]+_' ~ season ~ '$') | list) %}` +
-          `{% if others %}{% set ns.ids = ns.ids | rejectattr('entity_id', 'search', '_(' ~ (others | join('|')) ~ ')$') | list %}{% endif %}` +
-          `{% set evs = ns.ids | map(attribute='attributes.next_event') | reject('none') | list %}` +
-          `{{ evs | min if evs | count > 0 else 'unknown' }}`,
-      },
-    };
-  }
   if (id === `sensor.${p}_outdoor_temp` && spec.source === 'weather') {
     if (!ctx.weatherEntity) return null;
     return {
@@ -576,11 +550,28 @@ function automationPayload(uid: string, ctx: ExecContext): Record<string, unknow
   return null;
 }
 
+const hhmm = (t: unknown): string => String(t ?? '').slice(0, 5);
+
+/** Read a just-created schedule back and compare its week to what was sent. */
+async function verifyScheduleWeek(hass: HassLike, id: string, itemId: string, sent: Record<string, unknown>): Promise<void> {
+  const items = (await hass.callWS!({ type: 'schedule/list' })) as Array<Record<string, unknown>>;
+  const item = Array.isArray(items) ? items.find((i) => i.id === itemId) : undefined;
+  if (!item) throw new Error(`${id} was created but cannot be read back`);
+  const rows = (v: unknown): string =>
+    JSON.stringify(
+      (Array.isArray(v) ? (v as TimeRange[]) : []).map((r) => [hhmm(r.from), hhmm(r.to), canonicalString(r.data ?? {})]),
+    );
+  for (const d of DAY_KEYS) {
+    if (rows(item[d]) !== rows(sent[d])) throw new Error(`${id} read back with a different ${d} than its seed`);
+  }
+}
+
 async function createOne(
   hass: HassLike,
   a: Extract<PlanAction, { op: 'create' }>,
   ctx: ExecContext,
   register: (rec: CreatedRecord) => void = () => {},
+  journal: (uid: string, body: Record<string, unknown>) => void = () => {},
 ): Promise<CreatedRecord | null> {
   // A config entry joins the rollback list the moment its flow completes, so
   // a failed locate/rename afterwards still removes the entry (0.7.7 review).
@@ -615,6 +606,8 @@ async function createOne(
     if (preexisting) {
       const stored = parseSignature(preexisting.description);
       if (stored && contentHash(preexisting) === stored) {
+        // An overwrite like any Update: journaled so a failed Apply puts it back.
+        journal(uid, preexisting);
         await hass.callApi!('POST', `config/automation/config/${uid}`, payload);
         await labelAutomation(hass, uid, String(payload.alias), ctx);
         ctx.log(`Recreated ${a.id} (existed in storage, pristine)`);
@@ -702,6 +695,14 @@ async function createOne(
         ctx.log(`NOTE: created ${a.id} but could not confirm it starts OFF - check the zone switch before enabling`);
       }
     }
+    if (domain === 'schedule') {
+      // Contract v2 delete safety: the old season schedules are deleted later
+      // in this Apply, so a mode schedule must hold its seeded week before
+      // anything is deleted. A mismatch throws, which removes this run's creates.
+      register({ kind: 'collection', domain, itemId, registered: true });
+      await verifyScheduleWeek(hass, a.id, itemId, body);
+      return { kind: 'collection', domain, itemId, registered: true };
+    }
     return { kind: 'collection', domain, itemId };
   }
   if (a.kind === 'template_sensor' || a.kind === 'stats_sensor') {
@@ -779,7 +780,9 @@ async function createOne(
   return null;
 }
 
-async function rollback(hass: HassLike, created: CreatedRecord[], ctx: ExecContext): Promise<void> {
+/** True when every record was removed (or had never landed). */
+async function rollback(hass: HassLike, created: CreatedRecord[], ctx: ExecContext): Promise<boolean> {
+  let all = true;
   for (const rec of [...created].reverse()) {
     try {
       if (rec.kind === 'collection') {
@@ -793,9 +796,11 @@ async function rollback(hass: HassLike, created: CreatedRecord[], ctx: ExecConte
     } catch {
       // A create that never landed has nothing to remove.
       if (rec.kind === 'automation' && (await liveAutomation(hass, rec.automationId!).catch(() => undefined)) === null) continue;
+      all = false;
       ctx.log(`ROLLBACK FAILED for ${rec.itemId ?? rec.automationId ?? rec.entryId} - remove manually`);
     }
   }
+  return all;
 }
 
 /**
@@ -897,8 +902,11 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
   let rooms: string[] = [];
   const engineUid = `${ctx.prefix}_mzcs_engine`;
   let engineCounted = false;
-  const restoreEngine = async (): Promise<void> => {
-    if (!engineBefore) return;
+  /** True when the engine is untouched or back to its pre-Apply body. */
+  const restoreEngine = async (): Promise<boolean> => {
+    // Room automations removed early: the previous body leaves their zones out,
+    // so the engine is regenerated from the room automations still live.
+    if (!engineBefore && !roomsRemovedEarly) return true;
     try {
       // Never cover a thermostat whose room automation still exists.
       const left: string[] = [];
@@ -906,25 +914,43 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
         if (z.rooms?.length && (await liveAutomation(hass, `${ctx.prefix}_mzcs_room_${z.slug}`).catch(() => true))) left.push(z.slug);
       const now = await liveAutomation(hass, engineUid).catch(() => 'unreadable');
       ctx.log(`snapshot before restore ${engineUid}: ${JSON.stringify(now)}`);
-      const body = left.length ? automationPayload(engineUid, engineWithout({ ...ctx, steering: false }, left))! : engineBefore;
+      const regen = left.length > 0 || roomsRemovedEarly || !engineBefore;
+      const body = regen ? automationPayload(engineUid, engineWithout({ ...ctx, steering: false }, left))! : engineBefore!;
       await hass.callApi!('POST', `config/automation/config/${engineUid}`, body);
+      if (regen && !left.length) {
+        ctx.log(`REGENERATED ${engineUid}: it schedules every zone, since no room automation is live`);
+        return false;
+      }
       if (left.length) {
         ctx.log(
           `LEFTOVER ROOM AUTOMATIONS for ${left.join(', ')}: they still exist, so ${engineUid} does NOT schedule those zones. ` +
             `It schedules the others. Run Apply again, or delete those automations.`,
         );
-      } else {
-        if (engineCounted) result.updated--;
-        ctx.log(`RESTORED ${engineUid} to its previous config; it schedules these zones again. Run Apply again to retry room control.`);
+        // A current-generation engine: it reads this run's new schedules.
+        return false;
       }
+      if (engineCounted) result.updated--;
+      ctx.log(`RESTORED ${engineUid} to its previous config; it schedules these zones again. Run Apply again to retry room control.`);
+      return true;
     } catch (e) {
       ctx.log(
         `RESTORE FAILED for ${engineUid} (${errText(e)}): check it, or zones with room sensors may have NO scheduled writes. ` +
           `Previous config: ${JSON.stringify(engineBefore)}`,
       );
+      return false;
     }
   };
   let phase = 'create';
+  // Every automation body the update phase overwrote, as it was: put back if
+  // the create or update phase fails (contract v2 delete safety).
+  const updatedBodies: Array<{ uid: string; body: Record<string, unknown>; counted?: boolean; fromCreate?: boolean }> = [];
+  let deleting = 0;
+  // A room automation removed before the main phases: the engine that covers
+  // its zone again is the NEW one, so a rollback must not put the old back.
+  let roomsRemovedEarly = false;
+  // A customized (or generator-less) engine or room automation was kept: it may
+  // still read the objects this plan retires.
+  let keptStaleWriter = false;
   const isRoom = (a: PlanAction): boolean => a.id.startsWith(`automation:${ctx.prefix}_mzcs_room_`);
   const uidOf = (slug: string): string => `${ctx.prefix}_mzcs_room_${slug}`;
   rooms = plan.create.filter(isRoom).map((a) => a.id.slice('automation:'.length));
@@ -975,6 +1001,7 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
       const gone = plan.delete.filter((a) => a.id === `automation:${uidOf(slug)}`);
       if (gone.length) {
         const r = await executePlan(hass, { create: [], adopt: [], update: [], delete: gone, noop: [] }, ctx, true);
+        if (r.deleted) roomsRemovedEarly = true;
         result.deleted += r.deleted;
         result.skipped += r.skipped;
         result.ok &&= r.ok;
@@ -987,6 +1014,8 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
       else blind = true;
     }
     if (left.length) {
+      // A surviving room automation may build schedule ids at run time.
+      keptStaleWriter = true;
       // Every helper and schedule a survivor reads stays; all of them if one cannot be read.
       const kept = plan.delete.filter((a) => !a.id.startsWith('automation:') && (blind || new RegExp(`${a.id}(?![a-z0-9_])`).test(reads)));
       for (const a of kept) ctx.log(`KEEP ${a.id} - its room automation still exists`);
@@ -1048,15 +1077,27 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
   }
   try {
     for (const a of plan.create) {
-      const rec = await createOne(hass, a, ctx, (r) => createdRecords.push(r));
+      const rec = await createOne(
+        hass,
+        a,
+        ctx,
+        (r) => createdRecords.push(r),
+        (uid, body) => updatedBodies.push({ uid, body, fromCreate: true }),
+      );
       if (rec) {
         if (!rec.preexisted && !rec.registered) createdRecords.push(rec);
         result.created++;
+        if (rec.preexisted) {
+          const j = updatedBodies.find((b) => b.fromCreate && b.uid === rec.automationId);
+          if (j) j.counted = true;
+        }
         ctx.log(`Created ${a.id}`);
         if (!a.id.startsWith('automation:')) await labelEntity(hass, a.id);
       } else if (rooms.includes(a.id.slice('automation:'.length))) {
         throw new Error(`${a.id} was not created`);
       } else {
+        // A customized engine found in storage stays as it is, reading what it reads.
+        if (a.id === `automation:${engineUid}` || isRoom(a)) keptStaleWriter = true;
         result.skipped++;
       }
     }
@@ -1096,25 +1137,39 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
         const payload = automationPayload(uid, ctx);
         if (!payload) {
           result.skipped++;
+          if (uid === engineUid || isRoom(a)) keptStaleWriter = true;
           ctx.log(`KEEP ${a.id} - no generator for this automation`);
         } else {
-          let posting = false;
+          let existing: Record<string, unknown> | null;
           try {
-            const existing = (await hass.callApi('GET', `config/automation/config/${uid}`)) as Record<string, unknown>;
-            const stored = parseSignature(existing?.description);
-            if (stored && contentHash(existing) === stored) {
-              posting = true;
-              await hass.callApi('POST', `config/automation/config/${uid}`, payload);
-              result.updated++;
-              ctx.log(`Regenerated ${a.id} (config changed; automation was untouched)`);
-            } else {
-              result.skipped++;
-              ctx.log(`KEEP ${a.id} - customized since generation; review it manually`);
-            }
-          } catch {
+            existing = (await hass.callApi('GET', `config/automation/config/${uid}`)) as Record<string, unknown>;
+          } catch (e) {
+            // Unknown state: deleting what it reads later in this Apply could
+            // leave its zones with nothing, so the whole run is undone. A real
+            // 404 is known: it is gone, there is nothing to overwrite.
+            if (!isNotFound(e)) throw new Error(`${a.id} could not be read (${errText(e)})`);
+            existing = null;
+          }
+          const stored = parseSignature(existing?.description);
+          if (!existing) {
             result.skipped++;
-            if (posting && uid === engineUid) result.ok = false;
-            ctx.log(`KEEP ${a.id} - could not read or write its config`);
+            ctx.log(`KEEP ${a.id} - it no longer exists; the next dry-run plans it again`);
+          } else if (stored && contentHash(existing) === stored) {
+            // Recorded BEFORE the write: it can land and still report failure.
+            updatedBodies.push({ uid, body: existing });
+            ctx.log(`snapshot ${uid}: ${JSON.stringify(existing)}`);
+            try {
+              await hass.callApi('POST', `config/automation/config/${uid}`, payload);
+            } catch (e) {
+              throw new Error(`${a.id} could not be written (${errText(e)})`);
+            }
+            result.updated++;
+            updatedBodies[updatedBodies.length - 1]!.counted = true;
+            ctx.log(`Regenerated ${a.id} (config changed; automation was untouched)`);
+          } else {
+            result.skipped++;
+            if (uid === engineUid || isRoom(a)) keptStaleWriter = true;
+            ctx.log(`KEEP ${a.id} - customized since generation; review it manually`);
           }
         }
       } else if ((a.kind === 'template_sensor' || a.kind === 'stats_sensor') && hass.callWS) {
@@ -1159,7 +1214,20 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
       }
     }
     phase = 'delete';
+    // Automations first: whether a customized writer survives is known before
+    // any helper or schedule it may read is touched.
+    const isAuto = (a: PlanAction) => a.id.startsWith('automation:');
+    plan = { ...plan, delete: [...plan.delete.filter(isAuto), ...plan.delete.filter((a) => !isAuto(a))] };
     for (const a of plan.delete) {
+      deleting++;
+      if (keptStaleWriter && !isAuto(a)) {
+        // The kept writer may read it (the old engine builds schedule ids at
+        // run time, so a text search cannot tell): keep it.
+        result.skipped++;
+        result.ok = false;
+        ctx.log(`KEEP ${a.id} - a customized schedule automation was kept and may still read it`);
+        continue;
+      }
       if (a.id.startsWith('automation:')) {
         const uid = a.id.slice('automation:'.length);
         // Deleting is a stronger act than overwriting: only signature-pristine
@@ -1178,6 +1246,7 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
         const stored = parseSignature(cfg.description);
         if (!(stored && contentHash(cfg) === stored)) {
           result.skipped++;
+          if (uid === engineUid || isRoom(a)) keptStaleWriter = true;
           ctx.log(`KEEP ${a.id} - customized or unsigned; delete it manually if intended`);
           continue;
         }
@@ -1261,7 +1330,7 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
           a.id,
           ctx.prefix,
           ctx.zones.map((z) => z.slug),
-          ctx.seasons.map((s) => s.key),
+          [...MODE_KEYS, ...ctx.seasons.map((s) => s.key)],
         );
         if (parsed?.cls === 'room_override_timer' && parsed.zone) {
           try {
@@ -1302,12 +1371,54 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
     }
   } catch (e) {
     result.ok = false;
+    if (phase === 'delete') {
+      // Deletes run last, after every create and update landed: undoing the
+      // creates now would leave zones with neither their old objects nor the
+      // new ones. Stop deleting and keep everything; the next dry-run plans the
+      // leftovers again.
+      const left = plan.delete.slice(deleting - 1).map((a) => a.id);
+      ctx.log(
+        `ERROR during delete: ${e instanceof Error ? e.message : String(e)} - stopped deleting. Everything created and ` +
+          `updated in this run is KEPT. Not deleted: ${left.join(', ')}. Run the dry-run again to retry them.`,
+      );
+      return result;
+    }
     ctx.log(
-      `ERROR during ${phase}: ${e instanceof Error ? e.message : String(e)} - rolling back this run's creates. ` +
-        `Already-applied updates/deletes from this run are NOT reverted; see the log above for what landed.`,
+      `ERROR during ${phase}: ${e instanceof Error ? e.message : String(e)} - rolling back this run: updated automations ` +
+        `go back to their previous config and this run's creates are removed. Helper and sensor renames are NOT reverted.`,
     );
-    await rollback(hass, createdRecords, ctx);
-    await restoreEngine();
+    // The creates are removed only when every writer that may read them is
+    // back to its previous body; otherwise they stay (nothing was deleted, so
+    // every old reader still has its objects too).
+    // Room automations removed early: the new engine alone covers their zones,
+    // and the new room automations cover theirs. Keep the whole new side.
+    let allBack = !roomsRemovedEarly;
+    if (roomsRemovedEarly) ctx.log('KEPT the new automations: room automations were removed earlier in this run');
+    for (const { uid, body, counted, fromCreate } of [...updatedBodies].reverse()) {
+      if (roomsRemovedEarly) break;
+      try {
+        await hass.callApi!('POST', `config/automation/config/${uid}`, body);
+        if (counted) {
+          if (fromCreate) result.created--;
+          else result.updated--;
+        }
+        ctx.log(`RESTORED ${uid} to its previous config`);
+      } catch (re) {
+        allBack = false;
+        ctx.log(`RESTORE FAILED for ${uid} (${errText(re)}). Previous config: ${JSON.stringify(body)}`);
+      }
+    }
+    // Created automations go first: the engine restore covers a zone only
+    // once its room automation is confirmed gone.
+    const autoRecs = createdRecords.filter((r) => r.kind === 'automation');
+    const otherRecs = createdRecords.filter((r) => r.kind !== 'automation');
+    // A created writer that could not be removed still reads the new objects.
+    if (allBack && !(await rollback(hass, autoRecs, ctx))) allBack = false;
+    // Always: it covers every zone whose room automation is not live (and
+    // stands aside when rooms were removed early). False = not the old body.
+    if (!(await restoreEngine())) allBack = false;
+    if (allBack) await rollback(hass, otherRecs, ctx);
+    else ctx.log(`KEPT this run's creates: an automation that reads them is still the new one. Nothing was deleted. Run the dry-run again.`);
   }
   return result;
 }

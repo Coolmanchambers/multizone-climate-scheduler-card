@@ -7,6 +7,8 @@ import { parseSignature, contentHash } from './lib/automation-payloads';
 import type { ExistingObject, ObjectKind } from './lib/provisioning';
 import { MZCS_LABEL } from './lib/provisioning';
 
+const DAY_KEYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'] as const;
+
 interface ListItem {
   id?: string;
   name?: string;
@@ -240,6 +242,9 @@ export async function fetchExisting(
   zones: string[],
   seasons: string[],
 ): Promise<ExistingObject[]> {
+  // Contract v2: the mode schedules always parse; the given season keys name
+  // the old season schedules (migration seeds, then their Deletes).
+  seasons = [...new Set([...MODE_KEYS, ...seasons])];
   const candidates: Array<{ id: string; kind: ObjectKind }> = [];
   const candidateIds = new Set<string>();
   for (const entityId in hass.states) {
@@ -318,6 +323,7 @@ export async function fetchExisting(
     const cfg = uniq ? configs.get(`${domain}.${uniq}`) : configs.get(c.id);
     const st = hass.states[c.id];
     let spec: Record<string, unknown> = {};
+    let week: ExistingObject['week'];
     if (c.id.startsWith('input_number.') && cfg) {
       const unit = (cfg as { unit_of_measurement?: string }).unit_of_measurement;
       spec = { name: cfg.name, min: cfg.min, max: cfg.max, step: cfg.step, ...(unit != null ? { unit } : {}) };
@@ -330,6 +336,8 @@ export async function fetchExisting(
       // schedule editor after provisioning; the wizard's week is a creation
       // seed (meta), so a re-run Apply never stomps user schedule edits.
       spec = { name: cfg.name };
+      // Contract v2 migration reads the live week to seed the mode schedules.
+      week = Object.fromEntries(DAY_KEYS.filter((d) => Array.isArray(cfg[d])).map((d) => [d, cfg[d]])) as ExistingObject['week'];
     } else if (c.id.startsWith('input_text.') && st) {
       // Backlog 55: the text cap is part of the spec (255) so pre-0.7.7 helpers
       // created at HA's default 100 plan ONE Update each and self-heal on
@@ -347,6 +355,7 @@ export async function fetchExisting(
       kind: c.kind,
       spec,
       managed: (registry.get(c.id)?.labels ?? []).includes(MZCS_LABEL),
+      ...(week ? { week } : {}),
     });
   }
 

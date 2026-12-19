@@ -25,6 +25,7 @@ import {
 } from '../../src/lib/provisioning';
 import { automationSignatures, type ZoneRef } from '../../src/lib/automation-payloads';
 import { slugify } from '../../src/lib/naming';
+import { defaultSchedules } from '../../src/lib/default-schedules';
 import {
   engineAutomation,
   fanAutomation,
@@ -125,14 +126,9 @@ export const STEERING_ZONES = [
 export function canonicalInput(overrides: FixtureOverrides = {}): ProvisionInput {
   const seasons = overrides.seasons ?? CANONICAL_SEASONS;
   const zones = overrides.zones ?? CANONICAL_ZONES;
-  // Each zone gets the same two-season week; a season beyond the canonical two
-  // reuses the mixed-mode set so the fixture scales without new literals.
-  const schedules: ProvisionInput['schedules'] = {};
-  for (const z of zones) {
-    schedules[slugify(z.name)] = Object.fromEntries(
-      seasons.map((s) => [s.key, s.key === 'summer' ? SUMMER_SET : WINTER_SET]),
-    );
-  }
+  // Contract v2: each zone's default seeds per mode (seasons provision nothing;
+  // the realistic season weeks feed the migration tests instead).
+  const schedules: ProvisionInput['schedules'] = defaultSchedules(zones.map((z) => slugify(z.name)));
   return provisionInputFromConfig(
     {
       prefix: overrides.prefix,

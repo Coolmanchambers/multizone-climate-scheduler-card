@@ -4,11 +4,15 @@
 // guarantee: plan(applyPlan(plan(...)), desired) has zero actionable entries.
 
 import type { BlockMode, DayGranularity, TemperatureUnits } from '../types';
+import { defaultModeScheduleSet } from './default-schedules';
 import { resolveEcoPreset, resolveOffPeak, normalizeRoomSensors } from '../types';
 import {
   zoneEntityId,
   zoneScheduleId,
   zoneHolidayScheduleId,
+  zoneModes,
+  MODE_KEYS,
+  MODE_LABELS,
   globalEntityId,
   automationUniqueId,
   automationAlias,
@@ -95,9 +99,19 @@ export interface ProvisionInput {
   /** Item 51: the temperature unit the degree-valued helpers and templates use; absent = 'F'. */
   units?: TemperatureUnits;
   zones: ProvisionZone[];
+  /**
+   * Contract v2: seasons provision nothing. They name the OLD season schedules,
+   * which the card reads to seed the mode schedules and which plan as Deletes.
+   */
   seasons: ProvisionSeason[];
-  /** zone slug → season key → blocks */
+  /** zone slug -> mode -> default seed blocks (fresh installs) */
   schedules: Record<string, Record<string, ScheduleSet>>;
+  /**
+   * zone slug -> mode (or `<mode>_holiday`) -> seed week migrated from the
+   * zone's old season schedules (mode-migration.ts). Wins over `schedules`.
+   * Creation-only (`meta`), never compared.
+   */
+  seedWeeks?: Record<string, Record<string, Partial<Record<DayKey, TimeRange[]>>>>;
   features: {
     fan_timer: boolean;
     anomaly_alerts: boolean;
@@ -160,6 +174,11 @@ export interface ExistingObject {
    * NEVER part of `spec`. undefined = not a sensor, or not determinable.
    */
   foreignEntry?: boolean;
+  /**
+   * Schedules only: the live week, read for the contract v2 migration seeds.
+   * Reporting only - NEVER part of `spec` (blocks belong to the editor).
+   */
+  week?: Partial<Record<DayKey, TimeRange[]>>;
 }
 
 export type PlanAction =
@@ -198,8 +217,6 @@ export interface Plan {
 function numberHelpers(units: TemperatureUnits): Array<{ cls: GlobalClass; min: number; max: number; step: number; initial: number; unit?: string }> {
   const c = units === 'C';
   return [
-    { cls: 'season_confirm_days', min: 1, max: 14, step: 1, initial: 3 },
-    { cls: 'season_dwell_days', min: 1, max: 60, step: 1, initial: 14 },
     c
       ? { cls: 'dev_green_max', min: 1, max: 6, step: 1, initial: 1, unit: '°C' }
       : { cls: 'dev_green_max', min: 1, max: 10, step: 1, initial: 2, unit: '°F' },
@@ -501,25 +518,31 @@ export function buildDesired(input: ProvisionInput): DesiredObject[] {
         out.push({ id: zoneEntityId('room_hold', p, z.slug), kind: 'helper', spec: { name: `${label} ${z.name} room hold`, max: 255 } });
       }
     }
-    for (const s of input.seasons) {
-      const set = input.schedules[z.slug]?.[s.key];
-      if (!set) throw new Error(`Missing schedule for ${z.slug}/${s.key}.`);
+    // Contract v2: one schedule per mode the zone is scheduled in (none for
+    // `modes: []`). The seed is migrated from the zone's old season schedule
+    // when there was one, else the default one-block day.
+    for (const m of zoneModes(z)) {
+      const seeded = input.seedWeeks?.[z.slug];
+      const set = input.schedules[z.slug]?.[m];
+      // No migrated week and no wizard set: the default seed (creation-only,
+      // so it never moves a plan once the schedule exists).
+      const week = seeded?.[m] ?? weeklySpec(set ?? defaultModeScheduleSet(m));
       out.push({
-        id: zoneScheduleId(p, z.slug, s.key),
+        id: zoneScheduleId(p, z.slug, m),
         kind: 'schedule',
-        spec: { name: `${label} ${z.name} ${s.name}` },
-        meta: { week: weeklySpec(set) },
+        spec: { name: `${label} ${z.name} ${MODE_LABELS[m]}` },
+        meta: { week },
       });
-      // Item 63: the off-peak HOLIDAY twin of every zone x season schedule,
-      // only on installs with off-peak configured. Seeded as a copy of the
-      // seed week (= "Weekday rows", the default source); the card re-syncs it
-      // from the LIVE main schedule after Apply and on every Save.
+      // Item 63: the off-peak HOLIDAY twin, only on installs with off-peak
+      // configured. Seeded from the old season twin when there was one (a
+      // Custom twin survives), else as a copy of the seed week (= "Weekday
+      // rows"); the card re-syncs derived twins after Apply and on every Save.
       if (zoneHoliday) {
         out.push({
-          id: zoneHolidayScheduleId(p, z.slug, s.key),
+          id: zoneHolidayScheduleId(p, z.slug, m),
           kind: 'schedule',
-          spec: { name: `${label} ${z.name} ${s.name} holiday` },
-          meta: { week: weeklySpec(set) },
+          spec: { name: `${label} ${z.name} ${MODE_LABELS[m]} holiday` },
+          meta: { week: seeded?.[`${m}_holiday`] ?? week },
         });
       }
     }
@@ -535,16 +558,9 @@ export function buildDesired(input: ProvisionInput): DesiredObject[] {
     }
   }
 
-  out.push({
-    id: globalEntityId('season_select', p),
-    kind: 'helper',
-    spec: { name: `${label} season`, options: input.seasons.map((s) => s.name) },
-  });
-  out.push({
-    id: globalEntityId('season_mode', p),
-    kind: 'helper',
-    spec: { name: `${label} season mode`, options: ['Manual', 'Semi-auto', 'Full-auto'] },
-  });
+  // Contract v2: the season select, its mode and its two day settings are no
+  // longer desired; an existing install plans their Deletes (names kept in
+  // naming.ts so they still parse).
   // `seed` is the default VALUE the executor sets once at creation via
   // input_number.set_value. It is deliberately NOT HA's `initial` config field:
   // a configured `initial` resets the helper's state on EVERY HA restart,
@@ -604,11 +620,8 @@ export function buildDesired(input: ProvisionInput): DesiredObject[] {
       spec: { name: `${label} off peak paused on`, max: 255 },
     });
   }
-  out.push({
-    id: globalEntityId('next_block_sensor', p),
-    kind: 'template_sensor',
-    spec: { name: `${label} next block` },
-  });
+  // Contract v2: the next-block sensor is retired (its creation-only body read
+  // the season select); an existing one plans its Delete.
   // Outdoor temperature chain feeding CDD learning (QA-R gap G1). The pair is
   // ALWAYS desired so an already-provisioned one is never planned for delete;
   // without a weather entity it is marked conditional (item 37): kept and
@@ -851,6 +864,7 @@ export function provisionInputFromConfig(
       power_entity?: string;
       guard_entity?: string;
       running?: unknown;
+      modes?: unknown;
     }>;
     seasons?: ProvisionSeason[];
     weather_entity?: string;
@@ -888,6 +902,8 @@ export function provisionInputFromConfig(
         ...(typeof z.guard_entity === 'string' && z.guard_entity.replace(/['"\\]/g, '').trim()
           ? { guard: z.guard_entity.replace(/['"\\]/g, '').trim() }
           : {}),
+        // Contract v2: absent = all three modes; `[]` = no schedules for this zone.
+        ...(z.modes === undefined ? {} : { modes: zoneModesFromConfig(z.name, z.modes) }),
       };
     }),
     seasons: config.seasons ?? defaultSeasons(),
@@ -905,6 +921,21 @@ export function provisionInputFromConfig(
     },
     weather_entity: config.weather_entity,
   };
+}
+
+/**
+ * Contract v2: a zone's `modes:` list. Only heat, cool and heat_cool have a
+ * schedule (the engine never writes the mode, so `auto`, `dry` or `fan_only`
+ * would be a schedule nothing reads). Refused loudly rather than dropped: a
+ * silently ignored mode is a zone that silently never runs.
+ */
+export function zoneModesFromConfig(zoneName: string, raw: unknown): ScheduleMode[] {
+  if (!Array.isArray(raw) || raw.some((m) => !(MODE_KEYS as readonly unknown[]).includes(m))) {
+    throw new Error(
+      `Zone "${zoneName}": modes must be a list of heat, cool and heat_cool (or [] for no schedules); got ${JSON.stringify(raw)}.`,
+    );
+  }
+  return MODE_KEYS.filter((m) => raw.includes(m));
 }
 
 /**

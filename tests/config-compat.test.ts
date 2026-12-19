@@ -460,7 +460,9 @@ describe('seasons[].key: refuse ONLY the genuinely broken case (item 9, option c
     const cfg = withSeasons([keyless('Summer')]);
     expect(() => buildDesired(cfg)).not.toThrow();
     const desired = buildDesired(cfg);
-    expect(desired.filter((o) => o.kind === 'schedule').map((o) => o.id)).toContain(
+    // Contract v2: seasons build no ids; the old `..._undefined` schedule is
+    // read for the migration seed (String(key)) and then deleted.
+    expect(desired.filter((o) => o.kind === 'schedule').map((o) => o.id)).not.toContain(
       'schedule.climate_zone_a_undefined',
     );
   });
@@ -506,7 +508,7 @@ describe('seasons[].key: refuse ONLY the genuinely broken case (item 9, option c
       expect(() => buildDesired(withSeasons([{ key, name: 'Summer', default_mode: 'cool' }])), String(key)).not.toThrow();
     }
     const numeric = buildDesired(withSeasons([{ key: 1, name: 'Summer', default_mode: 'cool' }]));
-    expect(numeric.filter((o) => o.kind === 'schedule').map((o) => o.id)).toContain('schedule.climate_zone_a_1');
+    expect(numeric.filter((o) => o.kind === 'schedule').map((o) => o.id)).not.toContain('schedule.climate_zone_a_1'); // contract v2: migrated, then deleted
   });
 
   it('does NOT refuse a zero-zone config - no schedule ids exist to collide, and v0.7.1 accepted it', () => {
@@ -519,7 +521,7 @@ describe('seasons[].key: refuse ONLY the genuinely broken case (item 9, option c
       seasons: [keyless('Summer'), keyless('Winter')] as never,
     } as ProvisionInput;
     expect(() => buildDesired(cfg)).not.toThrow();
-    expect(buildDesired(cfg)).toHaveLength(17); // globals + 4 automations (cdd_base retired by engine v2; 18 at v0.7.1)
+    expect(buildDesired(cfg)).toHaveLength(12); // globals + 4 automations (17 before contract v2 retired the season select, its 3 settings and next-block)
   });
 
   it('does NOT refuse key:null beside an absent key - their ids are DISTINCT and both converged at v0.7.1', () => {
@@ -533,8 +535,9 @@ describe('seasons[].key: refuse ONLY the genuinely broken case (item 9, option c
     const ids = buildDesired(cfg)
       .filter((o) => o.kind === 'schedule')
       .map((o) => o.id);
-    expect(ids).toContain('schedule.climate_zone_a_null');
-    expect(ids).toContain('schedule.climate_zone_a_undefined');
+    // Contract v2: neither is desired any more (both migrate, then delete).
+    expect(ids).not.toContain('schedule.climate_zone_a_null');
+    expect(ids).not.toContain('schedule.climate_zone_a_undefined');
   });
 
   it('refuses two seasons SHARING a real key, naming the duplication rather than suggesting renames', () => {
@@ -642,13 +645,12 @@ describe('reserved slugs (item 43): editor-prevented, message-only at the bounda
     ).not.toThrow();
   });
 
-  it('sensor_schedule + steering is refused with the season-key message, not the generic rename hunt', () => {
+  it('contract v2: sensor_schedule + steering no longer collides (seasons build no ids)', () => {
     const cfg = {
       ...withSeasons([{ key: 'sensor_schedule', name: 'Summer', default_mode: 'cool' }]),
       features: { ...input().features, steering: true },
     } as ProvisionInput;
-    expect(() => buildDesired(cfg)).toThrow(/key "sensor_schedule".*reserved.*different `key`/s);
-    expect(() => buildDesired(cfg)).not.toThrow(/Rename the conflicting zone or season/);
+    expect(() => buildDesired(cfg)).not.toThrow();
   });
 
   it('a compound collision NOT caused by a reserved key keeps the generic message', () => {
@@ -656,18 +658,12 @@ describe('reserved slugs (item 43): editor-prevented, message-only at the bounda
       ...input(),
       zones: [
         { slug: 'up', name: 'Up', climate: 'climate.up' },
-        { slug: 'up_late', name: 'Up Late', climate: 'climate.up_late' },
+        { slug: 'up_heat', name: 'Up Heat', climate: 'climate.up_heat' },
       ],
-      seasons: [
-        { key: 'late_summer', name: 'Late Summer', default_mode: 'cool' },
-        { key: 'summer', name: 'Summer', default_mode: 'cool' },
-      ],
-      schedules: {
-        up: { late_summer: set, summer: set },
-        up_late: { late_summer: set, summer: set },
-      },
+      schedules: {},
     } as ProvisionInput;
-    expect(() => buildDesired(cfg)).toThrow(/Naming collision.*schedule\.climate_up_late_summer/s);
+    // up + heat_cool and up_heat + cool are both schedule.climate_up_heat_cool
+    expect(() => buildDesired(cfg)).toThrow(/Naming collision.*schedule\.climate_up_heat_cool/s);
   });
 
   it('a reserved season display NAME is fine when its key is safe - the name is only a label', () => {
@@ -711,9 +707,9 @@ describe('registry row: features.off_peak_entity (absent -> feature off, added 0
     const onDesired = buildDesired(on);
     const added = onDesired.filter((o) => !offById.has(o.id)).map((o) => o.id);
     // Item 63: one holiday-source select per zone and one holiday schedule
-    // per zone x season ride the same feature flag.
+    // per zone x mode ride the same feature flag (contract v2).
     const zones = on.zones.map((z) => z.slug);
-    const seasons = on.seasons.map((s) => s.key);
+    const seasons = ['heat', 'cool', 'heat_cool'];
     expect(added.sort()).toEqual(
       [
         'input_text.climate_off_peak_paused_on',

@@ -213,6 +213,8 @@ import {
   automationEntityId,
   resolveSeasonKey,
   parseEntityId,
+  MODE_KEYS,
+  zoneModes,
 } from './lib/naming';
 import {
   HOLIDAY_SOURCES,
@@ -238,6 +240,20 @@ import {
   type ProvisionInput,
 } from './lib/provisioning';
 import { defaultSchedules } from './lib/default-schedules';
+import { withModeSeeds } from './lib/mode-migration';
+import { buildApplySnapshot, snapshotFileName } from './apply-snapshot';
+
+/** Save a JSON file through the browser's download. */
+function downloadJson(name: string, data: unknown): void {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
 import { roomControl, roomInUse, roomNotes, shownSummary, holdValue, THERMOSTAT, type RoomControl } from './lib/room-card';
 import { roomEligible, roomLimits } from './lib/room-control';
 import { NEST_STALE_MIN } from './lib/nest-view';
@@ -520,10 +536,7 @@ export class MzcsCard extends LitElement {
     // The mapping itself is pure and lives in provisioning.ts so the engine
     // harness drives its variant matrix through the SAME code the card uses.
     const seasons = cfg.seasons ?? defaultSeasons();
-    const schedules = defaultSchedules(
-      cfg.zones.map((z) => slugify(z.name)),
-      seasons,
-    );
+    const schedules = defaultSchedules(cfg.zones.map((z) => slugify(z.name)));
     // Item 51: units come from the CONFIG only; absent = 'F', what every
     // install provisioned before the option existed. Following Home
     // Assistant's unit system silently would re-range (and clamp) live
@@ -553,7 +566,8 @@ export class MzcsCard extends LitElement {
       input.prefix,
       input.zones.map((z) => z.slug),
       // String(): a legacy keyless season's schedule id embeds "undefined"
-      // and must still parse (0.7.7 refutation LOW-4).
+      // and must still parse (0.7.7 refutation LOW-4). Mode keys are added
+      // by fetchExisting itself.
       input.seasons.map((s) => String(s.key)),
     );
   }
@@ -565,7 +579,7 @@ export class MzcsCard extends LitElement {
     try {
       const input = this._provisionInput();
       const existing = await this._fetchExistingFor(input);
-      this._dryRun = plan(buildDesired(input), existing);
+      this._dryRun = plan(buildDesired(withModeSeeds(input, existing)), existing);
       this._dryRunKind = 'setup';
       this._execConfirm = false;
       this._execResult = undefined;
@@ -733,7 +747,7 @@ export class MzcsCard extends LitElement {
       );
       this._execResult = result;
       const existing = await this._fetchExistingFor(input);
-      this._dryRun = plan(buildDesired(input), existing);
+      this._dryRun = plan(buildDesired(withModeSeeds(input, existing)), existing);
       this._dryRunKind = 'setup';
     } catch (e) {
       this._execLog = [...this._execLog, `ERROR: ${e instanceof Error ? e.message : String(e)}`];
@@ -769,13 +783,40 @@ export class MzcsCard extends LitElement {
         this._execLog = ['Apply cancelled: the panel changed while the registry was being read. Run the dry-run again.'];
         return;
       }
-      const fresh = plan(buildDesired(input), preExisting);
+      const seeded = withModeSeeds(input, preExisting);
+      const fresh = plan(buildDesired(seeded), preExisting);
       if (planIdShape(fresh) !== planIdShape(p)) {
         this._dryRun = fresh;
         this._dryRunKind = 'setup';
         this._execRunning = false;
         this._execLog = ['The registry changed since this preview was made. Review the refreshed plan and apply again.'];
         return;
+      }
+      // Contract v2 delete safety: anything that overwrites or removes gets a
+      // complete restore point first, downloaded before the first write.
+      if (fresh.update.length || fresh.delete.length) {
+        try {
+          const snap = await buildApplySnapshot(hass, preExisting, {
+            prefix: input.prefix,
+            cardVersion: CARD_VERSION,
+            cardConfig: cfg,
+          });
+          const name = snapshotFileName(snap);
+          downloadJson(name, snap);
+          this._execLog = [`Snapshot downloaded: ${name} (${snap.objects.length} objects). Keep it until a dry-run is all Unchanged.`];
+        } catch (e) {
+          this._execLog = [
+            `Apply refused: the pre-Apply snapshot could not be built or downloaded (${e instanceof Error ? e.message : String(e)}). Nothing was changed.`,
+          ];
+          return;
+        }
+        if (!this._setupOpen || this._setupTab !== 'setup' || this._config !== cfg || this._dryRun !== p) {
+          this._execLog = [...this._execLog, 'Apply cancelled: the panel changed while the snapshot was being read. Run the dry-run again.'];
+          return;
+        }
+      }
+      if (fresh.create.some((a) => a.kind === 'schedule')) {
+        for (const n of seeded.seedNotes) this._execLog = [...this._execLog, `Seed: ${n}`];
       }
       const result = await executePlan(
         hass,
@@ -794,7 +835,7 @@ export class MzcsCard extends LitElement {
       // Verify step of the universal change-set rule: replan against the live
       // registry so the user sees what actually landed.
       const existing = await this._fetchExistingFor(input);
-      this._dryRun = plan(buildDesired(input), existing);
+      this._dryRun = plan(buildDesired(withModeSeeds(input, existing)), existing);
     } catch (e) {
       this._execLog = [...this._execLog, `ERROR: ${e instanceof Error ? e.message : String(e)}`];
     } finally {
@@ -3028,7 +3069,7 @@ export class MzcsCard extends LitElement {
       schedId,
       this._prefix,
       cfg.zones.map((z) => slugify(z.name)),
-      (cfg.seasons ?? defaultSeasons()).map((s) => String(s.key)),
+      [...MODE_KEYS],
     );
     if (parsed?.cls !== 'zone_schedule' || !parsed.zone || !parsed.season) return;
     const out = await syncHolidaySchedules(this.hass, this._prefix, [{ zone: parsed.zone, season: parsed.season }]);
@@ -3041,8 +3082,14 @@ export class MzcsCard extends LitElement {
   private _holidayPairs(): Array<{ zone: string; season: string }> {
     const cfg = this._config;
     if (!cfg || !resolveOffPeak(cfg.features)) return [];
-    const seasons = (cfg.seasons ?? defaultSeasons()).map((s) => String(s.key));
-    return cfg.zones.filter((z) => z.name).flatMap((z) => seasons.map((season) => ({ zone: slugify(z.name), season })));
+    // Contract v2: zone x mode (the `season` field carries the mode key).
+    let zones: ProvisionInput['zones'];
+    try {
+      zones = this._provisionInput().zones;
+    } catch {
+      return [];
+    }
+    return zones.flatMap((z) => zoneModes(z).map((season) => ({ zone: z.slug, season })));
   }
 
   /**

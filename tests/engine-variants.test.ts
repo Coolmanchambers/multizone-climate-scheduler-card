@@ -133,9 +133,9 @@ describe('option independence', () => {
 describe('inventory scales with the config', () => {
   it('one zone provisions the per-zone objects once', () => {
     const inv = inventoryFor(canonicalInput({ zones: [CANONICAL_ZONES[0]!] }));
-    // 48 - 2 zones x (7 per-zone helpers/sensors + 2 seasons of schedule + 1 fan automation)
+    // One zone: its three mode schedules (contract v2) and one fan automation.
     expect(inv.filter((o) => o.kind === 'automation')).toHaveLength(5);
-    expect(inv.filter((o) => o.kind === 'schedule')).toHaveLength(2);
+    expect(inv.filter((o) => o.kind === 'schedule')).toHaveLength(3);
   });
 
   it('four zones is the documented maximum and provisions cleanly', () => {

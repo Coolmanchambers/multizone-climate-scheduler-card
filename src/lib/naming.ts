@@ -154,6 +154,9 @@ export function zoneScheduleId(prefix: string, zone: string, season: string): st
 export const MODE_KEYS = ['heat', 'cool', 'heat_cool'] as const;
 export type ScheduleMode = (typeof MODE_KEYS)[number];
 
+/** Display names; each slugs to its key, so the schedule id follows from the name. */
+export const MODE_LABELS: Record<ScheduleMode, string> = { heat: 'Heat', cool: 'Cool', heat_cool: 'Heat Cool' };
+
 /** The modes a zone is scheduled in (absent = all), in MODE_KEYS order. */
 export function zoneModes(z: { modes?: readonly string[] }): ScheduleMode[] {
   return MODE_KEYS.filter((m) => !z.modes || z.modes.includes(m));

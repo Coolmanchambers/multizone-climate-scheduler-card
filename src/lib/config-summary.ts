@@ -79,7 +79,9 @@ export function configSummary(raw: MzcsCardConfig): SummaryGroup[] {
     return {
       label: z.name,
       value: z.entity,
-      detail: `${rooms}${power ? ` · power: ${power}` : ''}${running}${guard ? ` · guard: ${guard}` : ''}`,
+      detail: `${rooms}${power ? ` · power: ${power}` : ''}${running}${guard ? ` · guard: ${guard}` : ''}${
+        Array.isArray(z.modes) ? ` · modes: ${z.modes.length ? z.modes.join(', ') : 'none'}` : ''
+      }`,
     };
   });
 

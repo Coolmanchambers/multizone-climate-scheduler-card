@@ -68,7 +68,11 @@ export interface RuntimeModel {
   e: number;
   z: number;
   a: AlertKind;
-  /** The season the model was learned under; a switch restarts learning (heat pumps). */
+  /**
+   * The thermostat mode the model was learned under (heat, cool, heat_cool); a
+   * switch between them restarts learning (heat pumps). Before contract v2 it
+   * held the season name, which is adopted without a reset.
+   */
   s: string;
 }
 
@@ -225,8 +229,8 @@ export interface NightlyInput {
   lam: number;
   /** Alert margin percent (relative floor under the spike rule). */
   marginPct: number;
-  /** The active season's name ('' when the install has none); a change restarts learning. */
-  season?: string;
+  /** The thermostat's live mode at the nightly close; only heat, cool and heat_cool count. */
+  mode?: string;
 }
 
 /**
@@ -234,14 +238,17 @@ export interface NightlyInput {
  * against LAST night's model, then update. Returns the new model and what
  * happened; the alert kind lives in the model (`a`) for the alert automation.
  */
+const LEARN_MODES = ['heat', 'cool', 'heat_cool'];
+
 export function nightlyStep(prev0: RuntimeModel, input: NightlyInput): { model: RuntimeModel; outcome: NightlyOutcome } {
   if (prev0.d === input.today) return { model: prev0, outcome: 'skipped_same_day' };
   if (input.runtimeHours == null || input.t == null) return { model: prev0, outcome: 'skipped_no_data' };
-  const season = input.season ?? '';
-  // A season switch (cooling to heating on a heat pump, or any user switch)
-  // restarts learning: a straight line in temperature cannot serve both sides
-  // of a balance point, and the drift rule would read the change as a fault.
-  const prev: RuntimeModel = prev0.s !== '' && prev0.s !== season ? { ...EMPTY_MODEL } : prev0;
+  // A switch between heating and cooling modes restarts learning: a straight
+  // line in temperature cannot serve both sides of a balance point, and the
+  // drift rule would read the change as a fault. Off, dry or fan keep the
+  // recorded mode; an old season name (pre contract v2) is adopted, no reset.
+  const season = LEARN_MODES.includes(input.mode ?? '') ? input.mode! : prev0.s;
+  const prev: RuntimeModel = LEARN_MODES.includes(prev0.s) && prev0.s !== season ? { ...EMPTY_MODEL } : prev0;
   const y = input.runtimeHours;
   const t = input.t;
   if (y < OFF_DAY_HOURS) {

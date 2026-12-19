@@ -28,10 +28,22 @@ const hc = (time: string, name: string, coolT: number, heatT: number): ScheduleB
 const WD = [cool('06:00', 'Wake', 78), cool('14:00', 'Pre-cool', 76), cool('21:30', 'Sleep', 76)];
 const WE = [cool('07:30', 'Wake', 78), cool('21:30', 'Sleep', 76)];
 const WINTER = [hc('06:00', 'Day', 84, 66), hc('19:00', 'Evening', 78, 68)];
+const heat = (time: string, name: string, temp: number): ScheduleBlock => ({
+  time,
+  name,
+  mode: 'heat',
+  cool_temp: null,
+  heat_temp: temp,
+});
+const HEAT = [heat('06:00', 'Day', 68), heat('22:00', 'Sleep', 66)];
 
 function baseInput(): ProvisionInput {
-  const summer = { granularity: 'wdwe' as const, sets: { wd: WD, we: WE } };
-  const winter = { granularity: 'all' as const, sets: { all: WINTER } };
+  // Contract v2: one seed per mode. The seasons stay in the input only to name
+  // the OLD season schedules an upgrade migrates and deletes.
+  const cool = { granularity: 'wdwe' as const, sets: { wd: WD, we: WE } };
+  const heat_cool = { granularity: 'all' as const, sets: { all: WINTER } };
+  const heatSet = { granularity: 'all' as const, sets: { all: HEAT } };
+  const modes = { heat: heatSet, cool, heat_cool };
   return {
     prefix: 'climate',
     zones: [
@@ -44,31 +56,31 @@ function baseInput(): ProvisionInput {
       { key: 'winter', name: 'Winter', default_mode: 'heat_cool' },
     ],
     schedules: {
-      upstairs: { summer, winter },
-      downstairs: { summer, winter },
-      owners_office: { summer, winter },
+      upstairs: { ...modes },
+      downstairs: { ...modes },
+      owners_office: { ...modes },
     },
     features: { fan_timer: true, anomaly_alerts: true, steering: false },
   };
 }
 
 describe('buildDesired inventory (CONTRACT §5)', () => {
-  it('produces the full expected inventory for 3 zones x 2 seasons', () => {
+  it('produces the full expected inventory for 3 zones x 3 modes (contract v2)', () => {
     const d = buildDesired(baseInput());
     const byKind = (k: string) => d.filter((x) => x.kind === k).length;
-    expect(byKind('helper')).toBe(22); // 3 fan timers + 3 markers + 3 enables + 3 runtime models (engine v2) + 2 selects + 7 numbers + theme
-    expect(byKind('template_sensor')).toBe(11); // 3 running + 3 expected (engine v2) + 3 runtime mirrors (item 42) + next_block + outdoor_temp
+    expect(byKind('helper')).toBe(18); // 3 fan timers + 3 markers + 3 enables + 3 runtime models + 5 numbers + theme (season select, season mode, confirm, dwell retired)
+    expect(byKind('template_sensor')).toBe(10); // 3 running + 3 expected + 3 runtime mirrors + outdoor_temp (next_block retired)
     expect(byKind('stats_sensor')).toBe(4); // 3 runtime_today + outdoor_daily_mean
-    expect(byKind('schedule')).toBe(6);
+    expect(byKind('schedule')).toBe(9); // zone x heat, cool, heat_cool
     expect(byKind('automation')).toBe(7); // engine, watchdog, learning, alert, 3 fan
-    expect(d).toHaveLength(50);
-    expect(new Set(d.map((x) => x.id)).size).toBe(50); // no id collisions
+    expect(d).toHaveLength(48);
+    expect(new Set(d.map((x) => x.id)).size).toBe(48); // no id collisions
   });
 
   it('number helper specs seed defaults without HA `initial` (restart-reset hazard, QA-R B1-5)', () => {
     const d = buildDesired(baseInput());
     const numbers = d.filter((x) => x.id.startsWith('input_number.') && !x.id.includes('_k'));
-    expect(numbers.length).toBe(7); // cdd_base retired by engine v2
+    expect(numbers.length).toBe(5); // cdd_base retired by engine v2; season confirm/dwell by contract v2
     for (const n of numbers) {
       expect('initial' in n.spec).toBe(false);
       // Seed lives in creation-only meta so the differ never compares it -
@@ -84,20 +96,14 @@ describe('buildDesired inventory (CONTRACT §5)', () => {
     expect(d.some((x) => x.id === 'sensor.climate_outdoor_daily_mean')).toBe(true);
   });
 
-  it('compound zone x season id collisions are rejected (QA-R A2-8)', () => {
+  it('compound zone x mode id collisions are rejected (QA-R A2-8)', () => {
     const input = baseInput();
     input.zones = [
       { slug: 'up', name: 'Up' },
-      { slug: 'up_late', name: 'Up Late' },
+      { slug: 'up_heat', name: 'Up Heat' },
     ];
-    input.seasons = [
-      { key: 'late_summer', name: 'Late Summer', default_mode: 'cool' },
-      { key: 'summer', name: 'Summer', default_mode: 'cool' },
-    ];
-    input.schedules = {
-      up: { late_summer: { granularity: 'all', sets: { all: WD } }, summer: { granularity: 'all', sets: { all: WD } } },
-      up_late: { late_summer: { granularity: 'all', sets: { all: WD } }, summer: { granularity: 'all', sets: { all: WD } } },
-    };
+    input.schedules = { up: input.schedules.upstairs!, up_heat: input.schedules.upstairs! };
+    // up + heat_cool and up_heat + cool both make schedule.climate_up_heat_cool
     expect(() => buildDesired(input)).toThrow(/Naming collision/);
   });
 
@@ -160,11 +166,11 @@ describe('plan + idempotence', () => {
   it('fresh install = all creates; apply → replan = zero actionable', () => {
     const desired = buildDesired(baseInput());
     const p1 = plan(desired, []);
-    // 50 desired minus the conditional outdoor pair (item 37): the canonical
+    // 48 desired minus the conditional outdoor pair (item 37): the canonical
     // fixture has no weather entity, so a fresh weather-less install creates
     // 48 and SETTLES - it no longer plans the 2 Creates the executor would
     // only skip.
-    expect(p1.create).toHaveLength(48);
+    expect(p1.create).toHaveLength(46);
     expect(actionable(plan(desired, applyPlan(p1, [])))).toHaveLength(0);
   });
 
@@ -180,7 +186,7 @@ describe('plan + idempotence', () => {
     ];
     const p = plan(desired, existing);
     expect(p.adopt.map((a) => a.id)).toEqual(['binary_sensor.climate_upstairs_running']);
-    expect(p.create).toHaveLength(47);
+    expect(p.create).toHaveLength(45);
     // Adopt labels only (executor parity): the divergent display name shows
     // as exactly one rename Update on the next plan, and converges after it.
     const p2 = plan(desired, applyPlan(p, existing));
@@ -188,20 +194,29 @@ describe('plan + idempotence', () => {
     expect(actionable(plan(desired, applyPlan(p2, applyPlan(p, existing))))).toHaveLength(0);
   });
 
-  it('removing a season deletes exactly its orphans and updates the season select', () => {
+  it('a zone with `modes: [heat_cool]` deletes exactly its other two mode schedules', () => {
     const full = buildDesired(baseInput());
     const installed = applyPlan(plan(full, []), []);
     const input = baseInput();
-    input.seasons = [input.seasons[0]!];
-    for (const z of Object.keys(input.schedules)) delete input.schedules[z]!.winter;
+    input.zones[2] = { ...input.zones[2]!, modes: ['heat_cool'] };
     const p = plan(buildDesired(input), installed);
     expect(p.delete.map((a) => a.id).sort()).toEqual([
-      'schedule.climate_downstairs_winter',
-      'schedule.climate_owners_office_winter',
-      'schedule.climate_upstairs_winter',
+      'schedule.climate_owners_office_cool',
+      'schedule.climate_owners_office_heat',
     ]);
-    expect(p.update.map((a) => a.id)).toContain('input_select.climate_season');
+    // the engine's per-zone `modes` list moves its signature, nothing else
+    expect(p.update.map((a) => a.id)).toEqual(['automation:climate_mzcs_engine']);
     expect(p.create).toHaveLength(0);
+  });
+
+  it('a zone with `modes: []` keeps its zone objects and desires no schedule', () => {
+    const input = baseInput();
+    input.zones[2] = { ...input.zones[2]!, modes: [] };
+    delete input.schedules.owners_office;
+    const d = buildDesired(input);
+    expect(d.filter((x) => x.id.startsWith('schedule.climate_owners_office'))).toEqual([]);
+    expect(d.some((x) => x.id === 'input_boolean.climate_owners_office_enabled')).toBe(true);
+    expect(d.filter((x) => x.kind === 'schedule')).toHaveLength(6);
   });
 
   it('unmanaged foreign entities are never deleted', () => {
@@ -226,16 +241,16 @@ describe('schedule blocks are creation seeds, never reprovisioned (extraction pa
     const installed = applyPlan(plan(d, []), []);
     const input = baseInput();
     for (const z of Object.keys(input.schedules)) {
-      const summer = input.schedules[z]!.summer!;
-      input.schedules[z]!.summer = {
+      const c = input.schedules[z]!.cool!;
+      input.schedules[z]!.cool = {
         granularity: 'days',
-        sets: transitionSets('wdwe', 'days', summer.sets),
+        sets: transitionSets('wdwe', 'days', c.sets),
       };
     }
     // Diverge a day too: live schedule BLOCKS are owned by the card's schedule
     // editor after provisioning, so even a changed wizard week must not plan an
     // Update (an Apply re-run would otherwise stomp the user's live edits).
-    input.schedules.upstairs!.summer!.sets.saturday = [cool('09:00', 'Lazy', 79)];
+    input.schedules.upstairs!.cool!.sets.saturday = [cool('09:00', 'Lazy', 79)];
     const p2 = plan(buildDesired(input), installed);
     expect(p2.create).toHaveLength(0);
     expect(p2.delete).toHaveLength(0);
@@ -339,24 +354,17 @@ describe('0.7.7 review: message-only guards for never-provisionable configs', ()
     expect(() => buildDesired(input)).not.toThrow();
   });
 
-  it('a season key HA cannot keep verbatim (space, capital) is refused, naming the key', () => {
+  it('contract v2: a season key HA cannot keep verbatim builds no id any more, so it is harmless', () => {
     for (const key of ['late summer', 'Summer', 'summer ']) {
       const base = baseInput();
-      const schedules = Object.fromEntries(
-        Object.entries(base.schedules).map(([zone, bySeason]) => [
-          zone,
-          { winter: bySeason.winter!, [key]: bySeason.summer! },
-        ]),
-      );
       const input: ProvisionInput = {
         ...base,
         seasons: [
           { key: 'winter', name: 'Winter', default_mode: 'heat_cool' },
           { key, name: 'Late', default_mode: 'cool' },
         ],
-        schedules,
       };
-      expect(() => buildDesired(input), JSON.stringify(key)).toThrow(new RegExp(`season key "${key}"`));
+      expect(buildDesired(input).some((o) => o.id.includes(key)), JSON.stringify(key)).toBe(false);
     }
   });
 

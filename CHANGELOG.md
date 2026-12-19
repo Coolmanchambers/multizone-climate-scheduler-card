@@ -6,8 +6,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## [Unreleased]
 
+### Changed
+- **One schedule per thermostat mode; seasons retire (contract v2).** Each zone gets a Heat, a Cool and a Heat Cool schedule, and the one in force follows the thermostat's live mode. Change the mode on the thermostat or in its app and the card follows. In any other mode (off, auto, dry, fan) the card writes nothing to that zone. The card never changes the mode itself.
+- `zones[].modes` (optional) limits which modes a zone has schedules for: `[heat_cool]` for one, `[]` for none. Absent means all three.
+- Runtime learning restarts when the thermostat moves between heating, cooling and heat-cool, not when a season changes. A model learned under a season keeps its history.
+- An Apply that updates or deletes anything first downloads a snapshot of every object the card manages, and refuses to run without it. The format and a hand restore are in `docs/apply-snapshot.md`.
+- Apply reads every new schedule back before deleting anything. If a create or update fails, updated automations go back to what they were and new objects are removed. If a delete fails, Apply stops deleting and keeps everything it created, so no zone is left without a schedule.
+
+### Removed
+- The season selector, its mode and its two day settings, and the next-block sensor. The first Apply deletes them along with the season schedules and their holiday twins.
+
 ### Fixed
 - Round-dial layout: the background follows the card's rounded corners.
+
+### Upgrading
+The first dry-run shows Create for each zone's mode schedules (and holiday twins on off-peak installs), Update for the schedule engine, room control and runtime learning, and Delete for the season objects. Each new schedule starts from the old season that ran most in that mode: Cool from the cooling season, Heat Cool from the heat-cool one, Heat from the heat temperatures of the heat-cool one. A row without the temperatures a mode needs is left out (no block there). The Apply log lists where each schedule came from. A zone that should have no schedules gets `modes: []` before Apply.
+
+### Config
+- New: `zones[].modes`. Older releases ignore it.
+- `seasons:` now only names the old schedules to migrate and delete.
 
 ## [0.8.0-beta.6] - 2026-12-14
 
