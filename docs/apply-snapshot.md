@@ -60,6 +60,7 @@ per thermostat mode. A full Home Assistant backup made before Apply is still the
 | `objects[].config` | Helpers and schedules: the storage item exactly as `<domain>/list` returned it. Automations: the body from `config/automation/config/<id>` |
 | `objects[].state`, `attributes` | Live state at Apply time (helpers, schedules, sensors) |
 | `objects[].config_entry_id` | Flow-created sensors: the owning config entry. Their template or statistics body is not readable, so it is not in the file; the card recreates them on Apply |
+| `objects[].not_stored` | `true` for an automation that has an entity but no stored config (defined in YAML, or already removed). Apply never writes it, so there is nothing to restore |
 
 ## Restoring by hand
 

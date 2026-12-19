@@ -52,7 +52,7 @@ describe('STANDING RULE: every editor-written key influences the Config tab', ()
   const mutations: Array<[string, (c: MzcsCardConfig) => MzcsCardConfig]> = [
     ['prefix', (c) => ({ ...c, prefix: 'climate' })],
     ['weather_entity', (c) => ({ ...c, weather_entity: undefined })],
-    ['season_switch', (c) => ({ ...c, season_switch: 'manual' })],
+    // season_switch: contract v2 retired it and the editor no longer writes it.
     ['zones[].name', (c) => ({ ...c, zones: [{ ...c.zones[0]!, name: 'Zone B' }] })],
     ['zones[].entity', (c) => ({ ...c, zones: [{ ...c.zones[0]!, entity: 'climate.zone_b' }] })],
     ['zones[].room_sensors', (c) => ({ ...c, zones: [{ ...c.zones[0]!, room_sensors: undefined }] })],
@@ -79,7 +79,6 @@ describe('STANDING RULE: every editor-written key influences the Config tab', ()
     ],
     ['seasons[].name', (c) => ({ ...c, seasons: [{ ...c.seasons![0]!, name: 'Sommer' }] })],
     ['seasons[].key', (c) => ({ ...c, seasons: [{ ...c.seasons![0]!, key: 'estate' }] })],
-    ['seasons[].default_mode', (c) => ({ ...c, seasons: [{ ...c.seasons![0]!, default_mode: 'heat' }] })],
     ['features.fan_timer', (c) => ({ ...c, features: { ...c.features, fan_timer: [] } })],
     ['features.anomaly_alerts', (c) => ({ ...c, features: { ...c.features, anomaly_alerts: true } })],
     ['features.fan_guard', (c) => ({ ...c, features: { ...c.features, fan_guard: undefined } })],

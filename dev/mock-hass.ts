@@ -235,6 +235,11 @@ export class MockHass implements HassLike {
           attributes: { friendly_name: name },
         };
       });
+      // Stored like HA does, so the executor's read-back check can list it.
+      if (domain === 'schedule') {
+        const { type: _t, ...item } = msg;
+        this.extraSchedules.set(objectId, { ...item, id: objectId });
+      }
       return { id: objectId, ...msg };
     }
     if (t === 'config/label_registry/create') return { label_id: 'mzcs' };

@@ -35,8 +35,9 @@ const config: MzcsCardConfig = {
       ],
     },
     // Item 66: a power zone, so the Runtime row's running readout and the
-    // stale-feed chip are drivable in the harness.
-    { entity: 'climate.studio_mini_split', name: 'Studio', power_entity: 'sensor.studio_power' },
+    // stale-feed chip are drivable in the harness. Contract v2: it has
+    // `modes: []`, the "no schedule for this zone" state.
+    { entity: 'climate.studio_mini_split', name: 'Studio', power_entity: 'sensor.studio_power', modes: [] },
   ],
   // Item 7: off-peak comfort, fixtured ON so the chip, the adjusted next-block
   // line and the pause-for-today flow are drivable in the harness.
@@ -124,14 +125,37 @@ for (const [slug, source] of [
     },
   });
 }
-hass.set('schedule.climate_upstairs_summer_holiday', {
-  state: 'on',
-  attributes: { friendly_name: 'Climate Upstairs Summer holiday' },
-});
-hass.extraSchedules.set('climate_upstairs_summer_holiday', {
-  ...hass.scheduleFixture,
-  id: 'climate_upstairs_summer_holiday',
-  name: 'Climate Upstairs Summer holiday',
+// Contract v2 fixtures: an upgraded install after the beta.7 Apply. The season
+// select and season schedules are gone; Upstairs and Downstairs each have one
+// schedule per mode (seeded from the old Summer/Winter weeks) plus holiday
+// twins. Upstairs runs Cool, Downstairs runs Heat Cool.
+for (const id of ['input_select.climate_season', 'schedule.climate_upstairs_summer']) delete hass.states[id];
+type Row = { from: string; to: string; data: Record<string, unknown> };
+const summerRows = (day: 'monday' | 'saturday') => hass.scheduleFixture[day] as Row[];
+const HEAT: Record<string, number> = { Sleep: 66, Wake: 69, Away: 62, 'Pre-cool': 68, 'On-peak': 68, Evening: 69 };
+const asMode = (rows: Row[], m: 'heat' | 'cool' | 'heat_cool'): Row[] =>
+  rows.map((r) => {
+    const cool = r.data.cool_temp as number;
+    const heat = HEAT[String(r.data.block)] ?? 66;
+    const data = m === 'cool' ? { block: r.data.block, mode: m, cool_temp: cool } : m === 'heat' ? { block: r.data.block, mode: m, heat_temp: heat } : { block: r.data.block, mode: m, cool_temp: cool + 2, heat_temp: heat };
+    return { from: r.from, to: r.to, data };
+  });
+const LABEL = { heat: 'Heat', cool: 'Cool', heat_cool: 'Heat Cool' } as const;
+for (const zone of ['upstairs', 'downstairs'] as const) {
+  for (const m of ['heat', 'cool', 'heat_cool'] as const) {
+    const wd = asMode(summerRows('monday'), m);
+    const we = asMode(summerRows('saturday'), m);
+    for (const twin of ['', '_holiday']) {
+      const id = `climate_${zone}_${m}${twin}`;
+      const name = `Climate ${zone.charAt(0).toUpperCase() + zone.slice(1)} ${LABEL[m]}${twin ? ' holiday' : ''}`;
+      hass.set(`schedule.${id}`, { state: 'on', attributes: { friendly_name: name } });
+      hass.extraSchedules.set(id, { id, name, monday: wd, tuesday: wd, wednesday: wd, thursday: wd, friday: wd, saturday: we, sunday: we });
+    }
+  }
+}
+hass.set('climate.downstairs_thermostat', {
+  state: 'heat_cool',
+  attributes: { temperature: null, target_temp_low: 69, target_temp_high: 78 },
 });
 // Item 66 fixtures: the Studio running sensor ON via the temperature branch
 // (power at standby, room past setpoint, trend falling), with a power feed
@@ -242,6 +266,9 @@ document.getElementById('btn-cool')?.addEventListener('click', () => {
   hass.set('climate.upstairs_thermostat', {
     attributes: { hvac_action: 'cooling' },
   });
+});
+document.getElementById('btn-dsoff')?.addEventListener('click', () => {
+  hass.set('climate.downstairs_thermostat', { state: 'off' });
 });
 document.getElementById('btn-unavail')?.addEventListener('click', () => {
   hass.set('climate.downstairs_thermostat', { state: 'unavailable' });

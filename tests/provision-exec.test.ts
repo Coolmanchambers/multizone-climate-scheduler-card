@@ -2093,6 +2093,19 @@ describe('contract v2 delete safety: one Apply creates the mode schedules, updat
     expect(res.created).toBe(1);
   });
 
+  it('an engine with no stored config (404: a YAML engine still runs) keeps the old schedules too', async () => {
+    const { hass, calls, autos } = fakeHass();
+    seed(autos);
+    autos.delete('climate_mzcs_engine');
+    const p = migration();
+    p.update.push(upd('climate_mzcs_engine'));
+    const log: string[] = [];
+    const res = await executePlan(hass, p, ctx(log));
+    expect(res.ok).toBe(false);
+    expect(deletes(calls)).toEqual([]);
+    expect(log.some((l) => l.startsWith('KEEP automation:climate_mzcs_engine - it has no stored config'))).toBe(true);
+  });
+
   it('an automation overwritten by a Create upsert is journaled and put back like an Update', async () => {
     let failed = false;
     const { hass, autos } = fakeHass((c) => !failed && c.key === 'POST config/automation/config/climate_mzcs_runtime_learning' && (failed = true));

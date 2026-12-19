@@ -25,7 +25,7 @@ const run = (o: Partial<Parameters<typeof scheduleInForce>[0]>) =>
     offPeakActive: true,
     source: 'Weekend rows',
     holiday: cool('Saturday Day', 78),
-    season: cool('Day', 80),
+    rows: cool('Day', 80),
     ...o,
   });
 
@@ -64,12 +64,12 @@ describe('scheduleInForce: which rows are in force (the engine `hol` rule)', () 
   });
 
   it('reports no block at all when neither schedule has one', () => {
-    expect(run({ source: 'Custom', holiday: none, season: none })).toEqual({
+    expect(run({ source: 'Custom', holiday: none, rows: none })).toEqual({
       holidayRows: false,
       block: null,
       setpoint: null,
     });
-    expect(run({ season: undefined, holiday: undefined, source: 'Weekday rows' })).toEqual({
+    expect(run({ rows: undefined, holiday: undefined, source: 'Weekday rows' })).toEqual({
       holidayRows: false,
       block: null,
       setpoint: null,
@@ -79,40 +79,40 @@ describe('scheduleInForce: which rows are in force (the engine `hol` rule)', () 
 
 describe('scheduleInForce: what the engine would WRITE (the seam singleExpr rule)', () => {
   it('a heat block writes heat_temp, not cool_temp (item 51)', () => {
-    expect(run({ source: 'Weekday rows', season: { block: 'Night', mode: 'heat', cool_temp: 74, heat_temp: 68 } }).setpoint).toBe(68);
+    expect(run({ source: 'Weekday rows', rows: { block: 'Night', mode: 'heat', cool_temp: 74, heat_temp: 68 } }).setpoint).toBe(68);
   });
 
   it('a cool block writes cool_temp, falling back to heat_temp when there is no cool value', () => {
-    expect(run({ source: 'Weekday rows', season: cool('Day', 80) }).setpoint).toBe(80);
-    expect(run({ source: 'Weekday rows', season: { block: 'Day', mode: 'cool', cool_temp: null, heat_temp: 70 } }).setpoint).toBe(70);
+    expect(run({ source: 'Weekday rows', rows: cool('Day', 80) }).setpoint).toBe(80);
+    expect(run({ source: 'Weekday rows', rows: { block: 'Day', mode: 'cool', cool_temp: null, heat_temp: 70 } }).setpoint).toBe(70);
   });
 
   it('a heat_cool block has NO single setpoint - the engine writes a pair', () => {
     // 0.7.15 showed the cooling high as "the setpoint" while the zone heated
     // to the low; a badge measured against it is meaningless.
-    const r = run({ source: 'Weekday rows', season: { block: 'Day', mode: 'heat_cool', cool_temp: 78, heat_temp: 70 } });
+    const r = run({ source: 'Weekday rows', rows: { block: 'Day', mode: 'heat_cool', cool_temp: 78, heat_temp: 70 } });
     expect(r.block).toBe('Day');
     expect(r.setpoint).toBeNull();
   });
 
   it('an `off` block has no setpoint - the engine writes a mode', () => {
-    const r = run({ source: 'Weekday rows', season: { block: 'Away', mode: 'off', cool_temp: null, heat_temp: null } });
+    const r = run({ source: 'Weekday rows', rows: { block: 'Away', mode: 'off', cool_temp: null, heat_temp: null } });
     expect(r.block).toBe('Away');
     expect(r.setpoint).toBeNull();
   });
 
   it('non-numeric and empty attribute values never leak a NaN or a 0', () => {
     for (const bad of ['', 'unavailable', null, undefined, {}, []]) {
-      const r = run({ source: 'Weekday rows', season: { block: 'Day', mode: 'cool', cool_temp: bad, heat_temp: bad } });
+      const r = run({ source: 'Weekday rows', rows: { block: 'Day', mode: 'cool', cool_temp: bad, heat_temp: bad } });
       expect(r.setpoint, JSON.stringify(bad)).toBeNull();
     }
     // a numeric STRING is what a schedule attribute actually carries sometimes
-    expect(run({ source: 'Weekday rows', season: { block: 'Day', mode: 'cool', cool_temp: '80' } }).setpoint).toBe(80);
+    expect(run({ source: 'Weekday rows', rows: { block: 'Day', mode: 'cool', cool_temp: '80' } }).setpoint).toBe(80);
   });
 
   it('the block name must be a non-empty string - a bare range with no data is not a block', () => {
     // A range written in HA's own schedule editor can carry no data at all.
-    expect(run({ source: 'Custom', holiday: { block: '' }, season: cool('Day', 80) })).toEqual({
+    expect(run({ source: 'Custom', holiday: { block: '' }, rows: cool('Day', 80) })).toEqual({
       holidayRows: false,
       block: 'Day',
       setpoint: 80,

@@ -85,6 +85,16 @@ block = { time: "HH:MM", name: string, mode: "cool" | "heat" | "heat_cool" | "of
 > **Superseded by v2.0:** read "season" as "thermostat mode" below: one
 > `schedule.{prefix}_{zone}_{mode}` per zone x heat/cool/heat_cool, and the engine follows the
 > thermostat's live mode instead of `input_select.{prefix}_season`.
+>
+> **Schedule page (v2.0).** The card shows one tab per mode the zone schedules (`zones[].modes`),
+> opening on the thermostat's live mode, which carries a "now" dot. With the thermostat in any
+> other state (off, auto, dry, fan, unavailable) it opens on the first tab and says the schedule
+> is not in use. Each tab edits its own `schedule.{prefix}_{zone}_{mode}` (and, on a Custom
+> holiday source, that mode's twin); the block editor shows only the temperatures that mode
+> uses. Unsaved edits pin their tab: neither a tab tap nor a live mode change swaps the schedule
+> out from under them. The "in force" line and room holds read the LIVE mode's rows, whatever
+> tab is on screen. A `modes: []` zone shows "No schedule for this zone" and nothing to edit.
+> There is no season picker, season reminder or season setting in the card or its editor.
 
 **One `schedule.{prefix}_{zone}_{season}` entity per zone x season** (e.g.
 `schedule.climate_upstairs_summer`). Verified against HA docs 2026-08-23: schedule blocks carry
@@ -265,12 +275,13 @@ zones:
     #                               # this zone while it is on (item 44; engine gate term)
     # running: { power_w: 250, delta_deg: 2, trend_rate: 1 }   # optional per-zone overrides
     #                               # of the running-detection helpers (item 66; creation meta)
+    # modes: [heat, cool, heat_cool]   # optional (v2.0): which modes get a schedule;
+    #                               # absent = all three, [] = none (the card never writes it)
   - entity: climate.downstairs_thermostat
     name: Downstairs
-seasons:
-  - { key: summer, name: Summer, default_mode: cool }
-  - { key: winter, name: Winter, default_mode: heat_cool }
-season_switch: manual        # manual (semi | full reserved for the post-v1 recommender)
+# seasons: / season_switch:     # v2.0: upgrade-only. An upgraded config keeps them so Apply can
+#                               # find the old season objects (seeds, then deletes). Nothing
+#                               # else reads them and the editor no longer writes them.
 # units: C                    # optional (item 51): F (default) | C - degree-valued helper
 #                             # ranges/seeds/units, outdoor + room-temp sensor units, learning
 #                             # fallback, largest room-control correction
@@ -288,7 +299,9 @@ features: { fan_timer: [15, 30, 60], anomaly_alerts: true, fan_guard: input_bool
 ```
 `fan_guard` is optional. `room_sensors` per zone drives the read-only deviation chips.
 
-`seasons[].key` is REQUIRED and is refused, not guessed, when absent: it is the permanent id baked
+`zones[].modes` (v2.0) must be a list drawn from `heat`, `cool`, `heat_cool`; anything else is a
+config error, not a guess. `seasons[].key` (upgrade-only since v2.0) is REQUIRED and is refused,
+not guessed, when absent: it is the permanent id baked
 into entity names, so deriving one would move an existing install's provisioned objects. Config
 shapes that have changed, and the rules governing future changes, are in
 [`docs/config-compatibility.md`](docs/config-compatibility.md) - old shapes stay readable forever

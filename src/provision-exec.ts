@@ -149,7 +149,7 @@ function errText(e: unknown): string {
 }
 
 /** True only for a definite does-not-exist response: status 404, or "not found" when there is no status. */
-function isNotFound(e: unknown): boolean {
+export function isNotFound(e: unknown): boolean {
   const status = (e as { status_code?: number; status?: number } | null | undefined);
   // A stated status wins: a 503 whose text says "not found" is not absence.
   const code = status?.status_code ?? status?.status;
@@ -1153,7 +1153,10 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
           const stored = parseSignature(existing?.description);
           if (!existing) {
             result.skipped++;
-            ctx.log(`KEEP ${a.id} - it no longer exists; the next dry-run plans it again`);
+            // A 404 does not prove it stopped running: a YAML automation answers
+            // 404 here and still reads the old objects. Keep what it may read.
+            if (uid === engineUid || isRoom(a)) keptStaleWriter = true;
+            ctx.log(`KEEP ${a.id} - it has no stored config (YAML, or removed); the next dry-run plans it again`);
           } else if (stored && contentHash(existing) === stored) {
             // Recorded BEFORE the write: it can land and still report failure.
             updatedBodies.push({ uid, body: existing });

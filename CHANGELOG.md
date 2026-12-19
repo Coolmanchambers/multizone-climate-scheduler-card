@@ -11,6 +11,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 - `zones[].modes` (optional) limits which modes a zone has schedules for: `[heat_cool]` for one, `[]` for none. Absent means all three.
 - Runtime learning restarts when the thermostat moves between heating, cooling and heat-cool, not when a season changes. A model learned under a season keeps its history.
 - An Apply that updates or deletes anything first downloads a snapshot of every object the card manages, and refuses to run without it. The format and a hand restore are in `docs/apply-snapshot.md`.
+- **Schedule page per mode.** Each zone's schedule has a tab per mode (Heat, Cool, Heat·Cool). It opens on the thermostat's live mode, marked with a dot; with the thermostat off it opens on the first tab and says the schedule is not in use. Unsaved edits keep their tab even if the thermostat changes mode. A zone with `modes: []` says it has no schedule. Off-peak holiday rows are edited per mode.
+- Card settings: each zone has **Schedules for** Heat / Cool / Heat Cool checkboxes (writes `zones[].modes`). The Seasons and Season switching settings are gone, and the editor no longer adds `seasons:` to a config.
+- The Config tab lists old seasons as "upgrade only"; diagnostics no longer report an active season.
 - Apply reads every new schedule back before deleting anything. If a create or update fails, updated automations go back to what they were and new objects are removed. If a delete fails, Apply stops deleting and keeps everything it created, so no zone is left without a schedule.
 
 ### Removed
@@ -20,6 +23,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 - Round-dial layout: the background follows the card's rounded corners.
 
 ### Upgrading
+**Read [docs/upgrade-beta7.md](docs/upgrade-beta7.md) before the first Apply.** It covers what gets deleted, the snapshot, mixed-mode seasons and how to go back to beta.6.
+
 The first dry-run shows Create for each zone's mode schedules (and holiday twins on off-peak installs), Update for the schedule engine, room control and runtime learning, and Delete for the season objects. Each new schedule starts from the old season that ran most in that mode: Cool from the cooling season, Heat Cool from the heat-cool one, Heat from the heat temperatures of the heat-cool one. A row without the temperatures a mode needs is left out (no block there). The Apply log lists where each schedule came from. A zone that should have no schedules gets `modes: []` before Apply.
 
 ### Config

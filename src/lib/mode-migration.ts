@@ -114,14 +114,27 @@ export function modeSeeds(
         continue;
       }
       const key = pickSeason(weeks, m);
-      if (!key) continue;
+      const fallback = `${z.name} ${MODE_LABELS[m]}: starts from the default (one Day block all week)`;
+      if (!key) {
+        notes.push(`${fallback}: no old season ran this mode`);
+        continue;
+      }
       const season = weeks.find((s) => s.key === key)!;
       const main = convertWeek(season.week, m);
+      const hasRows = (w: SeedWeek) => Object.values(w).some((rows) => rows?.length);
+      // The holiday twin is converted on its own: custom holiday rows can
+      // carry temperatures the normal rows lack.
+      const twin = live.get(zoneHolidayScheduleId(prefix, z.slug, key));
+      const twinWeek = twin ? convertWeek(twin, m).week : undefined;
+      if (twinWeek && hasRows(twinWeek)) (seedWeeks[z.slug] ??= {})[`${m}_holiday`] = twinWeek;
+      // Nothing left to run: the default beats an empty schedule.
+      if (!hasRows(main.week)) {
+        notes.push(`${fallback}: every row of ${season.name} was dropped (no ${MODE_LABELS[m].toLowerCase()} temperature, or off)`);
+        continue;
+      }
       (seedWeeks[z.slug] ??= {})[m] = main.week;
       notes.push(`${z.name} ${MODE_LABELS[m]}: seeded from ${season.name}`);
       if (main.dropped) notes.push(`${z.name} ${MODE_LABELS[m]}: ${main.dropped} row(s) dropped (no ${MODE_LABELS[m].toLowerCase()} temperature, or off)`);
-      const twin = live.get(zoneHolidayScheduleId(prefix, z.slug, key));
-      if (twin) seedWeeks[z.slug]![`${m}_holiday`] = convertWeek(twin, m).week;
     }
   }
   return { seedWeeks, notes };

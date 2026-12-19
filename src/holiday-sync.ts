@@ -1,4 +1,4 @@
-// Item 63: keeps a zone x season's HOLIDAY schedule in step with the main
+// Item 63: keeps a zone x mode's HOLIDAY schedule in step with the main
 // schedule for the derived sources (everything but Custom). The engine can
 // only read a schedule entity's current block, so "follow the weekend rows on
 // a holiday" is realised by a real schedule entity that holds a copy of those
@@ -30,7 +30,7 @@ function weekOf(item: Record<string, unknown>): Week {
 }
 
 /**
- * Sync ONE zone x season holiday schedule from its main schedule.
+ * Sync ONE zone x mode holiday schedule from its main schedule.
  *
  * `source` is the zone's holiday_source select state (read by the caller from
  * hass.states so the same value drives the whole batch). A Custom source, or
@@ -41,11 +41,11 @@ export async function syncHolidaySchedule(
   hass: HassLike,
   prefix: string,
   zoneSlug: string,
-  seasonKey: string,
+  modeKey: string,
   source: string,
 ): Promise<HolidaySyncOutcome> {
-  const holId = zoneHolidayScheduleId(prefix, zoneSlug, seasonKey);
-  const mainId = zoneScheduleId(prefix, zoneSlug, seasonKey);
+  const holId = zoneHolidayScheduleId(prefix, zoneSlug, modeKey);
+  const mainId = zoneScheduleId(prefix, zoneSlug, modeKey);
   if (!isDerivedSource(source)) return { status: 'custom', id: holId };
   if (!hass.callWS) return { status: 'error', id: holId, error: 'Home Assistant connection unavailable.' };
   try {
@@ -56,7 +56,7 @@ export async function syncHolidaySchedule(
     const main = items.find((i) => i.id === mainId.split('.')[1]);
     const hol = items.find((i) => i.id === holId.split('.')[1]);
     if (!hol) return { status: 'absent', id: holId };
-    if (!main) throw new Error(`the season schedule (${mainId}) could not be read`);
+    if (!main) throw new Error(`the schedule (${mainId}) could not be read`);
     const derived = deriveHolidayWeek(weekOf(main), source);
     if (!derived) return { status: 'custom', id: holId };
     if (weeksMatch(derived, weekOf(hol))) return { status: 'unchanged', id: holId };
@@ -74,7 +74,7 @@ export async function syncHolidaySchedule(
 }
 
 /**
- * Sync every zone x season pair given. Sources are read from hass.states
+ * Sync every zone x mode pair given. Sources are read from hass.states
  * (the zone's holiday_source select); a zone without the select is skipped
  * (feature not provisioned). Pairs run sequentially - each one lists the
  * schedules, and the list is what a second device could be editing.
@@ -82,15 +82,15 @@ export async function syncHolidaySchedule(
 export async function syncHolidaySchedules(
   hass: HassLike,
   prefix: string,
-  pairs: Array<{ zone: string; season: string }>,
+  pairs: Array<{ zone: string; mode: string }>,
 ): Promise<HolidaySyncOutcome[]> {
   const out: HolidaySyncOutcome[] = [];
-  for (const { zone, season } of pairs) {
+  for (const { zone, mode } of pairs) {
     // A select missing from the snapshot right after Apply was just created
     // at Home Assistant's default = options[0] = HOLIDAY_DEFAULT; the sync
     // then finds out from the live list whether the twin exists.
     const source = hass.states[zoneEntityId('holiday_source', prefix, zone)]?.state ?? HOLIDAY_DEFAULT;
-    out.push(await syncHolidaySchedule(hass, prefix, zone, season, source));
+    out.push(await syncHolidaySchedule(hass, prefix, zone, mode, source));
   }
   return out;
 }

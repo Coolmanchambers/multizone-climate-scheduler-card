@@ -85,21 +85,16 @@ export function configSummary(raw: MzcsCardConfig): SummaryGroup[] {
     };
   });
 
-  // An absent seasons block MEANS Summer+Winter (provisionInputFromConfig
-  // applies defaultSeasons) - showing nothing here would be the screen lying
-  // about behavior, the exact item-40 class this tab exists to prevent.
+  // Contract v2: seasons no longer schedule anything. Apply still reads them
+  // to find an upgraded install's old season objects (deleted) and the weeks
+  // its mode schedules are seeded from. An absent block MEANS Summer+Winter.
   const seasonList = config.seasons ?? defaultSeasons();
   const seasonsDefaulted = config.seasons === undefined;
   const seasons: SummaryRow[] = seasonList.map((s) => ({
     label: `${s.name || '(unnamed)'}${seasonsDefaulted ? ' (default)' : ''}`,
-    value: s.default_mode,
-    detail: `key: ${String(s.key)}`,
+    value: 'upgrade only',
+    detail: `key: ${String(s.key)}. Its old schedules seed the mode schedules once, then are deleted.`,
   }));
-  seasons.push({
-    label: 'Season switching',
-    value: config.season_switch ?? 'manual',
-    detail: 'Only Manual does anything today; the auto modes are the planned recommender.',
-  });
 
   const f = config.features ?? {};
   const eco = resolveEcoPreset(f);
@@ -162,7 +157,7 @@ export function configSummary(raw: MzcsCardConfig): SummaryGroup[] {
 
   return [
     { key: 'zones', label: 'Zones & Rooms', rows: zones },
-    { key: 'seasons', label: 'Seasons', rows: seasons },
+    { key: 'seasons', label: 'Old seasons (upgrade only)', rows: seasons },
     { key: 'features', label: 'Features', rows: features },
     { key: 'display', label: 'Display & Advanced', rows: display },
   ];

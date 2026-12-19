@@ -42,7 +42,6 @@ export interface DiagnosticsInput {
    * 7c violation worth reporting rather than silently omitting.
    */
   zoneEnabled?: Array<{ zone: string; state: string; index?: number }>;
-  activeSeason?: string;
   /** Include real entity ids and names. Default false. */
   identifiers?: boolean;
 }
@@ -100,15 +99,6 @@ function countBy(values: string[]): Record<string, number> {
 function describePrefix(prefix: string, identifiers: boolean): string {
   if (identifiers) return prefix;
   return prefix === DEFAULT_PREFIX ? DEFAULT_PREFIX : '<custom>';
-}
-
-function describeActiveSeason(value: string | undefined, ids: boolean): string {
-  if (!value) return 'not read';
-  // The literal states input_select.<prefix>_season holds when the engine has
-  // no season to apply; mapping them to "set" reported a broken selector as
-  // healthy (QA D4).
-  if (value === 'unknown' || value === 'unavailable' || value === 'none') return value;
-  return ids ? value : 'set';
 }
 
 function describeEcoPreset(features: { eco_preset?: string | false }, ids: boolean): string {
@@ -210,7 +200,6 @@ export function buildDiagnostics(input: DiagnosticsInput): string {
           default_mode: clampTo(s.default_mode, BLOCK_MODES),
         };
       }),
-      active_season: describeActiveSeason(input.activeSeason, ids),
       weather_entity: ids ? (cfg.weather_entity ?? null) : cfg.weather_entity ? 'set' : null,
       season_switch: cfg.season_switch === undefined ? 'manual' : clampTo(cfg.season_switch, SWITCH_MODES),
       features: {

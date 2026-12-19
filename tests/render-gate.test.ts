@@ -78,13 +78,14 @@ describe('render gate watch list', () => {
   });
 
   it('watches the schedule entity the renderer actually resolves', () => {
-    // The renderer resolves the ACTIVE season, which can differ from the
-    // configured seasons list; the watch list must cover both.
-    expect(SRC).toContain('const active = this._activeSeasonKey();');
-    expect(SRC).toContain('if (active) {');
-    expect(SRC).toContain('ids.push(zoneScheduleId(p, slug, active));');
+    // Contract v2: every mode tab can be on screen and the live mode is in
+    // force, so every mode schedule of the zone (and its twin) is watched.
+    expect(SRC).toContain('for (const m of zoneModes(z)) {');
+    expect(SRC).toContain('ids.push(zoneScheduleId(p, slug, m));');
     // Item 63: the holiday twin feeds the next-block line on a holiday.
-    expect(SRC).toContain('ids.push(zoneHolidayScheduleId(p, slug, active));');
+    expect(SRC).toContain('ids.push(zoneHolidayScheduleId(p, slug, m));');
+    // The live mode comes from the thermostat, which is watched as z.entity.
+    expect(SRC).toContain('if (z.entity) ids.push(z.entity);');
   });
 
   it('watches the last_seen companions the room rows read (item 36)', () => {

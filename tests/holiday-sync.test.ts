@@ -126,8 +126,8 @@ describe('syncHolidaySchedules + describeHolidaySync', () => {
   it('reads each zone source from hass; a select missing from the snapshot reads as the default (fresh after Apply)', async () => {
     const { hass, updates } = store({ source: 'Weekend rows' });
     const out = await syncHolidaySchedules(hass, 'climate', [
-      { zone: 'zone_one', season: 'summer' },
-      { zone: 'zone_nine', season: 'summer' }, // no select, no twin in the list -> absent
+      { zone: 'zone_one', mode: 'summer' },
+      { zone: 'zone_nine', mode: 'summer' }, // no select, no twin in the list -> absent
     ]);
     expect(out).toEqual([
       { status: 'written', id: 'schedule.climate_zone_one_summer_holiday' },

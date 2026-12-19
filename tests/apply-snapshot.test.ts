@@ -5,7 +5,7 @@ import type { ExistingObject } from '../src/lib/provisioning';
 
 const WEEK = { monday: [{ from: '06:00:00', to: '22:00:00', data: { block: 'Day', mode: 'cool', cool_temp: 76 } }] };
 
-function fake(opts: { failAutomation?: boolean; failRegistry?: boolean; dropSchedule?: boolean } = {}): HassLike {
+function fake(opts: { failAutomation?: boolean | Error; failRegistry?: boolean; dropSchedule?: boolean } = {}): HassLike {
   return {
     states: {
       'schedule.climate_zone_a_summer': { state: 'on', attributes: { next_event: 'x' } },
@@ -28,7 +28,7 @@ function fake(opts: { failAutomation?: boolean; failRegistry?: boolean; dropSche
       return [];
     },
     callApi: async (_m, path) => {
-      if (opts.failAutomation) throw new Error('boom');
+      if (opts.failAutomation) throw opts.failAutomation instanceof Error ? opts.failAutomation : new Error('boom');
       return { id: path.split('/').pop(), alias: 'Engine', description: 'x [mzcs-sig:12345678]' };
     },
   } as HassLike;
@@ -60,6 +60,19 @@ describe('pre-Apply snapshot (contract v2 delete safety)', () => {
     await expect(buildApplySnapshot(fake({ failAutomation: true }), EXISTING, META)).rejects.toThrow('boom');
     await expect(buildApplySnapshot(fake({ failRegistry: true }), EXISTING, META)).rejects.toThrow('registry down');
     await expect(buildApplySnapshot(fake({ dropSchedule: true }), EXISTING, META)).rejects.toThrow(/no schedule storage item "store_a_summer"/);
+  });
+
+  it('an automation with no stored config (404: YAML or removed) is recorded as not_stored, not a refusal', async () => {
+    const gone = Object.assign(new Error('Resource not found'), { status_code: 404 });
+    const s = await buildApplySnapshot(fake({ failAutomation: gone }), EXISTING, META);
+    expect(s.objects.find((o) => o.id === 'automation:climate_mzcs_engine')).toEqual({
+      id: 'automation:climate_mzcs_engine',
+      kind: 'automation',
+      not_stored: true,
+    });
+    // Any other failure still refuses.
+    const busy = Object.assign(new Error('Service unavailable'), { status_code: 503 });
+    await expect(buildApplySnapshot(fake({ failAutomation: busy }), EXISTING, META)).rejects.toThrow('Service unavailable');
   });
 
   it('names the file by prefix and local time', () => {

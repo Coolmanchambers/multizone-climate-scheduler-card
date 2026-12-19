@@ -5,11 +5,10 @@
 import { LitElement, html, css, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import type { HassLike } from './ha-types';
-import type { MzcsCardConfig, ZoneConfig, SeasonConfig, BlockMode, LastSeenMode } from './types';
+import type { MzcsCardConfig, ZoneConfig, LastSeenMode } from './types';
 import { normalizeCardConfig, normalizeRoomSensors, tidyRoomSensorRow, resolveDisplay, DEFAULT_AGEING_MINUTES, DEFAULT_STALE_HOURS } from './types';
 import { lastSeenSuggestion, planBulkLastSeen, applyBulkLastSeen, withLastSeen, type BulkLastSeenRow } from './lib/last-seen';
-import { defaultSeasons } from './lib/provisioning';
-import { slugify, RESERVED_SLUGS, seasonKeyProvisioned } from './lib/naming';
+import { slugify, RESERVED_SLUGS, MODE_KEYS, MODE_LABELS, zoneModes } from './lib/naming';
 import { EDITOR_TYPE } from './const';
 
 declare global {
@@ -88,8 +87,6 @@ export class MzcsCardEditor extends LitElement {
       type: config.type,
       prefix: base.prefix ?? 'climate',
       zones: base.zones ?? [],
-      seasons: base.seasons ?? defaultSeasons(),
-      season_switch: base.season_switch ?? 'manual',
       weather_entity: base.weather_entity,
       features: {
         ...base.features,
@@ -106,21 +103,6 @@ export class MzcsCardEditor extends LitElement {
     });
   }
 
-  /** True once any zone's schedule entity exists for this season key in HA.
-   * FAIL-CLOSED: with hass briefly unavailable (startup, reconnect) we cannot
-   * know, so the key is treated as provisioned and stays frozen - re-deriving
-   * it would let the differ delete real schedules (QA-R C2-4). */
-  private _seasonProvisioned(key: string): boolean {
-    const hass = this.hass;
-    const c = this._config;
-    if (!hass || !c) return true;
-    const prefix = c.prefix ?? 'climate';
-    // By suffix over EVERY schedule under the prefix, not by the current
-    // zone names: a zone rename made every name-based probe miss and the key
-    // unfroze (backlog 49).
-    return seasonKeyProvisioned(Object.keys(hass.states), prefix, key);
-  }
-
   private _emit(patch: Partial<MzcsCardConfig>): void {
     if (!this._config) return;
     this._config = { ...this._config, ...patch };
@@ -131,6 +113,32 @@ export class MzcsCardEditor extends LitElement {
         composed: true,
       }),
     );
+  }
+
+  /** Contract v2: which modes get a schedule. All three = the key is left out. */
+  private _renderZoneModes(i: number, z: ZoneConfig) {
+    const on = zoneModes(z);
+    return html`<div class="moderow">
+      <span>Schedules for</span>
+      ${MODE_KEYS.map(
+        (m) => html`<label
+          ><input
+            type="checkbox"
+            .checked=${on.includes(m)}
+            @change=${(e: Event) => {
+              const zone = this._config?.zones?.[i];
+              if (!zone) return;
+              const now = new Set(zoneModes(zone));
+              if ((e.target as HTMLInputElement).checked) now.add(m);
+              else now.delete(m);
+              const next = MODE_KEYS.filter((k) => now.has(k));
+              this._setZone(i, { modes: next.length === MODE_KEYS.length ? undefined : next });
+            }}
+          />${MODE_LABELS[m]}</label
+        >`,
+      )}
+      ${on.length === 0 ? html`<p class="hint">No schedules: the card never sets this zone's temperature.</p>` : nothing}
+    </div>`;
   }
 
   private _setZone(i: number, patch: Partial<ZoneConfig>): void {
@@ -253,7 +261,6 @@ export class MzcsCardEditor extends LitElement {
     const c = this._config;
     if (!c) return nothing;
     const zones = c.zones ?? [];
-    const seasons = c.seasons ?? [];
     return html`
       <div class="ed">
         <h4>Zones (1-4)</h4>
@@ -356,6 +363,7 @@ export class MzcsCardEditor extends LitElement {
                   ${this._renderLastSeenField(i, rs.entity, rs.last_seen)}
                 `,
               )}
+              ${this._renderZoneModes(i, z)}
               ${this._selector(
                 { entity: { domain: 'sensor', device_class: 'power' } },
                 z.power_entity ?? '',
@@ -446,89 +454,6 @@ export class MzcsCardEditor extends LitElement {
           : nothing}
         ${this._renderBulkLastSeen(zones)}
 
-        <h4>Seasons (1-4)</h4>
-        ${seasons.map(
-          (s, i) => html`
-            <div class="seasonrow">
-              <input
-                .value=${s.name}
-                @change=${(e: Event) => {
-                  const name = (e.target as HTMLInputElement).value;
-                  // this._config, not the render-scope seasons (item-45
-                  // pattern): two change events inside one Lit update window
-                  // must not lose the first edit.
-                  const cur = this._config?.seasons ?? [];
-                  const row = cur[i];
-                  if (!row) return;
-                  // Season keys FREEZE once the season's schedules exist in HA:
-                  // schedule entity ids embed the key, so re-deriving it from a
-                  // renamed season would make the differ delete real schedules
-                  // and re-seed placeholders. Before provisioning, the key may
-                  // still follow the name (nicer entity ids).
-                  const newKey = name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-                  // Keep the old key when frozen, empty, when the new key would
-                  // collide with another season's key (QA-R C2-5), or when it
-                  // spells a reserved class suffix (item 43 - a reserved key
-                  // makes the schedule id collide with the card's own objects).
-                  const collides =
-                    cur.some((x, xi) => xi !== i && x.key === newKey) || RESERVED_SLUGS.has(newKey);
-                  const key =
-                    this._seasonProvisioned(row.key) || !newKey || collides ? row.key : newKey;
-                  const next = cur.map((x, xi) => (xi === i ? { ...x, name, key } : x));
-                  this._emit({ seasons: next });
-                }}
-              />
-              <select
-                .value=${s.default_mode}
-                @change=${(e: Event) => {
-                  const mode = (e.target as HTMLSelectElement).value as BlockMode;
-                  this._emit({
-                    seasons: (this._config?.seasons ?? []).map((x, xi) =>
-                      xi === i ? { ...x, default_mode: mode } : x,
-                    ),
-                  });
-                }}
-              >
-                <option value="cool">Cool</option>
-                <option value="heat">Heat</option>
-                <option value="heat_cool">Heat+Cool</option>
-              </select>
-              <button
-                class="link danger"
-                @click=${() =>
-                  this._emit({ seasons: (this._config?.seasons ?? []).filter((_, xi) => xi !== i) })}
-              >
-                Remove
-              </button>
-            </div>
-          `,
-        )}
-        ${seasons.length < 4
-          ? html`<button
-              class="link"
-              @click=${() => {
-                const cur = this._config?.seasons ?? [];
-                let n = cur.length + 1;
-                while (cur.some((s) => s.key === `season_${n}`)) n++;
-                this._emit({
-                  seasons: [...cur, { key: `season_${n}`, name: `Season ${n}`, default_mode: 'cool' }],
-                });
-              }}
-            >
-              + Add season
-            </button>`
-          : nothing}
-
-        <h4>Season switching</h4>
-        <select
-          .value=${c.season_switch ?? 'manual'}
-          @change=${(e: Event) =>
-            this._emit({ season_switch: (e.target as HTMLSelectElement).value as MzcsCardConfig['season_switch'] })}
-        >
-          <option value="manual">Manual</option>
-          <option value="semi" disabled>Semi-auto (coming in a future release)</option>
-          <option value="full" disabled>Full-auto (coming in a future release)</option>
-        </select>
         ${this._selector(
           { entity: { domain: 'weather' } },
           c.weather_entity,
@@ -852,11 +777,16 @@ export class MzcsCardEditor extends LitElement {
       align-items: center;
       font-weight: 500;
     }
-    .seasonrow {
-      display: grid;
-      grid-template-columns: 1fr auto auto;
-      gap: 8px;
+    .moderow {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 12px;
       align-items: center;
+      margin: 6px 0;
+    }
+    .moderow .hint {
+      flex-basis: 100%;
+      margin: 0;
     }
     .link {
       background: none;

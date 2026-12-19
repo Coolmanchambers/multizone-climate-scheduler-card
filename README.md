@@ -87,7 +87,7 @@ or you want the card to control equipment directly (it never does — automation
 | Visual schedule editor | Runtime history |
 |---|---|
 | <img src="docs/schedule.png" alt="Schedule editor with Every day, Weekday-Weekend and Individual days chips above colored temperature strips for weekdays and weekend" width="380"> | <img src="docs/runtime.png" alt="Runtime drawer in its 30-day view: one column per day from long-term statistics, an hour axis with three gridlines, a dashed average line, and the 30-day average and maximum below" width="380"> |
-| Colored temperature strips per season. Tap a block to edit it. Switch between one schedule for every day, weekday/weekend, or all seven days. | Daily runtime per zone: the last 10 days from your recorder, with a tap on any day for its individual run segments and setpoint changes, or 30 days from long-term statistics, which keep growing beyond the recorder's purge window - with an hour axis, the 30-day average as a dashed line, and a tap on any column for that day's value. |
+| Colored temperature strips per thermostat mode (Heat, Cool, Heat Cool), one tab each. Tap a block to edit it. Switch between one schedule for every day, weekday/weekend, or all seven days. | Daily runtime per zone: the last 10 days from your recorder, with a tap on any day for its individual run segments and setpoint changes, or 30 days from long-term statistics, which keep growing beyond the recorder's purge window - with an hour axis, the 30-day average as a dashed line, and a tap on any column for that day's value. |
 
 | Change-set preview | Managed objects |
 |---|---|
@@ -123,7 +123,7 @@ objects, all tagged with the label `mzcs` so you can audit them at any time unde
 
 | Object | Purpose |
 |---|---|
-| `schedule.<prefix>_<zone>_<season>` | Your schedule, one per zone per season |
+| `schedule.<prefix>_<zone>_<mode>` | Your schedule, one per zone per thermostat mode (`heat`, `cool`, `heat_cool`) |
 | `input_boolean.<prefix>_<zone>_enabled` | The zone's scheduling switch (created **off**) |
 | `timer.<prefix>_<zone>_fan` | Backs the one-tap fan timer |
 | `binary_sensor.<prefix>_<zone>_running` | True while the zone is actively heating/cooling |
@@ -135,13 +135,11 @@ objects, all tagged with the label `mzcs` so you can audit them at any time unde
 | `sensor.<prefix>_<zone>_room_temp` | Power zones only: mirrors the thermostat's own reading |
 | `sensor.<prefix>_<zone>_room_trend` | Power zones only: how fast that reading is moving |
 
-**Global:** an active-season selector, tuning numbers (deviation thresholds, alert margin,
-learning window), a theme store, a next-block sensor, and an outdoor temperature sensor plus
-its 24-hour mean.
+**Global:** tuning numbers (deviation thresholds, alert margin, learning window), a theme
+store, and an outdoor temperature sensor plus its 24-hour mean.
 
-Four more helpers are created and reserved for features that are not shipped yet — a season
-mode selector, season confirm/dwell day counts, and a runtime alert day count. They are inert;
-nothing reads them today.
+One more helper is created and reserved for a feature that is not shipped yet - a runtime
+alert day count. It is inert; nothing reads it today.
 
 **Automations:** the schedule engine, one fan-timer automation per zone, the nightly runtime
 close (learning and scoring), the runtime anomaly alert, and an engine watchdog.
@@ -151,16 +149,23 @@ A zone with a `power_entity` also adds three global running-detection tunables
 power zone.
 
 **Only with a feature enabled:** off-peak holidays add a pause helper, plus -
-per zone - a "holiday source" selector and, per zone and season, a holiday schedule (see
+per zone - a "holiday source" selector and, per zone and mode, a holiday schedule (see
 [Which rows a holiday follows](#which-rows-a-holiday-follows)); room control adds, per zone, a target-room selector and a sensor schedule, plus one global
 tunable; each zone with room sensors also gets two text helpers and its own automation.
 The dry-run lists every one before anything is written.
 
 </details>
 
-The **schedule engine** automation applies the active season's current block to each *enabled*
-zone at every block transition, on Home Assistant restart, and on a 15-minute safety tick that
-re-asserts the current block if a transition was ever missed.
+The **schedule engine** automation applies the current block of the schedule for each *enabled*
+zone's live thermostat mode at every block transition, when the thermostat's mode changes, on
+Home Assistant restart, and on a 15-minute safety tick that re-asserts the current block if a
+transition was ever missed. The card never changes the thermostat's mode: you change it on the
+thermostat, its app or Home Assistant, and the engine follows at once. While a thermostat is in
+`off`, `auto`, `dry`, `fan_only` or unavailable, the card writes nothing to that zone.
+
+Upgrading from a release with seasons? See [Upgrading to 0.8.0-beta.7](docs/upgrade-beta7.md)
+for what the first Apply deletes, the pre-Apply snapshot download, seasons that mixed modes, and
+going back to beta.6.
 
 ---
 
@@ -248,11 +253,13 @@ Everything below is configured in the visual editor; you never need to write YAM
 For each zone, give it a display name (e.g. "Upstairs") and pick its `climate` entity.
 Optionally add room temperature sensors — those become the deviation chips on the card.
 
-### 3. Set up your seasons
+### 3. Pick the modes each zone schedules
 
-Two are created for you: *Summer* (cool) and *Winter* (heat·cool). Rename, add, or remove them
-to match how you actually run your house. A season's default mode decides whether its blocks
-are cooling setpoints, heating setpoints, or a heat·cool range with both.
+Each zone gets one schedule per thermostat mode: Heat, Cool and Heat Cool. The one in force is
+the one for the mode the thermostat is in right now. Under **Schedules for**, untick the modes a
+zone never runs (a cooling-only unit needs only Cool); untick all three and the card never sets
+that zone's temperature. Heat blocks hold a heating setpoint, Cool blocks a cooling setpoint, and
+Heat Cool blocks a range with both.
 
 ### 4. Preview, then apply
 
@@ -278,19 +285,25 @@ you typed is silently dropped.
   <img src="docs/schedule.png" alt="The schedule editor with granularity chips and colored temperature strips for weekdays and weekend" width="420">
 </p>
 
-Do this for **every zone and every season** you configured. A season with no schedule of its own
-will do nothing when it becomes active.
+The editor has one tab per mode the zone has. It opens on the thermostat's live mode, marked
+with a green "now" dot; while the thermostat is off (or in another mode) it opens on the first tab
+and says "Not in use while the thermostat is Off". Each block shows only the temperatures its
+mode uses, and unsaved edits stay on their own tab. A zone with no modes shows "No schedule
+for this zone". A fresh install seeds each mode with one
+"Day" block at 06:00: Heat 68, Cool 78, Heat Cool 66/84 (°F).
+
+Do this for **every zone and every mode it has**.
 
 ### 6. Verify before you hand over control ✅
 
 This is the checkpoint that matters. Before enabling any zone, confirm all four:
 
-- [ ] **Your schedules are complete and correct** — every zone, every season, right times, right
-      temperatures. Re-read them in the card.
+- [ ] **Your schedules are complete and correct** — every zone, every mode it has, right times,
+      right temperatures. Re-read them in the card.
 - [ ] **The schedule in your thermostat's own app is turned OFF** — whichever brand and app
       you use. Also turn off any "learning" or "auto-schedule" feature.
       See the [warning below](#turn-off-your-thermostats-own-schedule-first) for why.
-- [ ] **The right season is selected** (open a schedule; **Season** is at the top).
+- [ ] **The thermostat is in the mode whose schedule you expect** (the tab with the dot).
 - [ ] **You're around to watch it.** Enable during a day you'll be home, not the night before a
       trip.
 
@@ -350,9 +363,9 @@ If you nudge the temperature by hand, the engine will **not** fight you — your
 until the next scheduled block, then the schedule resumes. This is deliberate. If you want the
 schedule re-applied right now, use **Apply now** in the schedule editor.
 
-The hold is keyed on the *block's content* (season, name, mode and setpoints), not on the
-thermostat. So editing the current block's temperatures in the schedule editor, or switching
-seasons, applies within the engine's next trigger (at most 15 minutes) without touching
+The hold is keyed on the *block's content* (mode, name and setpoints), not on the
+thermostat. So editing the current block's temperatures in the schedule editor, or changing the
+thermostat's mode, applies within the engine's next trigger (at most 15 minutes) without touching
 **Apply now** - while a change made on the thermostat itself, or with the stepper, still holds
 until the next block.
 
@@ -434,17 +447,15 @@ own **On off-peak holidays, follow** setting in the gear settings:
 | **Monday … Sunday** | That day's rows |
 | **Custom** | Its own holiday rows, which you edit from the schedule drawer |
 
-Whatever you choose runs **as written**. The card keeps a holiday copy of the chosen rows per zone and season
-(you will see it in the dry-run as `schedule.<prefix>_<zone>_<season>_holiday`) and re-syncs
+Whatever you choose runs **as written**. The card keeps a holiday copy of the chosen rows per zone and mode
+(you will see it in the dry-run as `schedule.<prefix>_<zone>_<mode>_holiday`) and re-syncs
 it whenever you save the schedule, change the setting, or open the gear settings; the engine
 reads that copy on an off-peak day. With **Custom** the copy is yours: the schedule drawer
-gains a **Season rows / Off-peak holiday rows** switch and you edit the holiday rows like any
-other. An empty custom holiday schedule falls back to the normal rows rather than holding.
+gains a **Schedule rows / Off-peak holiday rows** switch and you edit each mode's holiday rows
+like any other. An empty custom holiday schedule falls back to the normal rows rather than holding.
 
-The setting is per zone and does not change with the season. When the active season
-changes, the gear settings show a reminder naming each zone and its choice so you can check it
-still makes sense; **Got it** dismisses it on that device. Two things are not kept: switching a
-zone away from **Custom** rewrites its holiday rows from the season rows (the card asks
+The setting is per zone and does not change with the thermostat's mode. Two things are not kept:
+switching a zone away from **Custom** rewrites its holiday rows from the schedule rows (the card asks
 first), and clearing the off-peak day entity in the card editor removes the holiday schedules
 with the rest of the feature's objects on the next Apply (their rows are written to the Apply
 log).
@@ -560,10 +571,10 @@ waits. No weather entity means no learning and no alerts — the rest of the car
 
 Three limits, stated plainly:
 
-- **A heat pump needs the season switch.** The model is one straight line in outdoor
-  temperature, which cannot fit both sides of a balance point. Switching the active season
-  restarts each zone's learning (the model remembers the season it learned under), so switch
-  seasons when you change from cooling to heating rather than letting one line straddle both.
+- **A heat pump learns heating and cooling separately.** The model is one straight line in
+  outdoor temperature, which cannot fit both sides of a balance point, so a zone's learning
+  restarts when its thermostat moves between heating, cooling and heat-cool rather than letting
+  one line straddle both. A model learned under a season in an earlier release keeps its history.
 - **A sustained fault becomes the new normal.** The model keeps learning after a drift alert,
   so a filter that stays dirty is absorbed into the baseline within about the learn window;
   expect two or three "drifting up" notifications, then silence. Treat the first one as the
@@ -581,7 +592,7 @@ aren't stored in the card or in the dashboard. Cut and paste the card to a diffe
 or rebuild it there from the same config, and it reconnects to everything as soon as it loads.
 Nothing is re-provisioned and no schedule is lost.
 
-The one rule: **keep the config identical** — same `prefix`, same zone names, same seasons. What
+The one rule: **keep the config identical** — same `prefix`, same zone names (and the same `seasons:` until the upgrade Apply has run). What
 ties a card to its objects is the prefix plus the zone names, so as long as those match, any
 number of copies on any number of dashboards all drive the same system. Having the card on your
 wall tablet *and* your phone dashboard is completely normal.
@@ -589,7 +600,7 @@ wall tablet *and* your phone dashboard is completely normal.
 > [!WARNING]
 > Copies with **different** configs are the thing to avoid. Because each card computes what
 > *should* exist from its own config, running **Apply** on a copy that is missing a zone or
-> season will plan to **delete** that zone's objects — the ones the other copy still expects.
+> one of a zone's modes will plan to **delete** those objects — the ones the other copy still expects.
 > The preview will show you those deletions before anything happens, but it's an easy trap. If
 > you want a genuinely separate setup (a test copy, a guest house), give it a *different*
 > `prefix` so the two never touch each other's objects.
@@ -600,10 +611,10 @@ Two related gotchas, both of which are rename-then-recreate rather than in-place
 old ones. Both are previewed before they run, but neither is a quick cosmetic tweak — rename
 deliberately.
 
-### Deleting a zone or season deletes its objects
+### Deleting a zone or a mode deletes its objects
 
-Removing a zone or season from the config plans deletion of the objects that belonged to it,
-including that zone's schedules. You always see this in the preview before confirming, and the
+Removing a zone or a mode from a zone plans deletion of the objects that belonged to it,
+including those schedules. You always see this in the preview before confirming, and the
 contents are written to the log first, but the deletion is real.
 
 ---
@@ -614,7 +625,7 @@ The gear icon opens a short settings list: **Card control** per zone (with a sta
 what the thermostat does), the holiday choice, **Appearance** and **Advanced**. Under **Advanced**
 are **Limits** (thresholds and other live values), **Setup and health** (preview, apply, other
 automations), **Objects and diagnostics**, **Card configuration** (a read-only view of everything
-stored in the card's configuration) and **Remove everything**. The season and the room-by-time-of-day
+stored in the card's configuration) and **Remove everything**. The per-mode schedules and the room-by-time-of-day
 schedule live on the Schedule page. On the round-dial layout each home tile shows the current room
 reading with the set temperature under it, and a heating (orange) or cooling (blue) ring.
 
@@ -623,7 +634,7 @@ reading with the set temperature under it, and a heating (orange) or cooling (bl
 | Change the temperature now | Use the **+ / −** stepper. It holds until the next block. |
 | Change today's schedule permanently | Tap the **Next ·** row → tap the block → edit → **Save**. |
 | Run the fan for a bit | Expand **Mode** → tap **15m / 30m / 60m**. It shuts off automatically. |
-| Switch seasons | Open the schedule → **Season**. |
+| Switch from heating to cooling | Change the thermostat's mode (on the thermostat, its app or Home Assistant). The card follows. |
 | Stop all automation immediately | Gear icon → switch **Card control** for the zone (or all zones) **Off**. |
 | See how much the system ran | Tap the **Runtime ·** row; tap a day for its individual runs. Switch to **30 days** for the long-term view (from the day the runtime mirror sensor was created). |
 | See every card-editor setting and its current value | Gear icon → **Advanced** → **Card configuration** (read-only; it tells you where to edit). |
@@ -646,18 +657,20 @@ Assistant's own schedule editor — the card reads whatever is there.
 > change through it. (It does not retro-fix a hand-written config you paste in.)
 >
 > Hand-writing this YAML is supported but easy to get subtly wrong, because a config that looks
-> fine can still be missing a field that ends up baked into entity names. The clearest example is
-> `seasons[].key`: leave it out on two seasons and they collide, and the card refuses to provision
-> until you give each one its own. Leave it out on a single season and the card still works
-> (since 0.7.3 its schedule row opens too). Other fields silently fall back to defaults you may not
-> have intended.
+> fine can still carry a value that ends up baked into entity names. The clearest example is
+> `zones[].name`: it determines the zone's entity ids, so a typo or a later rename plans new
+> objects plus deletion of the old ones. Leaving out `zones[].modes` gives the zone all three mode
+> schedules. Other fields silently fall back to defaults you may not have intended.
 >
 > If you do write it by hand, run the dry-run (gear icon → **Advanced** → **Setup and health** → **Run dry-run preview**)
 > and read it before applying. A healthy, fully provisioned install settles to all Unchanged.
 
 The reference below is for understanding what the editor produced, and for YAML-mode users who
 have read the warning above. Old config shapes keep working: see
-[config compatibility](docs/config-compatibility.md).
+[config compatibility](docs/config-compatibility.md). `seasons:` and `season_switch:` are
+upgrade-only: an upgraded config keeps them so the first Apply can find the old season
+schedules, seed the new mode schedules from them, then delete them. A fresh install leaves them
+out. See [Upgrading to 0.8.0-beta.7](docs/upgrade-beta7.md).
 
 ```yaml
 type: custom:multizone-climate-scheduler-card
@@ -665,6 +678,10 @@ prefix: climate                       # namespace for all created objects
 zones:
   - name: Downstairs
     entity: climate.downstairs_thermostat
+    modes: [cool]                     # optional: heat | cool | heat_cool; leave out for all three
+  - name: Garage
+    entity: climate.garage_thermostat
+    modes: []                         # no schedules: the card never sets this zone's temperature
   - name: Upstairs
     entity: climate.upstairs_thermostat
     power_entity: sensor.upstairs_hvac_power   # optional (watts): running detection
@@ -674,13 +691,6 @@ zones:
       - entity: sensor.zb_landing_temp_sensor      # or label it yourself
         name: Landing
         last_seen: sensor.zb_landing_temp_sensor_last_seen  # optional, see below
-seasons:
-  - key: summer                       # REQUIRED - fixed id used in entity names
-    name: Summer                      # display name; rename freely, key stays
-    default_mode: cool                # cool | heat | heat_cool | off
-  - key: winter
-    name: Winter
-    default_mode: heat_cool
 weather_entity: weather.home          # optional, enables runtime learning
 features:
   fan_timer: [15, 30, 60]             # minutes; use [] to hide the fan chips
@@ -709,10 +719,11 @@ display:                              # optional, presentation only
 | `zones[].power_entity` | string | — | Optional power sensor (W or kW, read at creation) for the zone's equipment. When set, the provisioned running-detection uses power draw above a threshold OR "hvac active, room past setpoint **and moving toward it**" instead of `hvac_action` - for brands that never report `hvac_action` (some mini-splits). See [Running detection on power zones](#running-detection-on-power-zones). In `heat_cool` mode only the power branch applies (the setpoint is a pair). Applies when the running sensor is created; an existing sensor keeps its detection until deleted and re-applied. Deleting it also removes that zone's `runtime_today` helper (Home Assistant removes a helper whose source entity is deleted), so the next preview shows **two** creates for the zone; both come back under the same entity ids and the runtime history continues. |
 | `zones[].running` | object | — | Optional per-zone overrides of the running-detection thresholds, `{ power_w, delta_deg, trend_rate }`, baked into that zone's running sensor when it is created (power zones only). Leave out to use the live helpers under Limits. `trend_rate: 0` counts a flat room too (close to the pre-0.7.10 behaviour). |
 | `features.run_trend_minutes` | number | `15` | Minutes of thermostat readings the provisioned room-trend helper looks back over (power zones only; applies when the helper is created, 1-240). |
-| `seasons[].key` | string | — | **Required.** Fixed id used in this season's entity names. Choose it once and leave it — changing it renames every object for that season. |
-| `seasons[].name` | string | — | Display name. Safe to rename at any time; the `key` is what entity ids use. |
-| `seasons[].default_mode` | enum | — | `cool`, `heat`, `heat_cool`, or `off`. |
-| `season_switch` | enum | `manual` | Written by the visual editor; only `manual` does anything today (the auto modes are the planned recommender). |
+| `zones[].modes` | list | all three | Which mode schedules the zone has: any of `heat`, `cool`, `heat_cool`. Leave out for all three; `[]` means no schedules at all, and the card never sets that zone's temperature. The editor's per-zone **Schedules for** checkboxes write it. |
+| `seasons[].key` | string | — | Upgrade only (beta.7): names the old season objects to migrate and delete; nothing else reads it. |
+| `seasons[].name` | string | — | Upgrade only (beta.7): names the old season objects to migrate and delete; nothing else reads it. |
+| `seasons[].default_mode` | enum | — | Upgrade only (beta.7): names the old season objects to migrate and delete; nothing else reads it. |
+| `season_switch` | enum | `manual` | Upgrade only (beta.7): names the old season objects to migrate and delete; nothing else reads it. |
 | `weather_entity` | string | — | Enables outdoor tracking, runtime learning, and alerts. |
 | `features.fan_timer` | list | `[15,30,60]` | Fan timer presets, in minutes. Omitting the key keeps the defaults; set it to `[]` to hide the chips and skip the fan timers and their automations. |
 | `features.anomaly_alerts` | bool | `true` | Creates the nightly runtime alert automation (it reads the verdict the nightly close writes). |
@@ -770,8 +781,8 @@ use **Settings → Companion App → Troubleshooting → Reset frontend cache**,
 reopen.
 
 **My schedule isn't being applied.** Check, in this order: (1) the zone's scheduling switch is
-**On**; (2) the thermostat isn't in its standby preset; (3) the correct season is selected on
-the Schedule page;
+**On**; (2) the thermostat isn't in its standby preset; (3) the thermostat is in Heat, Cool or
+Heat Cool, and the zone has a schedule for that mode (the Schedule page tab with the dot);
 (4) `automation.<prefix>_schedule_engine` is enabled. The engine watchdog will notify you if that
 automation goes missing or off for five minutes.
 
@@ -816,8 +827,8 @@ result of your last preview, and the status of everything the card manages.
 
 > [!NOTE]
 > **Your entity ids and the names you gave your zones and rooms are left out by default.** So are
-> your season names, your entity prefix, and the value of any free-text option. What remains is
-> structure: how many zones and seasons, which options are set, your per-zone scheduling switch
+> your entity prefix and the value of any free-text option. What remains is
+> structure: how many zones and modes, which options are set, your per-zone scheduling switch
 > states, the result of your last preview, and your browser and platform (e.g. "Chrome on
 > Android") — not your device model or OS build.
 >
@@ -830,8 +841,6 @@ result of your last preview, and the status of everything the card manages.
 
 Being upfront so nothing surprises you. These are planned, not shipped:
 
-- **Automatic season switching.** The Manual selector works; the Semi-auto and Full-auto options
-  are disabled placeholders for a forecast-driven recommender.
 - **Actionable mobile notifications for the runtime alerts.** Today's alerts are persistent
   notifications; a "that was normal" action that widens the zone's band is planned. A sun or
   cloud-cover term for the runtime model is planned too (the model is temperature-only today).

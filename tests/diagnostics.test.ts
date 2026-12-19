@@ -32,7 +32,6 @@ const BASE = {
     { zone: "Owner's Office", state: 'off' },
     { zone: 'Upstairs', state: 'on' },
   ],
-  activeSeason: 'Summer',
 };
 
 const parse = (s: string) => JSON.parse(s) as Record<string, any>;
@@ -247,12 +246,8 @@ describe('QA remediation: correctness', () => {
     ]);
   });
 
-  it('reports a missing season selector as broken, not as healthy (D4)', () => {
-    for (const state of ['unknown', 'unavailable']) {
-      expect(parse(buildDiagnostics({ ...BASE, activeSeason: state })).config.active_season).toBe(state);
-    }
-    expect(parse(buildDiagnostics({ ...BASE, activeSeason: 'Summer' })).config.active_season).toBe('set');
-    expect(parse(buildDiagnostics({ ...BASE, activeSeason: undefined })).config.active_season).toBe('not read');
+  it('contract v2: no active season is reported (the season select is retired)', () => {
+    expect(parse(buildDiagnostics(BASE)).config).not.toHaveProperty('active_season');
   });
 
   it('does not throw on the malformed configs it exists to diagnose (D5)', () => {

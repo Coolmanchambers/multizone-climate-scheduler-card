@@ -5,6 +5,7 @@
 // docs/apply-snapshot.md so the objects can be restored by hand.
 import type { HassLike } from './ha-types';
 import type { ExistingObject } from './lib/provisioning';
+import { isNotFound } from './provision-exec';
 
 export const SNAPSHOT_FORMAT = 'mzcs-apply-snapshot';
 
@@ -19,6 +20,9 @@ export interface SnapshotObject {
   attributes?: Record<string, unknown>;
   /** Flow-created sensors: the owning config entry. */
   config_entry_id?: string;
+  /** An automation with an entity but no stored config (YAML, or removed):
+   * Apply never writes it, so there is nothing to restore. */
+  not_stored?: true;
 }
 
 export interface ApplySnapshot {
@@ -62,7 +66,15 @@ export async function buildApplySnapshot(
   for (const e of managed) {
     if (e.id.startsWith('automation:')) {
       const uid = e.id.slice('automation:'.length);
-      const config = (await hass.callApi!('GET', `config/automation/config/${uid}`)) as Record<string, unknown>;
+      let config: Record<string, unknown>;
+      try {
+        config = (await hass.callApi!('GET', `config/automation/config/${uid}`)) as Record<string, unknown>;
+      } catch (err) {
+        // The executor keeps such an automation as it is (it "no longer exists").
+        if (!isNotFound(err)) throw err;
+        objects.push({ id: e.id, kind: e.kind, not_stored: true });
+        continue;
+      }
       if (!config || typeof config !== 'object') throw new Error(`${e.id} could not be read`);
       objects.push({ id: e.id, kind: e.kind, config });
       continue;

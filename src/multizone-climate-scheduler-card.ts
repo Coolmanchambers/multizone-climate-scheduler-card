@@ -93,7 +93,7 @@ const CUSTOM_COLOR_LABELS: Array<{ key: keyof ThemeTokens; label: string }> = [
   { key: 'accent', label: 'Accent (cooling / active)' },
   { key: 'accentBright', label: 'Accent bright (today / highlights)' },
   { key: 'good', label: 'Good (eco / normal)' },
-  { key: 'warn', label: 'Warn (heat / season / high)' },
+  { key: 'warn', label: 'Warn (heat / mode label / high)' },
   { key: 'bad', label: 'Alert (out of range)' },
 ];
 import type { GlobalClass, ZoneClass } from './lib/naming';
@@ -147,7 +147,7 @@ const ZONE_WATCH: ZoneClass[] = [
  * on installs without the feature the id simply never exists, which the
  * reference-equality gate handles for free. */
 // Engine v2: the runtime chip checks the outdoor mean exists (its "no weather" state).
-const GLOBAL_WATCH: GlobalClass[] = ['season_select', 'theme', 'off_peak_paused_on', 'outdoor_daily_mean'];
+const GLOBAL_WATCH: GlobalClass[] = ['theme', 'off_peak_paused_on', 'outdoor_daily_mean'];
 
 const MANAGE_TUNABLES: Array<{ cls: GlobalClass; label: string }> = [
   { cls: 'dev_green_max', label: 'Room deviation · green up to (°)' },
@@ -211,10 +211,10 @@ import {
   zoneScheduleId,
   zoneHolidayScheduleId,
   automationEntityId,
-  resolveSeasonKey,
   parseEntityId,
   MODE_KEYS,
   zoneModes,
+  type ScheduleMode,
 } from './lib/naming';
 import {
   HOLIDAY_SOURCES,
@@ -307,15 +307,15 @@ export class MzcsCard extends LitElement {
   @state() private _schedNotice?: string;
   /** pending day-granularity change (draft; applied on Save) */
   @state() private _schedGran?: DayGranularity;
-  /** Item 63: which schedule the drawer edits - the season rows, or (Custom
-   * source only) the zone's holiday rows. */
-  @state() private _schedTarget: 'season' | 'holiday' = 'season';
-  /** Item 63: the loaded zone x season's holiday week, for the next-block line. */
+  /** Item 63: which schedule the drawer edits - the mode's own rows, or (Custom
+   * source only) its holiday rows. */
+  @state() private _schedTarget: 'rows' | 'holiday' = 'rows';
+  /** Contract v2: the mode tab picked per zone slug (absent = the live mode). */
+  @state() private _modeTab = new Map<string, ScheduleMode>();
+  /** Item 63: the loaded zone x mode's holiday week, for the next-block line. */
   @state() private _holidayWeek?: Week;
   /** Item 63: result line of the last holiday-schedule sync (Zones tab). */
   @state() private _holidayNotice?: string;
-  /** Item 63: bumps when the season-change reminder is dismissed (localStorage). */
-  @state() private _holidayAckTick = 0;
   @state() private _rtOpen = false;
   /** Runtime drawer range (backlog 42b): 10 days from the recorder, 30 from long-term statistics. */
   @state() private _rtRange: 10 | 30 = 10;
@@ -510,11 +510,13 @@ export class MzcsCard extends LitElement {
 
   /** Epoch seconds of the next change on the rows in force (12 h when unknown). */
   private _nextChange(zone: ZoneConfig): number {
-    const season = this._activeSeasonKey() ?? '';
+    const mode = this._liveMode(zone);
     const slug = slugify(zone.name);
-    const id = this._inForce(zone).holidayRows
-      ? zoneHolidayScheduleId(this._prefix, slug, season)
-      : zoneScheduleId(this._prefix, slug, season);
+    const id = !mode
+      ? ''
+      : this._inForce(zone).holidayRows
+        ? zoneHolidayScheduleId(this._prefix, slug, mode)
+        : zoneScheduleId(this._prefix, slug, mode);
     const t = Date.parse(String(this.hass?.states[id]?.attributes.next_event ?? ''));
     return Math.floor((Number.isFinite(t) ? t : Date.now() + 12 * 3600_000) / 1000);
   }
@@ -827,7 +829,7 @@ export class MzcsCard extends LitElement {
       );
       this._execResult = result;
       // Item 63: freshly created holiday schedules carry the SEED week; bring
-      // every derived one in line with the live season rows before verifying.
+      // every derived one in line with the live schedule rows before verifying.
       if (result.ok) {
         const line = await this._syncAllHolidays('Holiday schedules');
         if (line) this._execLog = [...this._execLog, `Holiday schedules synced: ${line}`];
@@ -1311,7 +1313,6 @@ export class MzcsCard extends LitElement {
       planKind: this._dryRunKind,
       objectStatuses: this._objects ? this._objects.map((o) => o.status) : null,
       zoneEnabled,
-      activeSeason: hass.states[globalEntityId('season_select', this._prefix)]?.state,
       identifiers: this._diagIds,
     });
     this._diagTextHasIds = this._diagIds;
@@ -1514,8 +1515,7 @@ export class MzcsCard extends LitElement {
   private _renderZonesTab() {
     const hass = this.hass;
     if (!hass) return nothing;
-    const season = hass.states[globalEntityId('season_select', this._prefix)];
-    if (!season && zonesEmptyGuard(hass, this._prefix, this._config?.zones ?? [])) {
+    if (zonesEmptyGuard(hass, this._prefix, this._config?.zones ?? [])) {
       return html`<p class="setup-sub">Zone switches appear here once the card is provisioned.</p>`;
     }
     const zones = (this._config?.zones ?? []).map((z) => {
@@ -1588,62 +1588,6 @@ export class MzcsCard extends LitElement {
 
   // ---- Off-peak holiday source (item 63) ----
 
-  private _holidayAckKey(): string {
-    return `mzcs:${this._prefix}:holiday_ack_season`;
-  }
-
-  /**
-   * Item 63: the season-change reminder. Per browser by decision (2026-09-07):
-   * localStorage remembers the season the viewer last acknowledged; a first
-   * sight records the current season silently so a fresh install never nags.
-   * Returns the zones and their choices when the live season differs.
-   */
-  private _seasonReminder(): { season: string; zones: Array<{ name: string; source: string }> } | null {
-    const hass = this.hass;
-    const cfg = this._config;
-    if (!hass || !cfg || !resolveOffPeak(cfg.features)) return null;
-    const season = hass.states[globalEntityId('season_select', this._prefix)]?.state;
-    if (!season || season === 'unknown' || season === 'unavailable') return null;
-    void this._holidayAckTick;
-    let ack: string | null = null;
-    try {
-      ack = localStorage.getItem(this._holidayAckKey());
-      if (ack === null) {
-        localStorage.setItem(this._holidayAckKey(), season);
-        return null;
-      }
-    } catch {
-      return null; // storage blocked: no reminder rather than a permanent one
-    }
-    if (ack === season) return null;
-    const zones = cfg.zones
-      .filter((z) => z.name)
-      .map((z) => ({ name: z.name, source: this._holidaySource(z) ?? '' }))
-      .filter((z) => z.source);
-    return zones.length ? { season, zones } : null;
-  }
-
-  private _dismissSeasonReminder(): void {
-    const season = this.hass?.states[globalEntityId('season_select', this._prefix)]?.state;
-    try {
-      if (season) localStorage.setItem(this._holidayAckKey(), season);
-    } catch {
-      // storage blocked - the reminder simply shows again next time
-    }
-    this._holidayAckTick++;
-  }
-
-  private _renderSeasonReminder() {
-    const reminder = this._seasonReminder();
-    if (!reminder) return nothing;
-    return html`<div class="reminder">
-      The season changed to <b>${reminder.season}</b>. Double-check what each zone follows on
-      an off-peak holiday:
-      ${reminder.zones.map((z) => html`<span class="remzone">${z.name} · ${z.source}</span>`)}
-      <button class="chip" @click=${() => this._dismissSeasonReminder()}>Got it</button>
-    </div>`;
-  }
-
   private async _setHolidaySource(zone: ZoneConfig, source: string): Promise<void> {
     const hass = this.hass;
     if (!hass || !zone.name) return;
@@ -1660,18 +1604,17 @@ export class MzcsCard extends LitElement {
     }
     // Sync THIS zone's holiday schedules now, reading the source just set
     // (the hass snapshot may not carry it yet).
-    const seasons = (this._config?.seasons ?? defaultSeasons()).map((s) => String(s.key));
     const zoneSlug = slugify(zone.name);
     const snapshot: HassLike = {
       ...hass,
       states: { ...hass.states, [id]: { state: source, attributes: hass.states[id]?.attributes ?? {} } },
     };
-    const out = await syncHolidaySchedules(snapshot, this._prefix, seasons.map((season) => ({ zone: zoneSlug, season })));
+    const out = await syncHolidaySchedules(snapshot, this._prefix, zoneModes(zone).map((mode) => ({ zone: zoneSlug, mode })));
     const line = describeHolidaySync(out.filter((o) => o.status !== 'unchanged'));
     this._holidayNotice = line
       ? `${zone.name} now follows ${source}: ${line}.`
       : `${zone.name} now follows ${source}.`;
-    if (source !== HOLIDAY_CUSTOM && this._schedTarget === 'holiday') this._schedTarget = 'season';
+    if (source !== HOLIDAY_CUSTOM && this._schedTarget === 'holiday') this._schedTarget = 'rows';
     const current = this._zone();
     if (current && slugify(current.name) === zoneSlug) void this._loadWeek(current);
   }
@@ -1687,7 +1630,6 @@ export class MzcsCard extends LitElement {
     if (zones.length === 0) return nothing;
     return html`
       <p class="sethead" style="margin-top:10px;">On off-peak holidays, follow</p>
-      ${this._renderSeasonReminder()}
       ${zones.map(({ z, id }) => {
         const current = hass.states[id]?.state ?? HOLIDAY_DEFAULT;
         return html`
@@ -1880,9 +1822,9 @@ export class MzcsCard extends LitElement {
   private _watchedEntities(): string[] {
     const cfg = this._config;
     if (!cfg) return [];
-    // Rebuilt only when the config or active season changes - this runs on the
+    // Rebuilt only when the config changes - this runs on the
     // hottest path in the card.
-    const memoKey = `${this._prefix}|${this._activeSeasonKey() ?? ''}|${JSON.stringify(cfg.zones)}|${JSON.stringify(cfg.seasons)}|${resolveOffPeak(cfg.features)?.entity ?? ''}`;
+    const memoKey = `${this._prefix}|${JSON.stringify(cfg.zones)}|${resolveOffPeak(cfg.features)?.entity ?? ''}`;
     if (this._watchedIds?.key === memoKey) return this._watchedIds.ids;
     const p = this._prefix;
     const ids: string[] = [];
@@ -1897,18 +1839,10 @@ export class MzcsCard extends LitElement {
       if (!z.name) continue;
       const slug = slugify(z.name);
       for (const cls of ZONE_WATCH) ids.push(zoneEntityId(cls, p, slug));
-      for (const s of cfg.seasons ?? []) {
-        ids.push(zoneScheduleId(p, slug, s.key));
+      for (const m of zoneModes(z)) {
+        ids.push(zoneScheduleId(p, slug, m));
         // Item 63: the holiday twin feeds the next-block line on a holiday.
-        ids.push(zoneHolidayScheduleId(p, slug, s.key));
-      }
-      // The renderer resolves the ACTIVE season, which can differ from the
-      // configured list (no `seasons` key, or the helper holds a name the
-      // config no longer has). Watch what is actually read.
-      const active = this._activeSeasonKey();
-      if (active) {
-        ids.push(zoneScheduleId(p, slug, active));
-        ids.push(zoneHolidayScheduleId(p, slug, active));
+        ids.push(zoneHolidayScheduleId(p, slug, m));
       }
     }
     for (const cls of GLOBAL_WATCH) ids.push(globalEntityId(cls, p));
@@ -1932,7 +1866,7 @@ export class MzcsCard extends LitElement {
     // A sent tap is done once reported, on a mode change, or after its wait.
     const p = this._setPending;
     if (p?.sent && this.hass && !pendingLive(climateSummary(this.hass, p.entity), p, p.entity, Date.now())) this._setPending = null;
-    // The drawer's week was read once per zone/season and never again, so an
+    // The drawer's week was read once per zone/mode and never again, so an
     // edit made in HA's native schedule editor or on another device (a
     // supported second editing surface, CONTRACT §4) never showed here until
     // a zone switch or reload (0.7.7 review C3). The schedule entity is
@@ -2154,7 +2088,7 @@ export class MzcsCard extends LitElement {
     });
   }
 
-  // ---- Schedule page: season picker and Temperature | Sensors tabs ----
+  // ---- Schedule page: mode tabs and Temperature | Sensors tabs ----
 
   @state() private _schedTab: 'temp' | 'sensors' = 'temp';
 
@@ -2184,31 +2118,44 @@ export class MzcsCard extends LitElement {
     return html`<div class="schedtabs" role="tablist">${tab('temp', 'Temperature')}${tab('sensors', 'Sensors')}</div>`;
   }
 
-  private _renderSeasonPicker(guardDrafts = true) {
-    const id = globalEntityId('season_select', this._prefix);
-    const season = this.hass?.states[id];
-    if (!season) return nothing;
-    const options = Array.isArray(season.attributes.options) ? (season.attributes.options as string[]) : [];
-    return html`<label class="seasonpick">
-      <span>Season</span>
-      <select
-        @change=${(e: Event) => {
-          const el = e.target as HTMLSelectElement;
-          const week = this._schedWeek;
-          if (guardDrafts && week && draftsChangeWeek(week, this._activeDet(week), this._schedDrafts, this._schedEdited)) {
-            this._schedNotice = 'Save or discard your edits before switching season.';
-            el.value = season.state;
-            return;
-          }
-          this._nsClose();
-          // Records the season being left, so the reminder shows even if the gear was never opened.
-          this._seasonReminder();
-          void selectOption(this.hass!, id, el.value);
-        }}
-      >
-        ${options.map((o) => html`<option .value=${o} ?selected=${o === season.state}>${o}</option>`)}
-      </select>
-    </label>${this._renderSeasonReminder()}`;
+  /**
+   * Contract v2: one tab per mode the zone schedules. The live mode carries a
+   * "now" dot; with the thermostat off (or in a mode with no schedule) the
+   * line under the tabs says nothing is followed.
+   */
+  private _renderModeTabs(zone: ZoneConfig, guardDrafts = true) {
+    const modes = zoneModes(zone);
+    if (!zone.name || modes.length === 0) return nothing;
+    const slug = slugify(zone.name);
+    const live = this._liveMode(zone);
+    const view = this._viewMode(zone);
+    const st = this.hass?.states[zone.entity]?.state;
+    const stName = !st || st === 'unavailable' || st === 'unknown' ? 'unavailable' : modeLabel(st);
+    const tab = (m: ScheduleMode) => html`<button
+      role="tab"
+      aria-selected=${view === m ? 'true' : 'false'}
+      class=${view === m ? 'on' : ''}
+      @click=${() => {
+        if (view === m) return;
+        const week = this._schedWeek;
+        if (guardDrafts && week && draftsChangeWeek(week, this._activeDet(week), this._schedDrafts, this._schedEdited)) {
+          this._schedNotice = 'Save or discard your edits before switching mode.';
+          return;
+        }
+        this._nsClose();
+        this._modeTab = new Map(this._modeTab).set(slug, m);
+      }}
+    >${MODE_LABELS[m]}${live === m ? html`<span class="nowdot" title="The thermostat is in this mode: these rows run now"></span>` : nothing}</button>`;
+    return html`<div class="modetabs" role="tablist" aria-label="Schedule per thermostat mode">${modes.map(tab)}</div>
+      ${live
+        ? nothing
+        : html`<p class="modenote">Not in use while the thermostat is ${stName}. The schedule for its mode runs once it is in one of these modes.</p>`}`;
+  }
+
+  /** Contract v2, `modes: []`: the zone has no schedule at all. */
+  private _renderNoSchedule() {
+    return html`<p class="modenote">No schedule for this zone. Its card config has <code>modes: []</code>, so the card
+      never sets its temperature. Add a mode in the card settings to schedule it.</p>`;
   }
 
   /** `layout: nest` Schedule page. */
@@ -2217,10 +2164,12 @@ export class MzcsCard extends LitElement {
     return html`${this._renderSchedTabs(sensors)}
       ${sensors && this._schedTab === 'sensors'
         ? html`<div class="n-pad">${this._renderDayparts(sensors)}</div>`
-        : html`${this._renderSeasonPicker()}${this._renderNestWeek(zone)}`}`;
+        : zoneModes(zone).length === 0
+          ? html`<div class="n-pad">${this._renderNoSchedule()}</div>`
+          : html`${this._renderModeTabs(zone)}${this._renderNestWeek(zone)}`}`;
   }
 
-  /** `layout: nest` bubble schedule: the same season (or holiday) rows the default drawer edits. */
+  /** `layout: nest` bubble schedule: the same mode (or holiday) rows the default drawer edits. */
   private _renderNestWeek(zone: ZoneConfig) {
     const hass = this.hass!;
     const schedId = this._scheduleEntityId(zone);
@@ -2243,7 +2192,7 @@ export class MzcsCard extends LitElement {
       rangesToDayBlocks((this._schedWeek?.[d] ?? []) as TimeRange[]);
     const holiday = this._holidayEditable(zone);
     const source = this._holidaySource(zone);
-    const target = (t: 'season' | 'holiday', text: string) => html`<button
+    const target = (t: 'rows' | 'holiday', text: string) => html`<button
       class=${this._schedTarget === t ? 'on' : ''}
       @click=${() => {
         this._nsClose();
@@ -2254,7 +2203,7 @@ export class MzcsCard extends LitElement {
       <p class="n-stitle">
         ${scheduleTitle(ALL_DAYS.flatMap(day))}${holiday && this._schedTarget === 'holiday' ? ' · holiday rows' : ''}
       </p>
-      ${holiday ? html`<div class="n-starget">${target('season', 'Season rows')}${target('holiday', 'Off-peak holiday rows')}</div>` : nothing}
+      ${holiday ? html`<div class="n-starget">${target('rows', 'Schedule rows')}${target('holiday', 'Off-peak holiday rows')}</div>` : nothing}
       ${source && (holiday || this._offPeakState()?.active) ? html`<p class="n-swarn">${this._holidayExplain(zone, source)}</p>` : nothing}
       ${this._schedError ? html`<p class="n-swarn err">Not saved: ${this._schedError}</p>` : nothing}
       ${renderNestSchedule({
@@ -2780,30 +2729,41 @@ export class MzcsCard extends LitElement {
     `;
   }
 
-  private _activeSeasonKey(): string | null {
-    const sel = this.hass?.states[globalEntityId('season_select', this._prefix)];
-    if (!sel || sel.state === 'unknown') return null;
-    // Season keys are stable across display renames, so resolve name -> key
-    // through the config. `?? slugify(name)` used to stand in for a missing
-    // key, which named an entity that does not exist: the engine's id template
-    // embeds String(key), so a keyless season provisioned `..._undefined` and
-    // the drawer looked for `..._summer` (item 39, measured).
-    return resolveSeasonKey(this._config?.seasons, sel.state);
+  /** Contract v2: the thermostat's live mode when the zone schedules it (the engine's rule). */
+  private _liveMode(zone: ZoneConfig): ScheduleMode | null {
+    const st = this.hass?.states[zone.entity]?.state;
+    return zoneModes(zone).find((m) => m === st) ?? null;
+  }
+
+  /** The mode tab on screen: the one picked, else the live mode, else the first. */
+  private _viewMode(zone: ZoneConfig): ScheduleMode | null {
+    const modes = zoneModes(zone);
+    const picked = zone.name ? this._modeTab.get(slugify(zone.name)) : undefined;
+    if (picked && modes.includes(picked)) return picked;
+    // Unsaved edits pin the tab they were made on: a live mode change must
+    // not swap the schedule out from under them.
+    const loaded = this._schedLoadedFor;
+    if (loaded && zone.name && (this._schedDrafts.size > 0 || this._schedEdited.size > 0 || (this._nsPending?.schedId === loaded && this._nsPending.days.size > 0))) {
+      const slug = slugify(zone.name);
+      const held = modes.find((m) => loaded === zoneScheduleId(this._prefix, slug, m) || loaded === zoneHolidayScheduleId(this._prefix, slug, m));
+      if (held) return held;
+    }
+    return this._liveMode(zone) ?? modes[0] ?? null;
   }
 
   private _scheduleEntityId(zone: ZoneConfig): string | null {
-    const season = this._activeSeasonKey();
-    if (!season || !zone.name) return null;
+    const mode = this._viewMode(zone);
+    if (!mode || !zone.name) return null;
     // Must go through the generator: a hand-assembled id can silently diverge
     // from the render gate's watch list (live QA finding).
     const slug = slugify(zone.name);
     // Item 63: the drawer edits the HOLIDAY rows only while the zone's source
     // is Custom and the entity exists; any other state falls back to the
-    // season schedule so the target can never point at rows the card syncs.
+    // mode schedule so the target can never point at rows the card syncs.
     if (this._schedTarget === 'holiday' && this._holidayEditable(zone)) {
-      return zoneHolidayScheduleId(this._prefix, slug, season);
+      return zoneHolidayScheduleId(this._prefix, slug, mode);
     }
-    return zoneScheduleId(this._prefix, slug, season);
+    return zoneScheduleId(this._prefix, slug, mode);
   }
 
   /** Item 63: "the weekend rows" / "Sunday's rows" / "its custom holiday rows". */
@@ -2846,13 +2806,13 @@ export class MzcsCard extends LitElement {
     return typeof st === 'string' ? st : undefined;
   }
 
-  /** Item 63: Custom source AND the holiday entity for the active season exists. */
+  /** Item 63: Custom source AND the holiday entity for the mode on screen exists. */
   private _holidayEditable(zone: ZoneConfig): boolean {
-    const season = this._activeSeasonKey();
-    if (!this.hass || !season || !zone.name) return false;
+    const mode = this._viewMode(zone);
+    if (!this.hass || !mode || !zone.name) return false;
     return (
       this._holidaySource(zone) === HOLIDAY_CUSTOM &&
-      entityExists(this.hass, zoneHolidayScheduleId(this._prefix, slugify(zone.name), season))
+      entityExists(this.hass, zoneHolidayScheduleId(this._prefix, slugify(zone.name), mode))
     );
   }
 
@@ -2865,14 +2825,15 @@ export class MzcsCard extends LitElement {
    */
   private _inForce(zone: ZoneConfig): ScheduleInForce {
     const none: ScheduleInForce = { holidayRows: false, block: null, setpoint: null };
-    const season = this._activeSeasonKey();
-    if (!this.hass || !season || !zone.name) return none;
+    // The engine follows the LIVE mode's rows, whatever tab is on screen.
+    const mode = this._liveMode(zone);
+    if (!this.hass || !mode || !zone.name) return none;
     const slug = slugify(zone.name);
     return scheduleInForce({
       offPeakActive: !!this._offPeakState()?.active,
       source: this._holidaySource(zone),
-      holiday: this.hass.states[zoneHolidayScheduleId(this._prefix, slug, season)]?.attributes,
-      season: this.hass.states[zoneScheduleId(this._prefix, slug, season)]?.attributes,
+      holiday: this.hass.states[zoneHolidayScheduleId(this._prefix, slug, mode)]?.attributes,
+      rows: this.hass.states[zoneScheduleId(this._prefix, slug, mode)]?.attributes,
     });
   }
 
@@ -2891,7 +2852,7 @@ export class MzcsCard extends LitElement {
     this._schedBusy = true;
     try {
       const cfg = await fetchScheduleConfig(this.hass, schedId);
-      // Token guard (QA-R C1-7): the zone/season may have changed while this
+      // Token guard (QA-R C1-7): the zone/mode may have changed while this
       // fetch was in flight - never render another schedule's week here.
       if (this._schedLoadedFor !== schedId) return;
       this._schedWeek = (cfg?.week as Week | undefined) ?? undefined;
@@ -2899,9 +2860,9 @@ export class MzcsCard extends LitElement {
       this._schedError = cfg ? undefined : 'Could not load schedule config.';
       // Item 63: the holiday twin, for the next-block line on a holiday. Only
       // when it exists (off-peak installs after Apply) and the drawer is on
-      // the season rows - editing the holiday rows loads them as the week.
-      const season = this._activeSeasonKey();
-      const holId = season && zone.name ? zoneHolidayScheduleId(this._prefix, slugify(zone.name), season) : null;
+      // the mode's rows - editing the holiday rows loads them as the week.
+      const mode = this._viewMode(zone);
+      const holId = mode && zone.name ? zoneHolidayScheduleId(this._prefix, slugify(zone.name), mode) : null;
       if (holId && schedId !== holId && entityExists(this.hass, holId)) {
         const hol = await fetchScheduleConfig(this.hass, holId);
         if (this._schedLoadedFor !== schedId) return;
@@ -3011,8 +2972,8 @@ export class MzcsCard extends LitElement {
 
   private async _saveSchedDrafts(): Promise<void> {
     // Save target is PINNED to the schedule the drafts were edited against
-    // (QA-R C1-4) - a season flip racing the click must not write the old
-    // season's week over the new season's entity.
+    // (QA-R C1-4) - a mode-tab switch racing the click must not write the old
+    // mode's week over the new mode's entity.
     const schedId = this._schedLoadedFor;
     if (!this.hass || !this._schedWeek || this._schedDrafts.size === 0 || !schedId) return;
     const det = this._activeDet(this._schedWeek);
@@ -3061,7 +3022,7 @@ export class MzcsCard extends LitElement {
     return week;
   }
 
-  /** Item 63: re-derive the holiday twin of ONE season schedule after a Save. */
+  /** Item 63: re-derive the holiday twin of ONE mode schedule after a Save. */
   private async _syncHolidayFor(schedId: string): Promise<void> {
     const cfg = this._config;
     if (!this.hass || !cfg || !resolveOffPeak(cfg.features)) return;
@@ -3072,24 +3033,23 @@ export class MzcsCard extends LitElement {
       [...MODE_KEYS],
     );
     if (parsed?.cls !== 'zone_schedule' || !parsed.zone || !parsed.season) return;
-    const out = await syncHolidaySchedules(this.hass, this._prefix, [{ zone: parsed.zone, season: parsed.season }]);
+    const out = await syncHolidaySchedules(this.hass, this._prefix, [{ zone: parsed.zone, mode: parsed.season }]);
     const line = describeHolidaySync(out.filter((o) => o.status !== 'unchanged'));
     if (line && this._schedLoadedFor === schedId) this._schedNotice = `Off-peak holiday rows: ${line}.`;
     if (this._schedLoadedFor === schedId) await this._loadWeek(this._zone()!);
   }
 
-  /** Item 63: every zone x season pair the config names (for Apply and the drift check). */
-  private _holidayPairs(): Array<{ zone: string; season: string }> {
+  /** Item 63: every zone x mode pair the config names (for Apply and the drift check). */
+  private _holidayPairs(): Array<{ zone: string; mode: string }> {
     const cfg = this._config;
     if (!cfg || !resolveOffPeak(cfg.features)) return [];
-    // Contract v2: zone x mode (the `season` field carries the mode key).
     let zones: ProvisionInput['zones'];
     try {
       zones = this._provisionInput().zones;
     } catch {
       return [];
     }
-    return zones.flatMap((z) => zoneModes(z).map((season) => ({ zone: z.slug, season })));
+    return zones.flatMap((z) => zoneModes(z).map((mode) => ({ zone: z.slug, mode })));
   }
 
   /**
@@ -3163,7 +3123,7 @@ export class MzcsCard extends LitElement {
   private _confirmLeaveCustom(zone: ZoneConfig, next: string): boolean {
     const msg =
       `Replace ${zone.name}'s custom holiday rows?\n\n` +
-      `Switching to ${next} rewrites its holiday schedule from the season rows. The custom rows are not kept; ` +
+      `Switching to ${next} rewrites its holiday schedules from the schedule rows. The custom rows are not kept; ` +
       `switching back to Custom later starts from that copy.`;
     try {
       return window.confirm(msg);
@@ -3451,30 +3411,39 @@ export class MzcsCard extends LitElement {
   private _renderSchedule(zone: ZoneConfig) {
     if (!this.hass) return nothing;
     const schedId = this._scheduleEntityId(zone);
-    // No schedule for this season: the picker must stay, or there is no way back.
-    if (!schedId || !entityExists(this.hass, schedId)) return this._renderSeasonPicker(false);
+    if (zoneModes(zone).length === 0) return html`<div class="pad">${this._renderNoSchedule()}</div>`;
+    // No schedule for this mode yet (before Apply): the tabs must stay, or there is no way back.
+    if (!schedId || !entityExists(this.hass, schedId))
+      return html`${this._renderModeTabs(zone, false)}<p class="muted pad">No schedule for this mode yet. Run Apply in the card settings.</p>`;
     if (this._schedLoadedFor !== schedId) {
       // QA-R C1-3: never silently eat unsaved edits - tell the user. QA S2: only
       // when there was something to lose, and cleared otherwise so the notice
       // cannot resurface later against a different zone's schedule.
       this._schedNotice =
         this._schedWeek && draftsChangeWeek(this._schedWeek, this._activeDet(this._schedWeek), this._schedDrafts, this._schedEdited)
-          ? 'Unsaved schedule edits were discarded (zone or season changed).'
+          ? 'Unsaved schedule edits were discarded (zone or mode changed).'
           : undefined;
       this._schedLoadedFor = schedId;
       this._schedWeek = undefined;
       this._clearSchedEdit();
       queueMicrotask(() => void this._loadWeek(zone));
     }
-    const seasonName =
-      (this.hass.states[globalEntityId('season_select', this._prefix)]?.state ?? '') +
+    const viewMode = this._viewMode(zone);
+    const modeName =
+      (viewMode ? MODE_LABELS[viewMode] : '') +
+      (viewMode && viewMode !== this._liveMode(zone) ? ' (not running)' : '') +
       (this._schedTarget === 'holiday' && this._holidayEditable(zone) ? ' · holiday rows' : '');
     // Item 63: on a holiday with holiday rows in use, the next block comes from
     // the holiday week. Whatever week is in force, the number shown is the
     // number the engine writes: the comfort offset that used to shift it (and
     // the preview arithmetic that mirrored it) went in 0.7.12.
     const editingHoliday = this._schedTarget === 'holiday' && this._holidayEditable(zone);
-    const holInUse = !editingHoliday && this._holidayInUse(zone);
+    // The holiday rows in force belong to the LIVE mode: on another tab the
+    // line shows that tab's own rows, marked not running.
+    const viewIsLive = !!viewMode && viewMode === this._liveMode(zone);
+    // Live status (the off-peak chip) vs what the line previews (this tab).
+    const holLive = !editingHoliday && this._holidayInUse(zone);
+    const holInUse = viewIsLive && holLive;
     const holSource = this._holidaySource(zone);
     const week = holInUse ? this._holidayWeek : this._schedWeek;
     const next = week ? nextBlockAfter(week, new Date()) : null;
@@ -3501,7 +3470,7 @@ export class MzcsCard extends LitElement {
         }}
       >
         <span class="schedrow-main">
-          <span class="schedrow-next">${nextLine} <span class="season">· ${seasonName}</span></span>
+          <span class="schedrow-next">${nextLine} <span class="modelbl">· ${modeName}</span></span>
           <span class="schedrow-chips">
           ${offPeak?.on
             ? html`<span
@@ -3509,7 +3478,7 @@ export class MzcsCard extends LitElement {
                 role="button"
                 title=${offPeak.paused
                   ? 'Off-peak is paused for today - tap to resume'
-                  : holInUse
+                  : holLive
                     ? `Off-peak day: following ${MzcsCard._describeSource(holSource ?? '')} - tap to run today as a normal day`
                     : holidayRowsInUse(holSource)
                       ? `Off-peak day: this zone is set to ${holSource}, but those holiday rows have no block right now, so it runs its normal ${new Date().toLocaleDateString(undefined, { weekday: 'long' })} rows - tap to treat today as a normal day for every zone`
@@ -3521,7 +3490,7 @@ export class MzcsCard extends LitElement {
                 >${offPeak.paused
                   ? 'Off-peak paused'
                   : offPeak.active && holSource
-                    ? `Off-peak · ${holInUse || !holidayRowsInUse(holSource) ? holSource : HOLIDAY_DEFAULT}`
+                    ? `Off-peak · ${holLive || !holidayRowsInUse(holSource) ? holSource : HOLIDAY_DEFAULT}`
                     : 'Off-peak'}</span
               >`
             : nothing}
@@ -3548,7 +3517,9 @@ export class MzcsCard extends LitElement {
     return html`${this._renderSchedTabs(sensors)}
       ${sensors && this._schedTab === 'sensors'
         ? this._renderDayparts(sensors)
-        : html`${this._renderSeasonPicker()}${this._renderScheduleBody(zone)}`}`;
+        : zoneModes(zone).length === 0
+          ? this._renderNoSchedule()
+          : html`${this._renderModeTabs(zone)}${this._renderScheduleBody(zone)}`}`;
   }
 
   private _renderScheduleBody(zone: ZoneConfig) {
@@ -3569,9 +3540,9 @@ export class MzcsCard extends LitElement {
     // the set actually in force and say it is the holiday. 0.7.13 (maintainer):
     // EVERY zone gets the holiday badge while off-peak is in force - a zone on
     // "Weekday rows" is working as intended too, and the user should see that.
-    // Only while the drawer shows the SEASON rows: with the holiday rows on
+    // Only while the drawer shows the mode's own rows: with the holiday rows on
     // screen, what is displayed IS what runs.
-    const holToday = this._schedTarget === 'season' && !!this._offPeakState()?.active;
+    const holToday = this._schedTarget === 'rows' && !!this._offPeakState()?.active && this._viewMode(zone) === this._liveMode(zone);
     const holSrcNow = this._holidaySource(zone);
     // Which set is running: the source's day while holiday rows are in force,
     // otherwise the real day (Weekday rows, or a Custom schedule with no rows).
@@ -3638,9 +3609,9 @@ export class MzcsCard extends LitElement {
               <span class="muted" style="font-size:11px;">Editing</span>
               ${(
                 [
-                  ['season', 'Season rows'],
+                  ['rows', 'Schedule rows'],
                   ['holiday', 'Off-peak holiday rows'],
-                ] as Array<['season' | 'holiday', string]>
+                ] as Array<['rows' | 'holiday', string]>
               ).map(
                 ([t, tl]) => html`
                   <button
@@ -3776,12 +3747,12 @@ export class MzcsCard extends LitElement {
     `;
   }
 
-  /** Item 63: switch the drawer between the season rows and the Custom holiday rows. */
-  private _switchSchedTarget(t: 'season' | 'holiday'): void {
+  /** Item 63: switch the drawer between the schedule rows and the Custom holiday rows. */
+  private _switchSchedTarget(t: 'rows' | 'holiday'): void {
     if (t === this._schedTarget) return;
     const week = this._schedWeek;
     if (week && draftsChangeWeek(week, this._activeDet(week), this._schedDrafts, this._schedEdited)) {
-      this._schedNotice = 'Save or discard your edits before switching between season and holiday rows.';
+      this._schedNotice = 'Save or discard your edits before switching between schedule and holiday rows.';
       return;
     }
     this._schedTarget = t;
@@ -4449,7 +4420,7 @@ export class MzcsCard extends LitElement {
       margin-top: 10px;
       cursor: pointer;
     }
-    .season {
+    .modelbl {
       color: var(--mzcs-warn);
     }
     .schedbody {
@@ -4906,22 +4877,42 @@ export class MzcsCard extends LitElement {
       opacity: 0.7;
       margin: 0 0 6px;
     }
-    .seasonpick {
+    .modetabs {
       display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 10px;
+      gap: 6px;
       margin: 8px 0;
-      font-size: 13px;
     }
-    .seasonpick select {
-      min-height: 32px;
+    .modetabs button {
+      flex: 1;
+      min-height: 36px;
       font: inherit;
+      font-size: 13px;
       color: inherit;
       background: var(--mzcs-track);
-      border: 0;
-      border-radius: 8px;
-      padding: 4px 8px;
+      border: 1px solid transparent;
+      border-radius: 999px;
+      cursor: pointer;
+      opacity: 0.75;
+    }
+    .modetabs button.on {
+      opacity: 1;
+      border-color: currentColor;
+      font-weight: 500;
+    }
+    .nowdot {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      margin-left: 6px;
+      border-radius: 50%;
+      background: var(--mzcs-good);
+      vertical-align: middle;
+    }
+    .modenote {
+      font-size: 12px;
+      line-height: 1.45;
+      opacity: 0.8;
+      margin: 4px 0 8px;
     }
     .schedtabs {
       display: flex;
@@ -5049,24 +5040,6 @@ export class MzcsCard extends LitElement {
     }
     .runchip.stale {
       color: var(--mzcs-warn);
-    }
-    .reminder {
-      border: 1px solid var(--mzcs-warn);
-      border-radius: 8px;
-      padding: 6px 8px;
-      font-size: 11px;
-      margin: 2px 0 8px;
-      line-height: 1.5;
-    }
-    .reminder .remzone {
-      display: inline-block;
-      margin: 2px 6px 2px 0;
-      padding: 0 6px;
-      border-radius: 999px;
-      background: var(--mzcs-track);
-    }
-    .reminder .chip {
-      margin-left: 4px;
     }
     .managerow select.holsel {
       width: auto;
@@ -5276,5 +5249,5 @@ window.customCards.push({
   type: CARD_TYPE,
   name: CARD_NAME,
   description:
-    'Multi-zone climate view for 1-4 zones with seasonal scheduling, fan timers, and runtime history.',
+    'Multi-zone climate view for 1-4 zones with per-mode scheduling, fan timers, and runtime history.',
 });

@@ -107,6 +107,36 @@ describe('holiday twins and zone modes', () => {
     expect(s.seedWeeks.up!.cool_holiday!.monday).toEqual(twin.monday);
   });
 
+  it('a mode no season ran, or one whose rows were all dropped, gets the default and the log says so', () => {
+    const OFF = everyDay([r('00:00:00', '24:00:00', 'Off', 'off')]);
+    const s = modeSeeds(
+      live([['schedule.climate_up_summer', SUMMER], ['schedule.climate_up_winter', OFF]]),
+      'climate',
+      [{ slug: 'up', name: 'Up' }],
+      SEASONS,
+    );
+    expect(s.seedWeeks.up!.cool).toBeDefined();
+    expect(s.seedWeeks.up!.heat).toBeUndefined();
+    expect(s.seedWeeks.up!.heat_cool).toBeUndefined();
+    expect(s.notes).toContain('Up Heat: starts from the default (one Day block all week): no old season ran this mode');
+    expect(s.notes).toContain('Up Heat Cool: starts from the default (one Day block all week): no old season ran this mode');
+    const allOff = modeSeeds(live([['schedule.climate_up_winter', everyDay([r('00:00:00', '24:00:00', 'Day', 'heat_cool', 80)])]]), 'climate', [{ slug: 'up', name: 'Up' }], SEASONS);
+    expect(allOff.seedWeeks.up?.heat_cool).toBeUndefined();
+    expect(allOff.notes.some((n) => n.startsWith('Up Heat Cool: starts from the default (one Day block all week): every row of Winter was dropped'))).toBe(true);
+    // ...but valid custom holiday rows of that season still migrate.
+    const withTwin = modeSeeds(
+      live([
+        ['schedule.climate_up_winter', everyDay([r('00:00:00', '24:00:00', 'Day', 'heat_cool', 80)])],
+        ['schedule.climate_up_winter_holiday', everyDay([r('00:00:00', '24:00:00', 'Hol', 'heat_cool', 76, 68)])],
+      ]),
+      'climate',
+      [{ slug: 'up', name: 'Up' }],
+      SEASONS,
+    );
+    expect(withTwin.seedWeeks.up?.heat_cool).toBeUndefined();
+    expect(withTwin.seedWeeks.up?.heat_cool_holiday?.monday?.[0]?.data).toEqual({ block: 'Hol', mode: 'heat_cool', heat_temp: 68, cool_temp: 76 });
+  });
+
   it('an old season keyed exactly like a mode IS that mode schedule: kept, and said so', () => {
     const s = modeSeeds(
       live([['schedule.climate_up_cool', SUMMER], ['schedule.climate_up_winter', WINTER]]),

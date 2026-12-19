@@ -427,8 +427,10 @@ describe('normalization boundary (policy R1)', () => {
     for (const src of [editor, diag]) {
       expect(src).not.toContain("name: 'Summer'");
       expect(src).not.toContain("name: 'Winter'");
-      expect(src).toContain('defaultSeasons()');
     }
+    // Contract v2: the editor no longer writes season defaults into a config.
+    expect(editor).not.toContain('defaultSeasons()');
+    expect(diag).toContain('defaultSeasons()');
 
     // Neither may re-implement the refusals; both must survive them, because
     // both exist to be used ON a config the boundary rejects.

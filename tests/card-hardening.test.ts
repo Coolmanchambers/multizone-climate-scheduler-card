@@ -123,8 +123,8 @@ describe('C4/C7: block-name bound, setConfig resets', () => {
     // ...from the schedule ENTITIES' live attributes, never a fetched week:
     // the collapsed card has no week loaded, and the fetch race showed one
     // frame of the wrong answer.
-    expect(inForce).toContain('zoneHolidayScheduleId(this._prefix, slug, season)]?.attributes');
-    expect(inForce).toContain('zoneScheduleId(this._prefix, slug, season)]?.attributes');
+    expect(inForce).toContain('zoneHolidayScheduleId(this._prefix, slug, mode)]?.attributes');
+    expect(inForce).toContain('zoneScheduleId(this._prefix, slug, mode)]?.attributes');
     expect(inUse).not.toContain('currentBlockAt');
     // Under room control the number the card shows - and measures the rooms
     // against - is the TARGET, never the compensated command the thermostat got
@@ -157,7 +157,7 @@ describe('C4/C7: block-name bound, setConfig resets', () => {
     const body = bodyOf('private _renderScheduleBody');
     // 0.7.13 (maintainer): every zone badges the holiday while off-peak is in
     // force, and the set badged is the one actually running.
-    expect(body).toContain("const holToday = this._schedTarget === 'season' && !!this._offPeakState()?.active;");
+    expect(body).toContain("const holToday = this._schedTarget === 'rows' && !!this._offPeakState()?.active && this._viewMode(zone) === this._liveMode(zone);");
     expect(body).toContain('holToday && this._holidayInUse(zone) ? holidayDayKey(holSrcNow, realTodayKey) : realTodayKey');
     expect(body).toContain("const todayBadge = holToday ? 'today · holiday' : 'today';");
     // ...and the chip names a source for every zone, Weekday rows included
@@ -165,7 +165,7 @@ describe('C4/C7: block-name bound, setConfig resets', () => {
     // zone whose non-default twin has no current block is not labelled with a
     // source the engine is not reading.
     expect(sched).toContain('offPeak.active && holSource');
-    expect(sched).toContain('`Off-peak · ${holInUse || !holidayRowsInUse(holSource) ? holSource : HOLIDAY_DEFAULT}`');
+    expect(sched).toContain('`Off-peak · ${holLive || !holidayRowsInUse(holSource) ? holSource : HOLIDAY_DEFAULT}`');
     expect(body).not.toMatch(/const isToday = days\.includes\(todayKey\)/);
   });
 

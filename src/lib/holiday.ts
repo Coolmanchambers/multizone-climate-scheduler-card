@@ -7,7 +7,7 @@
 // weekend are usually the right ones. Per zone, never global, and the
 // engine can only read the CURRENT block of a schedule entity - it cannot be
 // told "use Saturday today" - so every choice except the default is realised
-// as a per-zone-per-season HOLIDAY schedule entity that the card keeps in sync
+// as a per-zone-per-mode HOLIDAY schedule entity that the card keeps in sync
 // with the main schedule (a derived copy), or that the user edits directly
 // (Custom). The chosen rows apply AS WRITTEN: no off-peak offset on top
 // (maintainer decision 2026-09-07).
@@ -103,8 +103,8 @@ const blockName = (a: ScheduleAttrs | undefined): string | null =>
  *
  *   hol   = off-peak day (entity on, not paused) AND the zone's holiday-source
  *           select is not the default AND the holiday twin has a CURRENT block
- *           (an empty or gapped twin falls back to the season rows);
- *   sched = the twin when `hol`, else the season schedule;
+ *           (an empty or gapped twin falls back to the mode's rows);
+ *   sched = the twin when `hol`, else the mode's own schedule;
  *   write = heat_temp on a heat block, else cool_temp, else heat_temp - and
  *           nothing at all for `off` or `heat_cool`.
  *
@@ -118,11 +118,11 @@ export function scheduleInForce(opts: {
   offPeakActive: boolean;
   source: string | undefined;
   holiday: ScheduleAttrs | undefined;
-  season: ScheduleAttrs | undefined;
+  rows: ScheduleAttrs | undefined;
 }): ScheduleInForce {
   const holidayRows =
     opts.offPeakActive && holidayRowsInUse(opts.source) && blockName(opts.holiday) !== null;
-  const a = (holidayRows ? opts.holiday : opts.season) ?? {};
+  const a = (holidayRows ? opts.holiday : opts.rows) ?? {};
   const block = blockName(a);
   if (block === null) return { holidayRows, block: null, setpoint: null };
   const mode = typeof a.mode === 'string' ? a.mode : 'cool';
@@ -146,7 +146,7 @@ const DAY_BY_LABEL: Record<string, DayKey> = {
  * Which day's rows a holiday source puts in force (the card's "today" badge).
  * "Weekend rows" derives from Saturday - the same representative
  * `deriveHolidayWeek` copies - a named day is itself, and Custom has rows of
- * its own that no season set displays, so it resolves to null (badge nothing).
+ * its own that no schedule set displays, so it resolves to null (badge nothing).
  * Anything unrecognised falls back to the real day.
  */
 export function holidayDayKey(source: string | undefined, fallback: DayKey): DayKey | null {
