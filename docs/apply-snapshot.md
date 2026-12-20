@@ -62,20 +62,6 @@ per thermostat mode. A full Home Assistant backup made before Apply is still the
 | `objects[].config_entry_id` | Flow-created sensors: the owning config entry. Their template or statistics body is not readable, so it is not in the file; the card recreates them on Apply |
 | `objects[].not_stored` | `true` for an automation that has an entity but no stored config (defined in YAML, or already removed). Apply never writes it, so there is nothing to restore |
 
-## Restoring the season objects (beta.7)
-
-From beta.7 the card does the season part for you: card settings > Advanced > **Setup and
-health** > **Restore old season objects from a snapshot**. It reads the file as untrusted input
-and refuses it whole unless `format` is `mzcs-apply-snapshot`, `version` is 1 and `prefix` is this
-install's. It then takes only the season schedules (`schedule.<prefix>_<zone>_<season>`), their
-holiday twins, `input_select.<prefix>_season` and its three settings (`_season_mode`,
-`_season_confirm_days`, `_season_dwell_days`); everything else in the file is ignored. Each one is
-shape-checked (times, plain row values, options, number range); a bad one is refused and listed.
-An object that already exists is kept, never overwritten. The rest are created with their saved
-name, rows, options or range and state, labelled `mzcs`, and read back. Nothing is updated or
-deleted, and a failure on one object does not stop the others. Automations and flow-created
-sensors are not restored: the dry-run of the release you go back to writes those.
-
 ## Restoring by hand
 
 Do this only to go back to the objects as they were, for example before rolling the card back to
