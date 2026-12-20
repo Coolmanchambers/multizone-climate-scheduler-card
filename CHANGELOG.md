@@ -4,7 +4,9 @@ All notable changes to the Multi-Zone Climate Scheduler Card are documented here
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.8.0-beta.7] - 2026-12-19
+
+Beta. Schedules follow the thermostat's mode instead of a season. The first Apply creates the mode schedules and deletes the season objects, so read the upgrade notes first.
 
 ### Changed
 - **One schedule per thermostat mode; seasons retire (contract v2).** Each zone gets a Heat, a Cool and a Heat Cool schedule, and the one in force follows the thermostat's live mode. Change the mode on the thermostat or in its app and the card follows. In any other mode (off, auto, dry, fan) the card writes nothing to that zone. The card never changes the mode itself.
