@@ -75,11 +75,17 @@ describe('add, remove, copy', () => {
   it('adds a block that copies what is in force at the tapped time', () => {
     const res = addBlock(DAY, 12 * 60 + 4)!;
     expect(res.idx).toBe(2);
-    expect(res.blocks[2]).toEqual(hc('12:00', 68, 78, 'New block'));
+    expect(res.blocks[2]).toEqual(hc('12:00', 68, 78, 'New block 1'));
+  });
+
+  it('beta.8: two blocks added in a row get different hidden names (the applied marker tells them apart)', () => {
+    const one = addBlock(DAY, 12 * 60)!.blocks;
+    const two = addBlock(one, 13 * 60)!.blocks;
+    expect(two.map((b) => b.name).filter((n) => n.startsWith('New block'))).toEqual(['New block 1', 'New block 2']);
   });
 
   it('before the first change copies the last block of the day (the stored overnight rule)', () => {
-    expect(addBlock(DAY, 120)!.blocks[0]).toEqual(hc('02:00', 66, 84, 'New block'));
+    expect(addBlock(DAY, 120)!.blocks[0]).toEqual(hc('02:00', 66, 84, 'New block 1'));
   });
 
   it('refuses a second block on the same quarter hour', () => {

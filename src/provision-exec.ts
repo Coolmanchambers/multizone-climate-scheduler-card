@@ -1039,6 +1039,10 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
       const payload = automationPayload(engineUid, ctx)!;
       const live = await liveAutomation(hass, engineUid);
       if (!live || parseSignature(live.description) !== parseSignature(payload.description)) {
+        // B-YAML-ENGINE: no stored config, yet an automation with this id runs (a YAML engine).
+        // A POST here would add a second engine on the same thermostats.
+        const yaml = !live ? automationEntityId(hass, engineUid) : null;
+        if (yaml) return refuse(`${yaml} runs with id ${engineUid} but has no stored config (a YAML automation), so the card cannot replace it`);
         // Recorded BEFORE the write: it can land and still report failure.
         if (!live) {
           ctx.log(`snapshot ${engineUid}: no engine before`);

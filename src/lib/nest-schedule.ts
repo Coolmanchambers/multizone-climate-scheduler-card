@@ -85,7 +85,12 @@ export function addBlock(blocks: ScheduleBlock[], atMin: number): { blocks: Sche
   const before = real.filter((b) => timeToMin(b.time) < t);
   const { gap: _gap, ...from } = before[before.length - 1] ?? real[real.length - 1]!;
   void _gap;
-  const added: ScheduleBlock = { ...from, time, name: 'New block' };
+  // A name no other block of the day has: the applied marker is mode, name and
+  // targets, so two equal "New block" rows in a row would look already applied.
+  const names = new Set(blocks.map((b) => b.name));
+  let n = 1;
+  while (names.has(`New block ${n}`)) n++;
+  const added: ScheduleBlock = { ...from, time, name: `New block ${n}` };
   const out = [...blocks, added].sort((a, b) => a.time.localeCompare(b.time));
   return { blocks: out, idx: out.indexOf(added) };
 }

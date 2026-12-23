@@ -1593,6 +1593,25 @@ describe('room control: the old writers are retired before the new one exists', 
     return f;
   };
 
+  it('beta.8 B-YAML-ENGINE: a running engine with no stored config (YAML) refuses room control; nothing is written', async () => {
+    const { hass, calls, autos } = seeded();
+    autos.delete(ENGINE);
+    (hass.states as Record<string, unknown>)['automation.climate_schedule_engine'] = { entity_id: 'automation.climate_schedule_engine', state: 'on', attributes: { id: ENGINE } };
+    const log: string[] = [];
+    const res = await executePlan(hass, migration(), roomCtx(log));
+    expect(res.ok).toBe(false);
+    expect(writes(calls)).toEqual([]);
+    expect(log.some((l) => l.startsWith('REFUSED: automation.climate_schedule_engine runs with id climate_mzcs_engine'))).toBe(true);
+  });
+
+  it('beta.8 B-YAML-ENGINE: no engine at all (none running) is still created', async () => {
+    const { hass, calls, autos } = seeded();
+    autos.delete(ENGINE);
+    const res = await executePlan(hass, migration(), roomCtx([]));
+    expect(writes(calls)[0]).toBe(`POST ${ENGINE}`);
+    expect(res.created).toBeGreaterThan(0);
+  });
+
   it('updates the engine and deletes the old steering automation first', async () => {
     const { hass, calls } = seeded();
     const res = await executePlan(hass, migration(), roomCtx([]));
@@ -2134,6 +2153,25 @@ describe('contract v2 delete safety: one Apply creates the mode schedules, updat
     expect(autos.has('climate_mzcs_room_upstairs')).toBe(false);
     expect(autos.get('climate_mzcs_engine')).not.toEqual(oldBody('climate_mzcs_engine'));
     expect(log).toContain('KEPT the new automations: room automations were removed earlier in this run');
+    expect(deletes(calls)).toEqual([]);
+  });
+
+  it('beta.8 B-R2F2: room control off and a CREATE fails before the engine update: the engine is regenerated for that zone', async () => {
+    const { hass, calls, autos } = fakeHass((c) => c.key === 'POST config/automation/config/climate_mzcs_watchdog');
+    seed(autos);
+    autos.set('climate_mzcs_room_upstairs', oldBody('climate_mzcs_room_upstairs'));
+    autos.set('climate_mzcs_engine', oldBody('climate_mzcs_engine'));
+    const p = migration();
+    p.update = [upd('climate_mzcs_engine')];
+    p.create.push(create('automation:climate_mzcs_watchdog', 'automation'));
+    p.delete.push({ op: 'delete', id: 'automation:climate_mzcs_room_upstairs', kind: 'automation' });
+    const log: string[] = [];
+    const res = await executePlan(hass, p, ctx(log));
+    expect(res.ok).toBe(false);
+    expect(autos.has('climate_mzcs_room_upstairs')).toBe(false);
+    // The old engine left Upstairs out (its room automation wrote it); the zone must not end with no writer.
+    expect(autos.get('climate_mzcs_engine')).not.toEqual(oldBody('climate_mzcs_engine'));
+    expect(log.some((l) => l.startsWith('REGENERATED climate_mzcs_engine'))).toBe(true);
     expect(deletes(calls)).toEqual([]);
   });
 
