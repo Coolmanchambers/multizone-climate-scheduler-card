@@ -511,8 +511,12 @@ Worth knowing:
 - **One writer per zone.** A zone with room sensors gets its own automation, which applies the
   schedule too; the schedule engine leaves that zone alone.
 - **+/- holds until the next block**, and so does a change made at the thermostat itself (which
-  also switches the zone back to the thermostat's own sensor). While the zone is paused (guard,
-  Eco, `off` block, thermostat off), + and - do nothing and the card says why.
+  also switches the zone back to the thermostat's own sensor). "Next block" means the block
+  changes: its name, mode or temperatures, or the thermostat's mode. Midnight in the middle of a
+  night block does not end a hold, nor does a following block with the same name and
+  temperatures. A schedule that never changes (one block all week) ends a hold after 24 hours.
+  While the zone is paused (guard, Eco, `off` block, thermostat off), + and - do nothing and the
+  card says why.
 - **A silent sensor is not used.** After 15 minutes of a heating or cooling run, or 65 minutes
   idle, without a report, the zone falls back to the thermostat and returns when the sensor
   reports again.

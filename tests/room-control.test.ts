@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { decideRoom, roomEligible } from '../src/lib/room-control';
-import { roomDecisionTemplate } from '../src/lib/automation-payloads';
+import { readFileSync } from 'node:fs';
+import { decideRoom, roomEligible, ROOM_HOLD_MAX_S } from '../src/lib/room-control';
+import { roomAutomation, roomDecisionTemplate, type ZoneRef } from '../src/lib/automation-payloads';
 import { BASE, SCENARIOS } from './fixtures/room-scenarios';
 
 describe('room control decision', () => {
@@ -43,5 +44,31 @@ describe('room control decision', () => {
     expect(roomEligible(200, 0, 'F')).toBe(false);
     expect(roomEligible(null, 0, 'F')).toBe(false);
     expect(roomEligible(21, 0, 'C')).toBe(true);
+  });
+});
+
+describe('beta.8: a hold ends with its block, not by the clock', () => {
+  const room = roomAutomation(
+    'climate',
+    { slug: 'up', name: 'Up', climate: 'climate.up', rooms: [{ entity: 'sensor.a', label: 'A' }] } as unknown as ZoneRef,
+  );
+  const text = JSON.stringify(room);
+  it('a change at the thermostat stores the 24-hour fallback, not the next schedule event (midnight split, block-time race)', () => {
+    expect(ROOM_HOLD_MAX_S).toBe(86400);
+    expect(text).toContain(`dict(out.hand, until=inp.now + ${ROOM_HOLD_MAX_S}) | to_json`);
+    expect(text).not.toContain('blk_next');
+  });
+  it('the generated decision drops the hold on a new block, like decideRoom', () => {
+    expect(roomDecisionTemplate('F')).toContain(
+      "{% set hold = inp.hold if inp.hold.get('until', 0) > inp.now and not inp.new else {} %}",
+    );
+  });
+  it('an `off` row ends the hold too, so it does not return with the block after it', () => {
+    expect(text).toContain(`"alias":"An off block ends the hold","if":[{"condition":"template","value_template":"{{ sm != '' and blk_mode == 'off' and states(repeat.item.hold) != '' }}"}]`);
+  });
+  it('+/- on the card stores the same fallback', () => {
+
+    const card = readFileSync(new URL('../src/multizone-climate-scheduler-card.ts', import.meta.url), 'utf8');
+    expect(card).toContain('holdValue(rc, end, value, Math.floor(Date.now() / 1000) + ROOM_HOLD_MAX_S, this._units())');
   });
 });

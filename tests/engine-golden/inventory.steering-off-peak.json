@@ -2161,7 +2161,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Climate: Zone One room control",
-      "sig": "20a646f6"
+      "sig": "d29984be"
     }
   },
   {
@@ -2169,7 +2169,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Climate: Zone Two room control",
-      "sig": "6d5618db"
+      "sig": "57ee86a3"
     }
   }
 ]

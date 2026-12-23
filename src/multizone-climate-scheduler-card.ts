@@ -255,7 +255,7 @@ function downloadJson(name: string, data: unknown): void {
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 import { roomControl, roomInUse, roomNotes, shownSummary, holdValue, THERMOSTAT, type RoomControl } from './lib/room-card';
-import { roomEligible, roomLimits } from './lib/room-control';
+import { roomEligible, roomLimits, ROOM_HOLD_MAX_S } from './lib/room-control';
 import { NEST_STALE_MIN } from './lib/nest-view';
 import { configSummary, type SummaryGroup } from './lib/config-summary';
 import { fetchExisting } from './registry-read';
@@ -498,27 +498,14 @@ export class MzcsCard extends LitElement {
     if (target === s.setpoint) return;
     // Room control: the automation owns the thermostat, so +/- moves the TARGET
     // or, while it is stood down, does nothing (the room notes say why).
-    if (rc?.enabled) return rc.holds ? this._hold(zone, rc, rc.mode === 'heat' ? 'h' : 'c', target) : undefined;
+    if (rc?.enabled) return rc.holds ? this._hold(rc, rc.mode === 'heat' ? 'h' : 'c', target) : undefined;
     this._queueSet(zone.entity, s.mode, { setpoint: target, targetLow: null, targetHigh: null });
   }
 
-  /** Store a hold that lasts until the schedule's next change. */
-  private _hold(zone: ZoneConfig, rc: RoomControl, end: 'h' | 'c', value: number): void {
-    const json = holdValue(rc, end, value, this._nextChange(zone), this._units());
+  /** Store a hold: it lasts until the block changes (24 h fallback, ROOM_HOLD_MAX_S). */
+  private _hold(rc: RoomControl, end: 'h' | 'c', value: number): void {
+    const json = holdValue(rc, end, value, Math.floor(Date.now() / 1000) + ROOM_HOLD_MAX_S, this._units());
     if (json !== null) void this.hass!.callService('input_text', 'set_value', { entity_id: rc.holdId, value: json });
-  }
-
-  /** Epoch seconds of the next change on the rows in force (12 h when unknown). */
-  private _nextChange(zone: ZoneConfig): number {
-    const mode = this._liveMode(zone);
-    const slug = slugify(zone.name);
-    const id = !mode
-      ? ''
-      : this._inForce(zone).holidayRows
-        ? zoneHolidayScheduleId(this._prefix, slug, mode)
-        : zoneScheduleId(this._prefix, slug, mode);
-    const t = Date.parse(String(this.hass?.states[id]?.attributes.next_event ?? ''));
-    return Math.floor((Number.isFinite(t) ? t : Date.now() + 12 * 3600_000) / 1000);
   }
 
   private _pickRoom(rc: RoomControl, option: string): void {
@@ -2305,7 +2292,7 @@ export class MzcsCard extends LitElement {
     if (!sel || s.targetLow == null || s.targetHigh == null) return;
     const low = sel === 'low' ? s.targetLow + delta : s.targetLow;
     const high = sel === 'high' ? s.targetHigh + delta : s.targetHigh;
-    if (rc?.enabled) return rc.holds ? this._hold(zone, rc, sel === 'low' ? 'h' : 'c', sel === 'low' ? low : high) : undefined;
+    if (rc?.enabled) return rc.holds ? this._hold(rc, sel === 'low' ? 'h' : 'c', sel === 'low' ? low : high) : undefined;
     if (high - low < roomLimits(this._units()).gap) return;
     this._queueSet(zone.entity, s.mode, { setpoint: null, targetLow: low, targetHigh: high });
   }

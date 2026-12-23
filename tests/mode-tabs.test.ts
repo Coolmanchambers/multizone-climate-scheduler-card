@@ -26,7 +26,6 @@ describe('contract v2 Schedule page', () => {
   it('what runs follows the LIVE mode; what is on screen follows the tab', () => {
     expect(bodyOf('private _liveMode')).toContain('return zoneModes(zone).find((m) => m === st) ?? null;');
     expect(bodyOf('private _inForce')).toContain('const mode = this._liveMode(zone);');
-    expect(bodyOf('private _nextChange')).toContain('const mode = this._liveMode(zone);');
     expect(bodyOf('private _scheduleEntityId')).toContain('const mode = this._viewMode(zone);');
     expect(bodyOf('private _holidayEditable')).toContain('const mode = this._viewMode(zone);');
   });

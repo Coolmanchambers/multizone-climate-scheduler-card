@@ -11,7 +11,7 @@ import {
   automationAlias,
   zoneModes,
 } from './naming';
-import { ROOM_OFFLINE, ROOM_PACE_S, ROOM_RETRIES, roomLimits } from './room-control';
+import { ROOM_OFFLINE, ROOM_PACE_S, ROOM_RETRIES, ROOM_HOLD_MAX_S, roomLimits } from './room-control';
 import type { ProvisionZone, ProvisionSeason } from './provisioning';
 import type { TemperatureUnits } from '../types';
 
@@ -153,7 +153,7 @@ const LIVE_MODE_STEP = {
  * schedule, or an `off` row (Nest schedules never switch off; decided
  * 2026-12-12), reads as no block.
  */
-function blockReadStep(sched: string, withNext = false): Record<string, unknown> {
+function blockReadStep(sched: string): Record<string, unknown> {
   return {
     alias: "Read this zone's active block",
     variables: {
@@ -161,9 +161,6 @@ function blockReadStep(sched: string, withNext = false): Record<string, unknown>
       blk_mode: `{{ state_attr(${sched}, 'mode') }}`,
       blk_cool: `{{ state_attr(${sched}, 'cool_temp') }}`,
       blk_heat: `{{ state_attr(${sched}, 'heat_temp') }}`,
-      ...(withNext
-        ? { blk_next: `{{ (as_timestamp(state_attr(${sched}, 'next_event')) | int) if state_attr(${sched}, 'next_event') is not none else 0 }}` }
-        : {}),
     },
   };
 }
@@ -472,7 +469,7 @@ export function roomDecisionTemplate(units: TemperatureUnits = 'F'): string {
     `{% if inp.r is none %}{% set x = 'blip' %}{% elif inp.r < ${lim.lo} or inp.r > ${lim.hi} %}{% set x = 'range' %}{% else %}{% set ctrl = true %}{% endif %}`,
     '{% endif %}{% endif %}',
     '{% set base = dict(s, p=inp.period, s=inp.sel, run=run, seen=(seen if inp.sel >= 0 else 0), fb=fb) %}',
-    "{% set hold = inp.hold if inp.hold.get('until', 0) > inp.now else {} %}",
+    "{% set hold = inp.hold if inp.hold.get('until', 0) > inp.now and not inp.new else {} %}",
     "{% set heat = hold.get('h') if hold.get('h') is not none else inp.blk_h %}",
     "{% set cool = hold.get('c') if hold.get('c') is not none else inp.blk_c %}",
     '{% set m = inp.live_mode %}',
@@ -596,7 +593,7 @@ export function roomAutomation(
   return signed({
     id: automationUniqueId(prefix, `room_${zone.slug}`),
     alias: automationAlias(prefix, 'room_control', zone.name),
-    description: `${MANAGED} The only writer for ${zone.name}: applies the scheduled temperatures (never the mode) and steers the thermostat so the selected room reaches the scheduled target (command = target + thermostat reading - room reading, capped). Falls back to the thermostat when the room sensor goes silent (${ROOM_OFFLINE.runningMin} min into a heating or cooling run, ${ROOM_OFFLINE.idleMin} min idle) and returns when it reports again. A change made at the thermostat holds until the next block.`,
+    description: `${MANAGED} The only writer for ${zone.name}: applies the scheduled temperatures (never the mode) and steers the thermostat so the selected room reaches the scheduled target (command = target + thermostat reading - room reading, capped). Falls back to the thermostat when the room sensor goes silent (${ROOM_OFFLINE.runningMin} min into a heating or cooling run, ${ROOM_OFFLINE.idleMin} min idle) and returns when it reports again. A change made at the thermostat holds until the block changes (24 hours at most).`,
     mode: 'queued',
     max: 10,
     max_exceeded: 'silent',
@@ -630,7 +627,7 @@ export function roomAutomation(
           sequence: [
             LIVE_MODE_STEP,
             ...(seam.resolve ? [seam.resolve] : []),
-            blockReadStep(seam.schedExpr, true),
+            blockReadStep(seam.schedExpr),
             {
               // From the trigger, not a live read: a queued run may start after the zone is back on.
               alias: 'Switching off forgets the command',
@@ -664,7 +661,14 @@ export function roomAutomation(
               if: [{ condition: 'template', value_template: "{{ stand_down != '' }}" }],
               // The command is forgotten, so coming back writes fresh instead of
               // reading the difference as someone's hand.
-              then: [save(
+              then: [
+                {
+                  // An `off` row is a block of its own: the hold made before it does not come back after it.
+                  alias: 'An off block ends the hold',
+                  if: [{ condition: 'template', value_template: "{{ sm != '' and blk_mode == 'off' and states(repeat.item.hold) != '' }}" }],
+                  then: [{ action: 'input_text.set_value', target: { entity_id: '{{ repeat.item.hold }}' }, data: { value: '' } }],
+                },
+                save(
                 'Remember why nothing is being written',
                 // Off and on again forgets a given-up command, so the next enable writes once.
                 "dict(st, k='', c=[], l=[], n=0, x=stand_down) if stand_down == 'disabled' else " +
@@ -749,13 +753,14 @@ export function roomAutomation(
                 },
                 { alias: 'Decide', variables: { out: roomDecisionTemplate(units) } },
                 {
-                  alias: 'A change made at the thermostat holds until the next block',
+                  alias: 'A change made at the thermostat holds until the block changes',
                   if: [{ condition: 'template', value_template: '{{ out.hand is not none }}' }],
                   then: [
                     {
                       action: 'input_text.set_value',
                       target: { entity_id: '{{ repeat.item.hold }}' },
-                      data: { value: '{{ dict(out.hand, until=blk_next) | to_json }}' },
+                      // The block change ends it; `until` is only the fallback (ROOM_HOLD_MAX_S).
+                      data: { value: `{{ dict(out.hand, until=inp.now + ${ROOM_HOLD_MAX_S}) | to_json }}` },
                     },
                     {
                       continue_on_error: true,

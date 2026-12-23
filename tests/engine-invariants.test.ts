@@ -684,12 +684,13 @@ describe('item 38: exact gate + ordered calls across the WHOLE matrix', () => {
         expected[`${pfx}_mzcs_runtime_alert`] = ['persistent_notification.create -> (none)'];
       }
       if (input.features.steering) {
-        // Document order: forget on switch-off; remember a stand-down; a block change (mode, hold,
-        // marker); the sensor period's room; a hand change (hold, thermostat);
+        // Document order: forget on switch-off; an off block ends the hold; remember a stand-down;
+        // a block change (hold, marker); the sensor period's room; a hand change (hold, thermostat);
         // the state; then the write (range or single) and its confirmation.
         for (const z of input.zones.filter((z) => z.rooms?.length)) {
           expected[`${pfx}_mzcs_room_${z.slug}`] = [
             'input_text.set_value -> {{ repeat.item.state }}',
+            'input_text.set_value -> {{ repeat.item.hold }}',
             'input_text.set_value -> {{ repeat.item.state }}',
             'input_text.set_value -> {{ repeat.item.hold }}',
             'input_text.set_value -> {{ repeat.item.marker }}',

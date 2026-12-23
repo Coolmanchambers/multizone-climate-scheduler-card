@@ -4,6 +4,11 @@ All notable changes to the Multi-Zone Climate Scheduler Card are documented here
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- **Room control: a hold now ends when the block changes, not by the clock.** A hold used to end at the schedule's next event. At a block time a run could see the clock pass before the schedule flipped, so it wrote the old block's temperature and then the new one a second later (a short burst of heating or cooling). A night block is stored as two rows, so a change made late in the evening ended at midnight. Now a hold ends on a new block (name, mode or temperatures) or a thermostat mode change; a schedule that never changes ends it after 24 hours. Installs with room control plan an Update for each room control automation on their next dry-run.
+
 ## [0.8.0-beta.7] - 2026-12-19
 
 Beta. Schedules follow the thermostat's mode instead of a season. The first Apply creates the mode schedules and deletes the season objects, so read the upgrade notes first.

@@ -78,7 +78,11 @@ export const SCENARIOS: Scenario[] = [
   { name: 'never seen: thermostat', in: { seen: 0, st: FRESH, lo: 68, hi: 78 }, write: false, x: 'silent' },
   { name: 'implausible reading: thermostat', in: { r: 200 }, write: true, cmd: [68, 78], x: 'range' },
   { name: 'a hold replaces the target under the same bias', in: { hold: { h: 70, until: NOW + 600 } }, write: true, cmd: [72, 80] },
-  { name: 'an expired hold is ignored', in: { hold: { h: 74, until: ago(1) } }, write: false },
+  { name: 'a hold past its 24-hour fallback is ignored', in: { hold: { h: 74, until: ago(1) } }, write: false },
+  // beta.8 A: a new block ends the hold itself, whatever its clock says.
+  { name: 'a new block ends a hold before its fallback time', in: { new: true, hold: { h: 70, until: NOW + 600 } }, write: false, st: { k: 'heat_cool|68|78|0' } },
+  // beta.8 A: at the block time a run can still see the old block; the hold still stands, so nothing is written.
+  { name: 'a hold stands while the same block is in force (no write of the old block)', in: { hold: { h: 70, c: 80, until: NOW + 3600 }, lo: 72, hi: 82, st: st({ k: 'heat_cool|70|80|0', c: [72, 82] }) }, write: false, x: '' },
   { name: 'a change at the thermostat becomes a hold', in: { lo: 66 }, write: false, x: 'hand', hand: { h: 66, c: 80 } },
   { name: 'a change in cool mode holds the cool side', in: { ...COOL, sp: 74, st: st({ k: 'cool|78|0', c: [80] }) }, write: false, x: 'hand', hand: { h: null, c: 74 } },
   { name: 'thermostat switched off: hands off', in: { live_mode: 'off', lo: null, hi: null }, write: false, x: 'off', st: { k: '', c: [70, 80] } },

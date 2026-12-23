@@ -25,6 +25,15 @@ export const ROOM_PACE_S = 300;
  * It is retried this many times, then given up as not confirmed.
  */
 export const ROOM_RETRIES = 1;
+/**
+ * A hold ends when the block changes (the applied-block marker moves: new block
+ * name, mode or temperatures, or a thermostat mode change). Its stored `until`
+ * is only the fallback for a schedule whose marker never moves (one block all
+ * week): the hold then ends this long after it was made. Never the schedule's
+ * next event: a night block stored as two rows has one at midnight, and at a
+ * block time a run can see the clock pass before the schedule flips (beta.8).
+ */
+export const ROOM_HOLD_MAX_S = 24 * 3600;
 
 /** Plausible room readings, setpoint step and minimum heat-to-cool gap. */
 export function roomLimits(units: TemperatureUnits): { lo: number; hi: number; step: number; gap: number; maxBias: number } {
@@ -59,7 +68,7 @@ export interface RoomState {
 export interface RoomHold {
   h?: number | null;
   c?: number | null;
-  /** epoch s */
+  /** epoch s: the fallback end (ROOM_HOLD_MAX_S after it was made); a block change ends it first */
   until?: number;
 }
 
@@ -94,7 +103,7 @@ export interface RoomInput {
 export interface RoomDecision {
   write: boolean;
   cmd: number[];
-  /** set when someone else changed the thermostat: hold that until next block */
+  /** set when someone else changed the thermostat: hold that until the block changes */
   hand: RoomHold | null;
   st: RoomState;
 }
@@ -134,7 +143,8 @@ export function decideRoom(i: RoomInput, units: TemperatureUnits = 'F'): RoomDec
   const base: RoomState = { ...s, p: i.period, s: i.sel, run, seen: i.sel >= 0 ? seen : 0, fb };
   const none = (st: RoomState): RoomDecision => ({ write: false, cmd: [], hand: null, st });
 
-  const hold = (i.hold.until ?? 0) > i.now ? i.hold : {};
+  // A new block ends the hold (the automation also clears the helper first).
+  const hold = !i.new && (i.hold.until ?? 0) > i.now ? i.hold : {};
   const H = hold.h ?? i.blk_h;
   const C = hold.c ?? i.blk_c;
   // The thermostat's own mode decides which block temperatures apply; the mode is never written.
