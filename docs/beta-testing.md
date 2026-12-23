@@ -119,7 +119,7 @@ and include:
   left out by default.
 - **What you expected and what happened.**
 - **For anything to do with provisioning** — objects created, edited or deleted, or an apply that
-  won't settle — the contents of the dry-run preview (gear icon → **Advanced** → **Setup and health** → **Run dry-run
+  won't settle — the contents of the dry-run preview (gear icon → **Set up: preview and apply** → **Run dry-run
   preview**). A healthy install settles to *Unchanged* for every object after one apply, with or
   without a `weather_entity` configured; if yours
   doesn't, that list is the single most useful thing you can send.

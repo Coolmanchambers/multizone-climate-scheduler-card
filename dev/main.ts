@@ -189,7 +189,16 @@ const card = document.createElement('multizone-climate-scheduler-card') as HTMLE
   hass: import('../src/ha-types').HassLike;
   setConfig(c: MzcsCardConfig): void;
 };
-card.setConfig(config);
+// New-user walk-through (beta.8): `#new=<F|C>-<step>` starts from the stub config a new card
+// gets, under a prefix nothing exists for. Steps: empty | nostat | named | preview | schedule.
+const fresh = new URLSearchParams(location.hash.slice(1)).get('new');
+const [freshUnits, freshStep] = (fresh ?? '').split('-');
+if (fresh) {
+  const units = freshUnits === 'C' ? 'C' : 'F';
+  const zones =
+    freshStep === 'empty' ? [] : freshStep === 'nostat' ? [{ entity: '', name: 'Zone 1' }] : [{ entity: 'climate.upstairs_thermostat', name: 'Upstairs' }];
+  card.setConfig({ type: 'custom:multizone-climate-scheduler-card', prefix: 'newhome', units, zones } as unknown as MzcsCardConfig);
+} else card.setConfig(config);
 card.hass = hass.snapshot();
 hass.onChange(() => {
   card.hass = hass.snapshot();
@@ -198,7 +207,7 @@ document.getElementById('mount')!.appendChild(card);
 
 // Shot mode (docs screenshots): `#shot=<view>` hides the harness chrome and
 // pre-opens one panel so a headless capture gets a clean, real render.
-// Views: main | controls | schedule | runtime | runtime30 | setup
+// Views: main (home tiles) | zone | controls (mode sheet) | schedule | runtime | runtime30 | setup | tab-<setup tab> | preview
 const shot = new URLSearchParams(location.hash.slice(1)).get('shot');
 if (shot) {
   document.querySelectorAll('h1, .controls, pre').forEach((el) => el.remove());
@@ -232,12 +241,12 @@ if (shot) {
   const openPanel = () => {
     // Upstairs is the fully-fixtured zone (schedule + runtime + room sensors).
     c._zoneIndex = 1;
-    if (shot === 'controls') c._ctrlOpen = true;
-    if (shot === 'runtime') c._rtOpen = true;
-    if (shot === 'runtime30') {
-      c._rtOpen = true;
-      c._rtRange = 30;
-    }
+    const nest = (patch: Record<string, unknown>) => (c._nest = { ...(c._nest as object), view: 'zone', ...patch });
+    if (shot === 'zone') nest({});
+    if (shot === 'controls') nest({ sheet: 'mode' });
+    if (shot === 'schedule') nest({ page: 'schedule' });
+    if (shot === 'runtime' || shot === 'runtime30') nest({ page: 'history' });
+    if (shot === 'runtime30') c._rtRange = 30;
     if (shot === 'setup') c._setupOpen = true;
     if (shot.startsWith('tab-')) {
       c._setupOpen = true;
@@ -249,11 +258,25 @@ if (shot) {
       c._setupTab = 'setup';
       void (card as unknown as { _runDryRun(): Promise<void> })._runDryRun();
     }
-    if (shot === 'schedule') c._schedOpen = true;
     (card as unknown as { requestUpdate(): void }).requestUpdate();
   };
   setTimeout(openPanel, 60);
   setTimeout(openPanel, 400);
+}
+
+if (fresh) {
+  document.querySelectorAll('h1, .controls, pre').forEach((el) => el.remove());
+  const c = card as unknown as Record<string, unknown> & { requestUpdate(): void; _openSetup(): void; _setSetupTab(t: string): void; _runDryRun(): Promise<void> };
+  setTimeout(() => {
+    if (freshStep === 'nostat' || freshStep === 'named') c._openSetup();
+    if (freshStep === 'preview') {
+      c._openSetup();
+      c._setSetupTab('setup');
+      void c._runDryRun();
+    }
+    if (freshStep === 'schedule') c._nest = { ...(c._nest as object), view: 'zone', page: 'schedule' };
+    c.requestUpdate();
+  }, 300);
 }
 
 // Harness controls

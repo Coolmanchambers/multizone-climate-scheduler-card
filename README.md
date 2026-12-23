@@ -23,7 +23,7 @@ schedules that live in Home Assistant, not in your thermostat's cloud app.**
 > Feedback and issue reports are genuinely welcome; that is how this gets better.
 
 <p align="center">
-  <img src="docs/hero.png" alt="The card showing zone tabs, the current setpoint, room temperature deviations, the next scheduled block, and today's runtime" width="460">
+  <img src="docs/hero.png" alt="A zone on the round dial: the setpoint dial with up and down arrows, the off-peak chip, the room sensor list with report ages, and the Mode, Eco, Fan, Schedule and History bar" width="400">
 </p>
 
 ---
@@ -79,19 +79,19 @@ or you want the card to control equipment directly (it never does — automation
 
 ## Screenshots
 
-| Zone view | Controls |
+| Home | Controls |
 |---|---|
-| <img src="docs/hero.png" alt="Zone tabs, hero row with setpoint stepper, room deviation chips, next block and runtime rows" width="380"> | <img src="docs/controls.png" alt="Mode buttons for Heat, Cool, Heat-Cool, Off plus Eco, and 15/30/60 minute fan timer chips" width="380"> |
-| Tabs for each zone, the current setpoint with a stepper, per-room temperature deviations, the next scheduled block, and today's runtime. | Mode, Eco, and one-tap fan timers, tucked behind an expander so the default view stays clean. |
+| <img src="docs/home.png" alt="Home view with one round tile per zone showing the room temperature, the setpoint and Cooling on the zone that is running" width="380"> | <img src="docs/controls.png" alt="The mode sheet: Set thermostat to Heat, Cool, Heat Cool or Off" width="380"> |
+| One tile per zone: the room temperature, the setpoint, and a ring while it runs. Tap a tile for its dial. | Mode, Eco and Fan open a sheet from the bar under the dial. |
 
 | Visual schedule editor | Runtime history |
 |---|---|
-| <img src="docs/schedule.png" alt="Schedule editor with Every day, Weekday-Weekend and Individual days chips above colored temperature strips for weekdays and weekend" width="380"> | <img src="docs/runtime.png" alt="Runtime drawer in its 30-day view: one column per day from long-term statistics, an hour axis with three gridlines, a dashed average line, and the 30-day average and maximum below" width="380"> |
-| Colored temperature strips per thermostat mode (Heat, Cool, Heat Cool), one tab each. Tap a block to edit it. Switch between one schedule for every day, weekday/weekend, or all seven days. | Daily runtime per zone: the last 10 days from your recorder, with a tap on any day for its individual run segments and setpoint changes, or 30 days from long-term statistics, which keep growing beyond the recorder's purge window - with an hour axis, the 30-day average as a dashed line, and a tap on any column for that day's value. |
+| <img src="docs/schedule.png" alt="The Schedule page: Heat, Cool and Heat Cool tabs, the next block line with the off-peak chip and Apply now, and one row of temperature bubbles per day" width="380"> | <img src="docs/runtime.png" alt="Energy History: today's runtime with its verdict, a 10 days or 30 days switch, and one bar per day" width="380"> |
+| One schedule per thermostat mode, one row of bubbles per day. Tap a bubble to change its time or temperature, add or remove one, or copy a day to every day. | Daily runtime per zone: the last 10 days from your recorder (tap a day for its run segments and targets), or 30 days from long-term statistics. |
 
 | Change-set preview | Managed objects |
 |---|---|
-| <img src="docs/preview.png" alt="The Setup and health page with the competing-writer scan and every object that will be created, with the Apply button" width="380"> | <img src="docs/objects.png" alt="The Objects and diagnostics page listing schedules and helpers with status chips" width="380"> |
+| <img src="docs/preview.png" alt="The Set up: preview and apply page with the competing-writer scan and every object that will be created, with the Apply button" width="380"> | <img src="docs/objects.png" alt="The Objects and diagnostics page listing schedules and helpers with status chips" width="380"> |
 | **Nothing is ever written silently.** Every apply shows exactly what will be created, adopted, edited, or deleted — by name — and waits for you to confirm. | The Objects and diagnostics page inventories everything the card manages, each with a status — including automations you've hand-edited, which it will never touch. |
 
 | Card control | Removal |
@@ -163,7 +163,7 @@ transition was ever missed. The card never changes the thermostat's mode: you ch
 thermostat, its app or Home Assistant, and the engine follows at once. While a thermostat is in
 `off`, `auto`, `dry`, `fan_only` or unavailable, the card writes nothing to that zone.
 
-Upgrading from a release with seasons? See [Upgrading to 0.8.0-beta.7](docs/upgrade-beta7.md)
+Upgrading from a release with seasons (v0.7.17 or earlier, or beta.6)? See [Upgrading to 0.8.0-beta.7](docs/upgrade-beta7.md); it applies to beta.8 unchanged,
 for what the first Apply deletes, the pre-Apply snapshot download, seasons that mixed modes, and
 going back to beta.6.
 
@@ -178,8 +178,8 @@ going back to beta.6.
   and the anomaly alert. Everything else works without one, and the preview settles to
   all-Unchanged either way (the two outdoor sensors are simply not created until a weather
   entity exists).
-- **Optional:** temperature sensors per room, for the deviation chips (each room's distance
-  from the zone's setpoint; with room control, from the scheduled target).
+- **Optional:** temperature sensors per room, shown under the dial with their report ages (and, with room control, the
+  room the card steers by).
 
 ---
 
@@ -251,7 +251,7 @@ Everything below is configured in the visual editor; you never need to write YAM
 ### 2. Add your zones
 
 For each zone, give it a display name (e.g. "Upstairs") and pick its `climate` entity.
-Optionally add room temperature sensors — those become the deviation chips on the card.
+Optionally add room temperature sensors — those show under the zone's dial.
 
 ### 3. Pick the modes each zone schedules
 
@@ -263,7 +263,7 @@ Heat Cool blocks a range with both.
 
 ### 4. Preview, then apply
 
-Open the card's gear icon → **Advanced** → **Setup and health** → **Run dry-run preview**. You get an itemized list
+Open the card's gear icon → **Set up: preview and apply** (the first button) → **Run dry-run preview**. You get an itemized list
 of every object that will be created. Read it, then press **Apply**.
 
 <p align="center">
@@ -275,22 +275,22 @@ this point your house still behaves exactly as it did before.
 
 ### 5. Build your schedule
 
-Tap the **Next ·** row to open the schedule editor. Pick your granularity (every day /
-weekday·weekend / individual days), then tap any block to set its time, name, and temperature.
-Changes stage locally until you press **Save**. If you have unsaved edits that only exist under
-the current grouping, switching grouping is refused until you save or discard them, so nothing
-you typed is silently dropped.
+Tap a zone, then **SCHEDULE**. Each day is a row of bubbles, one per block. Tap a bubble to
+change its time or temperature, **Add** to add one, **Remove** to delete the selected one, and
+**Copy this day to every day** when the days match. Edits save on their own. A period with no
+block (set in Home Assistant's own schedule editor) shows as an **Off** bubble: the card writes
+nothing then, and the Off period stays when you edit the day.
 
 <p align="center">
-  <img src="docs/schedule.png" alt="The schedule editor with granularity chips and colored temperature strips for weekdays and weekend" width="420">
+  <img src="docs/schedule.png" alt="The Schedule page with mode tabs and one row of temperature bubbles per day" width="400">
 </p>
 
 The editor has one tab per mode the zone has. It opens on the thermostat's live mode, marked
 with a green "now" dot; while the thermostat is off (or in another mode) it opens on the first tab
 and says "Not in use while the thermostat is Off". Each block shows only the temperatures its
-mode uses, and unsaved edits stay on their own tab. A zone with no modes shows "No schedule
+mode uses. A zone with no modes shows "No schedule
 for this zone". A fresh install seeds each mode with one
-"Day" block at 06:00: Heat 68, Cool 78, Heat Cool 66/84 (°F).
+"Day" block at 06:00: Heat 68, Cool 78, Heat Cool 66/84 (°F), or 20, 26 and 19/29 on a °C card.
 
 Do this for **every zone and every mode it has**.
 
@@ -311,8 +311,8 @@ This is the checkpoint that matters. Before enabling any zone, confirm all four:
 
 Gear icon. Every zone ships with **Card control** **Off**: the card writes nothing to the thermostat,
 which keeps doing what it was doing (its own app schedule, if you still have one set; otherwise it
-holds its last setting). Turn a zone **On** and the engine starts applying your
-schedule to it at the next block.
+holds its last setting). Turn a zone **On** and the card applies the block in force
+right away (within a few seconds), then follows the schedule from there.
 
 <p align="center">
   <img src="docs/killswitch.png" alt="The settings list with a Card control switch for all zones and one per zone, all reading Off" width="460">
@@ -361,12 +361,12 @@ switch above the per-zone ones.
 
 If you nudge the temperature by hand, the engine will **not** fight you — your change holds
 until the next scheduled block, then the schedule resumes. This is deliberate. If you want the
-schedule re-applied right now, use **Apply now** in the schedule editor.
+schedule re-applied right now, use **Apply now** on the Schedule page.
 
 The hold is keyed on the *block's content* (mode, name and setpoints), not on the
 thermostat. So editing the current block's temperatures in the schedule editor, or changing the
 thermostat's mode, applies within the engine's next trigger (at most 15 minutes) without touching
-**Apply now** - while a change made on the thermostat itself, or with the stepper, still holds
+**Apply now** - while a change made on the thermostat itself, or with the dial's arrows, still holds
 until the next block.
 
 ### A standby preset makes a zone stand down
@@ -386,7 +386,7 @@ app's own standby behavior**. Only disable it if you've turned those features of
 device itself. The editor shows this warning when you untick it.
 
 <p align="center">
-  <img src="docs/controls.png" alt="The controls expander showing Heat, Cool, Heat-Cool, Off and Eco buttons plus fan timer chips" width="420">
+  <img src="docs/controls.png" alt="The mode sheet: Set thermostat to Heat, Cool, Heat Cool or Off" width="400">
 </p>
 
 ### Off-peak holidays
@@ -445,12 +445,12 @@ own **On off-peak holidays, follow** setting in the gear settings:
 | **Weekday rows** (default) | The rows of the day it is - nothing changes |
 | **Weekend rows** | Your Saturday rows (the weekend set on a weekday/weekend schedule) |
 | **Monday … Sunday** | That day's rows |
-| **Custom** | Its own holiday rows, which you edit from the schedule drawer |
+| **Custom** | Its own holiday rows, which you edit on the Schedule page |
 
 Whatever you choose runs **as written**. The card keeps a holiday copy of the chosen rows per zone and mode
 (you will see it in the dry-run as `schedule.<prefix>_<zone>_<mode>_holiday`) and re-syncs
 it whenever you save the schedule, change the setting, or open the gear settings; the engine
-reads that copy on an off-peak day. With **Custom** the copy is yours: the schedule drawer
+reads that copy on an off-peak day. With **Custom** the copy is yours: the Schedule page
 gains a **Schedule rows / Off-peak holiday rows** switch and you edit each mode's holiday rows
 like any other. An empty custom holiday schedule falls back to the normal rows rather than holding.
 
@@ -461,8 +461,8 @@ with the rest of the feature's objects on the next Apply (their rows are written
 log).
 
 On a holiday every zone's chip names its setting - **Off-peak · Weekend rows**, **Off-peak ·
-Weekday rows**, and so on - the next-block line comes from the rows in force, and the schedule
-drawer badges the running set **today · holiday** with a line saying what the zone is doing. A
+Weekday rows**, and so on - the next-block line comes from the rows in force, and the Schedule page
+says what the zone is doing. A
 zone on Weekday rows shows this too: it is running its normal rows for the day, as written,
 and that is the feature working. Tapping the chip means "treat today as a normal day" for every zone -
 every zone goes back to its normal rows until midnight - so it asks you to confirm first.
@@ -625,19 +625,19 @@ contents are written to the log first, but the deletion is real.
 
 ## Day-to-day use
 
-The gear icon opens a short settings list: **Card control** per zone (with a status line saying
+The gear icon opens a short settings list: **Set up: preview and apply**, **Card control** per zone (with a status line saying
 what the thermostat does), the holiday choice, **Appearance** and **Advanced**. Under **Advanced**
-are **Limits** (thresholds and other live values), **Setup and health** (preview, apply, other
-automations), **Objects and diagnostics**, **Card configuration** (a read-only view of everything
+are **Limits** (thresholds and other live values), **Set up: preview and apply** again (with
+health and other automations), **Objects and diagnostics**, **Card configuration** (a read-only view of everything
 stored in the card's configuration) and **Remove everything**. The per-mode schedules and the room-by-time-of-day
-schedule live on the Schedule page. On the round-dial layout each home tile shows the current room
+schedule live on the Schedule page. Each home tile shows the current room
 reading with the set temperature under it, and a heating (orange) or cooling (blue) ring.
 
 | I want to… | Do this |
 |---|---|
-| Change the temperature now | Use the **+ / −** stepper. It holds until the next block. |
-| Change today's schedule permanently | Tap the **Next ·** row → tap the block → edit → **Save**. |
-| Run the fan for a bit | Expand **Mode** → tap **15m / 30m / 60m**. It shuts off automatically. |
+| Change the temperature now | Tap the zone, then the dial's up or down arrow. It holds until the next block. |
+| Change today's schedule permanently | Tap the zone → **SCHEDULE** → tap the bubble → edit. It saves on its own. |
+| Run the fan for a bit | Tap the zone → **FAN** → pick a time. It shuts off automatically. |
 | Switch from heating to cooling | Change the thermostat's mode (on the thermostat, its app or Home Assistant). The card follows. |
 | Stop all automation immediately | Gear icon → switch **Card control** for the zone (or all zones) **Off**. |
 | See how much the system ran | Tap the **Runtime ·** row; tap a day for its individual runs. Switch to **30 days** for the long-term view (from the day the runtime mirror sensor was created). |
@@ -666,7 +666,7 @@ Assistant's own schedule editor — the card reads whatever is there.
 > objects plus deletion of the old ones. Leaving out `zones[].modes` gives the zone all three mode
 > schedules. Other fields silently fall back to defaults you may not have intended.
 >
-> If you do write it by hand, run the dry-run (gear icon → **Advanced** → **Setup and health** → **Run dry-run preview**)
+> If you do write it by hand, run the dry-run (gear icon → **Set up: preview and apply** (the first button) → **Run dry-run preview**)
 > and read it before applying. A healthy, fully provisioned install settles to all Unchanged.
 
 The reference below is for understanding what the editor produced, and for YAML-mode users who
@@ -690,7 +690,7 @@ zones:
     entity: climate.upstairs_thermostat
     power_entity: sensor.upstairs_hvac_power   # optional (watts): running detection
                                       # for brands without hvac_action, see below
-    room_sensors:                     # optional, drives deviation chips
+    room_sensors:                     # optional, shown under the dial
       - sensor.bedroom_3_temperature           # uses the entity's own name
       - entity: sensor.zb_landing_temp_sensor      # or label it yourself
         name: Landing
@@ -718,7 +718,7 @@ display:                              # optional, presentation only
 | `prefix` | string | `climate` | Lowercase letters, digits and underscores. The visual editor slugifies what you type; hand-written YAML is used as-is, so keep to that shape. Running two cards? Give each a prefix that is not another card's prefix plus `_` plus the start of one of that card's zone names: `climate` with a zone *House X* and `climate_house` with a zone *X* generate the same entity ids and would share (and delete) each other's objects. |
 | `zones[].name` | string | — | Display name; also determines the zone's entity ids. |
 | `zones[].entity` | string | — | Any `climate.*` entity. |
-| `zones[].room_sensors` | list | — | Temperature sensors shown as deviation chips. Each item is either an entity id or `{entity, name, last_seen}` when you want a different label than the entity's friendly name, or a last-seen companion. |
+| `zones[].room_sensors` | list | — | Temperature sensors shown under the dial. Each item is either an entity id or `{entity, name, last_seen}` when you want a different label than the entity's friendly name, or a last-seen companion. |
 | `zones[].room_sensors[].last_seen` | string | — | Optional timestamp entity carrying when the sensor's device last actually reported (e.g. a Zigbee2MQTT `_last_seen` entity). When set and reporting, it joins the stale check for that row and shows an age label; if it goes missing or unavailable the row quietly falls back to the standard check, with no age shown. The editor can suggest matches. Without it the row behaves exactly as before. |
 | `zones[].power_entity` | string | — | Optional power sensor (W or kW, read at creation) for the zone's equipment. When set, the provisioned running-detection uses power draw above a threshold OR "hvac active, room past setpoint **and moving toward it**" instead of `hvac_action` - for brands that never report `hvac_action` (some mini-splits). See [Running detection on power zones](#running-detection-on-power-zones). In `heat_cool` mode only the power branch applies (the setpoint is a pair). Applies when the running sensor is created; an existing sensor keeps its detection until deleted and re-applied. Deleting it also removes that zone's `runtime_today` helper (Home Assistant removes a helper whose source entity is deleted), so the next preview shows **two** creates for the zone; both come back under the same entity ids and the runtime history continues. |
 | `zones[].running` | object | — | Optional per-zone overrides of the running-detection thresholds, `{ power_w, delta_deg, trend_rate }`, baked into that zone's running sensor when it is created (power zones only). Leave out to use the live helpers under Limits. `trend_rate: 0` counts a flat room too (close to the pre-0.7.10 behaviour). |
@@ -737,9 +737,8 @@ display:                              # optional, presentation only
 | `zones[].guard_entity` | string | — | Optional `input_boolean` or `binary_sensor`. While it is **on** the engine stands down for this zone and leaves the thermostat as it is; it resumes at its next trigger once the guard is off. For external writers that are not a thermostat preset - a demand-response bump, a presence flag. |
 | `features.off_peak_entity` | string | — | A `binary_sensor` or `input_boolean` that is **ON when today is off-peak**. While on, each zone runs the rows its holiday setting names, as written. Omit to keep the feature off. See [Off-peak holidays](#off-peak-holidays). (`features.off_peak_offset`, the 0.7.5-0.7.11 comfort-offset seed, is ignored since 0.7.12 and can be deleted from the config.) |
 | `features.steering` | bool | `false` | Room control: tap a room and the scheduled targets apply to it, plus an optional room-by-time-of-day schedule. Adds per-zone helpers and one automation per zone with room sensors on the next Apply. See [Room control](#room-control). |
-| `layout` | `nest` | — | Beta (0.8.0-beta.1). Opt-in round-dial layout modelled on the classic Nest app: zone tiles, a dial, a Mode / Eco / Fan / Schedule / History bar, and a display-only sensor list with report ages. Leave out for the standard layout. |
-| `display.last_seen` | enum | `always` | Age label on room rows that have a `last_seen` companion: `always`, `ageing` (only past the ageing threshold), or `off`. Rows without a companion never show one. |
-| `display.ageing_minutes` | number | `45` | Age at which the label turns amber (and appears, in `ageing` mode). |
+| `layout` | any | — | Retired in 0.8.0-beta.8: the round dial is the only layout. A saved value is kept and ignored. |
+| `display.last_seen`, `display.ageing_minutes` | — | — | Retired in 0.8.0-beta.8 with the old layout; a saved value is kept and ignored. The dial shows report ages on its own. |
 | `display.stale_hours` | number | `3` | Hours without a report before a reading is greyed out and marked stale. |
 
 ---

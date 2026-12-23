@@ -4,7 +4,12 @@ All notable changes to the Multi-Zone Climate Scheduler Card are documented here
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.8.0-beta.8] - not yet released
+
+Beta. One layout (the round dial), a first setup a new user can finish, and room-control hold fixes.
+
+### Upgrading
+From beta.7: no config edits. A saved `layout:` or `display.last_seen` / `display.ageing_minutes` is kept and ignored. Installs with room control plan one Update per room control automation (the hold change below); everything else stays Unchanged. From v0.7.17 or another release with seasons: read [docs/upgrade-beta7.md](docs/upgrade-beta7.md) first; the first Apply is the same as beta.7's (mode schedules seeded from the seasons, season objects deleted). Before that Apply the Schedule page says the mode has no schedule yet and offers **Set up: preview and apply**.
 
 ### Setup
 - **New cards take Home Assistant's unit**, and Celsius installs get Celsius starter schedules (20 °C heat, 26 °C cool, 19-29 °C Heat Cool) instead of Fahrenheit numbers. A saved config with no `units` stays °F, as before. On a °C Home Assistant the °F hint now shows before the first Apply.
@@ -13,6 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 - **One "Set up: preview and apply" button** on the gear's first page. Every "not set up yet" message says where to go.
 - **The off-peak entity is a picker** and takes a calendar (on during its all-day events), a switch or a binary sensor.
 - **Turning card control on asks first**: switch off the schedule in the thermostat's own app. The app keeps one schedule per mode, so a schedule cleared in one mode comes back when the thermostat changes mode, and the two then fight.
+- README: a zone starts the moment card control goes on, not at the next block.
 
 ### Changed
 - **One layout: the round dial.** The card always shows the round-dial layout. A saved `layout:` value (`nest`, `classic` or anything else) is accepted and ignored, so no config needs editing. The classic layout's code and styles are removed. What only classic had moved over:
@@ -24,6 +30,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ### Fixed
 - **Room control: a hold now ends when the block changes, not by the clock.** A hold used to end at the schedule's next event. At a block time a run could see the clock pass before the schedule flipped, so it wrote the old block's temperature and then the new one a second later (a short burst of heating or cooling). A night block is stored as two rows, so a change made late in the evening ended at midnight. Now a hold ends on a new block (name, mode or temperatures) or a thermostat mode change; a schedule that never changes ends it after 24 hours. Installs with room control plan an Update for each room control automation on their next dry-run.
+- **An `off` row ends a room-control hold**, so a hand change never carries across a scheduled off period.
+- A block added on the dial gets a name no other block of that day has ("New block 1", "New block 2"). Two equal added blocks in a row shared an applied marker, so the second did not re-apply over a hand change.
+- Room control with a YAML automation using the engine's id (it runs, but Home Assistant has no stored config for it): Apply now refuses room control and writes nothing, instead of adding a second engine on the same thermostats.
+- Room control turned off and a later create failing in the same Apply is covered: the rollback rebuilds the engine for that zone, so it is never left with no writer (now pinned by a test).
 
 ## [0.8.0-beta.7] - 2026-12-19
 
