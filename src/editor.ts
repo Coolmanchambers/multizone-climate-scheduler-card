@@ -8,7 +8,7 @@ import type { HassLike } from './ha-types';
 import type { MzcsCardConfig, ZoneConfig } from './types';
 import { normalizeCardConfig, normalizeRoomSensors, tidyRoomSensorRow, resolveDisplay, DEFAULT_AGEING_MINUTES, DEFAULT_STALE_HOURS } from './types';
 import { lastSeenSuggestion, planBulkLastSeen, applyBulkLastSeen, withLastSeen, type BulkLastSeenRow } from './lib/last-seen';
-import { slugify, RESERVED_SLUGS, MODE_KEYS, MODE_LABELS, zoneModes } from './lib/naming';
+import { slugify, RESERVED_SLUGS, MODE_KEYS, MODE_LABELS, zoneModes, zoneIsSetUp } from './lib/naming';
 import { EDITOR_TYPE } from './const';
 
 declare global {
@@ -139,6 +139,26 @@ export class MzcsCardEditor extends LitElement {
       )}
       ${on.length === 0 ? html`<p class="hint">No schedules: the card never sets this zone's temperature.</p>` : nothing}
     </div>`;
+  }
+
+  /** Whether Apply has created this zone's objects (its card-control switch exists). */
+  private _zoneIsSetUp(name: string): boolean {
+    return zoneIsSetUp(Object.keys(this.hass?.states ?? {}), this._config?.prefix ?? 'climate', slugify(name));
+  }
+
+  /**
+   * Picking a thermostat names a zone still called "Zone N" (or nothing) after
+   * it, unless that name is reserved or another zone has it.
+   */
+  private _pickThermostat(i: number, entity: string): void {
+    const zones = this._config?.zones ?? [];
+    const cur = zones[i];
+    const friendly = this.hass?.states[entity]?.attributes?.friendly_name;
+    const name = typeof friendly === 'string' ? friendly.trim() : '';
+    const placeholder = !cur?.name || /^Zone \d+$/.test(cur.name);
+    // A name must slug to something (a name in another script can slug to nothing).
+    const free = !!slugify(name) && !RESERVED_SLUGS.has(slugify(name)) && !zones.some((z, zi) => zi !== i && slugify(z.name) === slugify(name));
+    this._setZone(i, placeholder && free && !this._zoneIsSetUp(cur?.name ?? '') ? { entity, name } : { entity });
   }
 
   private _setZone(i: number, patch: Partial<ZoneConfig>): void {
@@ -284,7 +304,7 @@ export class MzcsCardEditor extends LitElement {
               ${this._selector(
                 { entity: { domain: 'climate' } },
                 z.entity,
-                (v) => this._setZone(i, { entity: String(v ?? '') }),
+                (v) => this._pickThermostat(i, String(v ?? '')),
                 'Thermostat',
               )}
               <input
@@ -302,6 +322,12 @@ export class MzcsCardEditor extends LitElement {
                     const errs = new Map(this._zoneNameErr);
                     errs.set(i, `"${name}" is reserved for the card's own entities - pick another name.`);
                     this._zoneNameErr = errs;
+                    return;
+                  }
+                  // A zone already set up is renamed by replacing its objects: say so first.
+                  const old = this._config?.zones?.[i]?.name ?? '';
+                  if (slugify(old) !== slugify(name) && this._zoneIsSetUp(old) && !window.confirm(renameWarning(old))) {
+                    el.value = old;
                     return;
                   }
                   if (this._zoneNameErr.has(i)) {
@@ -563,28 +589,28 @@ export class MzcsCardEditor extends LitElement {
         <h4>Off-peak comfort</h4>
         <label class="fieldrow">
           Off-peak day entity
-          <input
-            .value=${c.features?.off_peak_entity ?? ''}
-            placeholder="binary_sensor.off_peak_today"
-            @change=${(e: Event) => {
-              const el = e.target as HTMLInputElement;
-              const v = el.value.trim();
-              el.value = v;
-              // this._config, not the render-scope config (item-45 pattern):
-              // a stale spread here would silently drop the edit before it.
-              const features = { ...this._config?.features } as Record<string, unknown>;
-              if (v) features.off_peak_entity = v;
-              else delete features.off_peak_entity;
-              // The retired offset seed (0.7.12) is dropped from a config that
-              // still carries it, on the first edit of this field.
-              delete features.off_peak_offset;
-              this._emit({ features });
-            }}
-          />
         </label>
+        ${this._selector(
+          { entity: { domain: ['binary_sensor', 'input_boolean', 'switch', 'calendar'] } },
+          c.features?.off_peak_entity ?? '',
+          (v) => {
+            const val = String(v ?? '').trim();
+            // this._config, not the render-scope config (item-45 pattern):
+            // a stale spread here would silently drop the edit before it.
+            const features = { ...this._config?.features } as Record<string, unknown>;
+            if (val) features.off_peak_entity = val;
+            else delete features.off_peak_entity;
+            // The retired offset seed (0.7.12) is dropped from a config that
+            // still carries it, on the first edit of this field.
+            delete features.off_peak_offset;
+            this._emit({ features });
+          },
+          'Off-peak day entity',
+        )}
         <p class="muted">
-          A switch or binary sensor that is ON when today is an off-peak holiday (weekends,
-          utility holidays). Leave empty to keep the feature off. While it is on, each zone
+          A calendar, switch or binary sensor that is ON when today is an off-peak holiday
+          (weekends, utility holidays). A calendar is ON during its events, so use all-day
+          events. Leave empty to keep the feature off. While it is on, each zone
           runs the rows its "On off-peak holidays, follow" setting names (settings panel,
           gear settings), exactly as written; the docs show a two-step recipe (a local calendar
           plus one template sensor).
@@ -791,4 +817,13 @@ export class MzcsCardEditor extends LitElement {
       margin: 0;
     }
   `;
+}
+
+/** Said before renaming a zone that Apply has already set up. */
+function renameWarning(old: string): string {
+  return (
+    `"${old}" is already set up. Renaming it gives the zone new entity ids: the next Apply deletes its ` +
+    'current helpers and schedules (your schedule edits for this zone are lost) and creates new ones with ' +
+    'starter schedules. Rename anyway?'
+  );
 }

@@ -526,7 +526,7 @@ export function buildDesired(input: ProvisionInput): DesiredObject[] {
       const set = input.schedules[z.slug]?.[m];
       // No migrated week and no wizard set: the default seed (creation-only,
       // so it never moves a plan once the schedule exists).
-      const week = seeded?.[m] ?? weeklySpec(set ?? defaultModeScheduleSet(m));
+      const week = seeded?.[m] ?? weeklySpec(set ?? defaultModeScheduleSet(m, input.units ?? 'F'));
       out.push({
         id: zoneScheduleId(p, z.slug, m),
         kind: 'schedule',

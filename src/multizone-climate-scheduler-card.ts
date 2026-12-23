@@ -105,6 +105,12 @@ interface ObjectRow {
   status: ObjectStatus;
 }
 
+/** Said before card control goes on, on the Zones page and in the confirm. */
+const CARD_CONTROL_FIRST =
+  "First switch off the schedule in the thermostat's own app (for a Nest, in Google Home). Two schedulers fight " +
+  'over the temperature, and the app keeps one schedule per mode: one you cleared in one mode comes back when ' +
+  'the thermostat switches mode. Turn a zone on once its schedule here is complete.';
+
 /** True when no zone enable-helper exists yet (nothing provisioned to manage). */
 function zonesEmptyGuard(hass: HassLike, prefix: string, zones: Array<{ name: string }>): boolean {
   return !zones.some((z) => z.name && entityExists(hass, zoneEntityId('zone_enabled', prefix, slugify(z.name))));
@@ -177,6 +183,7 @@ function fmtTime(t: string): string {
 
 import {
   slugify,
+  zoneIsSetUp,
   zoneEntityId,
   globalEntityId,
   zoneScheduleId,
@@ -378,8 +385,20 @@ export class MzcsCard extends LitElement {
     return document.createElement(EDITOR_TYPE);
   }
 
-  public static getStubConfig(): Partial<MzcsCardConfig> {
-    return { prefix: 'climate', zones: [] };
+  /** A new card takes Home Assistant's unit; a config with no `units` stays °F (resolveUnits). */
+  public static getStubConfig(hass?: HassLike): Partial<MzcsCardConfig> {
+    return { prefix: 'climate', units: hassIsMetric(hass?.config?.unit_system?.temperature) ? 'C' : 'F', zones: [] };
+  }
+
+  /** Turning card control on: the thermostat app's own schedule must be off first. */
+  private _confirmCardControl(): boolean {
+    return window.confirm(`${CARD_CONTROL_FIRST}\n\nTurn card control on?`);
+  }
+
+  /** Every pre-Apply message points here: the gear's Setup page, where the preview and Apply are. */
+  private _openSetupApply(): void {
+    this._openSetup();
+    this._setSetupTab('setup');
   }
 
   public getCardSize(): number {
@@ -390,8 +409,11 @@ export class MzcsCard extends LitElement {
     return this._config?.prefix ?? 'climate';
   }
 
+  /** The zone on screen; a zone with no thermostat yet is skipped, never shown blank (beta.8). */
   private _zone(): ZoneConfig | undefined {
-    return this._config?.zones[this._zoneIndex];
+    const zones = this._config?.zones ?? [];
+    const at = zones[this._zoneIndex];
+    return at?.entity?.startsWith('climate.') ? at : zones.find((z) => z.entity?.startsWith('climate.'));
   }
 
   private _roomControl(zone: ZoneConfig): RoomControl | null {
@@ -480,17 +502,32 @@ export class MzcsCard extends LitElement {
     return !reading.stale && roomEligible(reading.temp, age, this._units());
   }
 
-  private _provisionInput(): ProvisionInput {
+  /** `forWrite`: the setup preview and Apply, which refuse a set-up zone with no thermostat. */
+  private _provisionInput(forWrite = false): ProvisionInput {
     const cfg = this._config!;
     // The mapping itself is pure and lives in provisioning.ts so the engine
     // harness drives its variant matrix through the SAME code the card uses.
     const seasons = cfg.seasons ?? defaultSeasons();
-    const schedules = defaultSchedules(cfg.zones.map((z) => slugify(z.name)));
+    // A zone with no thermostat yet gets no objects: it joins at the Apply after one is picked.
+    // One Apply already set up is never dropped that way: that would plan its deletes.
+    const ids = Object.keys(this.hass?.states ?? {});
+    const zones = cfg.zones.filter((z) => {
+      if (z.entity?.startsWith('climate.')) return true;
+      if (!zoneIsSetUp(ids, this._prefix, slugify(z.name))) return false;
+      // Teardown and the Objects list keep it, so they still find its objects.
+      if (forWrite)
+        throw new Error(
+          `${z.name} is set up but has no thermostat picked. Pick it again in the card editor, or remove the zone there. ` +
+            'Nothing was planned, so its schedules are not deleted.',
+        );
+      return true;
+    });
+    const schedules = defaultSchedules(zones.map((z) => slugify(z.name)), resolveUnits(cfg));
     // Item 51: units come from the CONFIG only; absent = 'F', what every
     // install provisioned before the option existed. Following Home
     // Assistant's unit system silently would re-range (and clamp) live
     // helpers on a metric install that never asked (QA reviewer A, M2).
-    return provisionInputFromConfig({ ...cfg, prefix: this._prefix, seasons, units: resolveUnits(cfg) }, schedules, slugify);
+    return provisionInputFromConfig({ ...cfg, zones, prefix: this._prefix, seasons, units: resolveUnits(cfg) }, schedules, slugify);
   }
 
   /** Item 51: the install's temperature units (config only; absent = F). */
@@ -526,7 +563,7 @@ export class MzcsCard extends LitElement {
     this._dryRunning = true;
     this._dryRunError = undefined;
     try {
-      const input = this._provisionInput();
+      const input = this._provisionInput(true);
       const existing = await this._fetchExistingFor(input);
       this._dryRun = plan(buildDesired(withModeSeeds(input, existing)), existing);
       this._dryRunKind = 'setup';
@@ -718,7 +755,7 @@ export class MzcsCard extends LitElement {
     this._execConfirm = false;
     this._execLog = [];
     try {
-      const input = this._provisionInput();
+      const input = this._provisionInput(true);
       // Freshness gate (QA-R B1-3/C1-1): recompute the plan against the LIVE
       // registry and refuse to execute if it no longer matches the preview -
       // protects against stale previews, config edits, and a second device
@@ -877,7 +914,7 @@ export class MzcsCard extends LitElement {
       zones: 'Settings',
       appearance: 'Appearance',
       advanced: 'Advanced',
-      setup: 'Setup and health',
+      setup: 'Set up: preview and apply',
       objects: 'Objects and diagnostics',
       config: 'Card configuration',
       danger: 'Remove everything',
@@ -903,14 +940,14 @@ export class MzcsCard extends LitElement {
               ${this._renderZonesTab()}
               <p class="setline">Airwave: managed on the thermostat</p>
               ${row('appearance', 'Appearance', 'Theme presets and colours')}
-              ${row('advanced', 'Advanced', 'Limits, setup and health, configuration, remove')}
+              ${row('advanced', 'Advanced', 'Limits, set up and health, configuration, remove')}
             `
           : nothing}
         ${tab === 'advanced'
           ? html`
               <p class="sethead">Limits</p>
               ${this._renderTuningTab()}
-              ${row('setup', 'Setup and health', 'Preview, Apply, other automations')}
+              ${row('setup', 'Set up: preview and apply', 'Preview, Apply, health, other automations')}
               ${row('objects', 'Objects and diagnostics', 'Everything the card manages, bug report')}
               ${row('config', 'Card configuration', 'Read-only view of the card editor settings')}
               ${row('danger', 'Remove everything', 'Deletes what this card created')}
@@ -1302,7 +1339,7 @@ export class MzcsCard extends LitElement {
     ];
     const STATUS: Record<ObjectStatus, { label: string; cls: string; hint: string }> = {
       managed: { label: 'Managed', cls: 'ok', hint: 'Created and managed by this card.' },
-      missing: { label: 'Missing', cls: 'warn', hint: 'Expected but not present - run Apply in Setup and health.' },
+      missing: { label: 'Missing', cls: 'warn', hint: 'Expected but not present - run Apply (gear, Set up: preview and apply).' },
       customized: { label: 'Customized', cls: 'warn', hint: 'You edited this - the card will never overwrite or delete it.' },
       unmanaged: { label: 'Unmanaged', cls: 'warn', hint: 'Matches this naming scheme but is not labeled - Apply would adopt it.' },
       extra: { label: 'Not in config', cls: 'del', hint: 'Managed but no longer in your config - Apply would delete it.' },
@@ -1460,8 +1497,29 @@ export class MzcsCard extends LitElement {
   private _renderZonesTab() {
     const hass = this.hass;
     if (!hass) return nothing;
+    const ids = Object.keys(hass.states);
+    const noStat = (this._config?.zones ?? []).filter((z) => !z.entity?.startsWith('climate.'));
+    const setUp = noStat.filter((z) => zoneIsSetUp(ids, this._prefix, slugify(z.name))).map((z) => z.name);
+    const missing = noStat.filter((z) => !setUp.includes(z.name)).map((z, i) => z.name || `Zone ${i + 1}`);
+    const head = html`
+      <button class="chip setupgo" @click=${() => this._setSetupTab('setup')}>Set up: preview and apply</button>
+      ${setUp.length
+        ? html`<p class="setup-sub warn">${setUp.join(', ')} ${setUp.length === 1 ? 'is' : 'are'} set up but ${setUp.length === 1 ? 'has' : 'have'} no
+            thermostat picked, so the preview and Apply are blocked. Pick it again in the card editor, or remove the zone there.</p>`
+        : nothing}
+      ${missing.length
+        ? html`<p class="setup-sub">${missing.join(', ')} ${missing.length === 1 ? 'has' : 'have'} no thermostat yet, so Apply leaves ${missing.length === 1 ? 'it' : 'them'} out. Pick one in the card editor.</p>`
+        : nothing}
+      ${this._metricHint()
+        ? html`<p class="setup-sub">
+            Your Home Assistant is set to °C, but this card works in °F (the default). Before the first Apply, set
+            Temperature units to °C in the card editor (Advanced). After Apply, changing it re-ranges the degree
+            helpers and clamps their values.
+          </p>`
+        : nothing}`;
     if (zonesEmptyGuard(hass, this._prefix, this._config?.zones ?? [])) {
-      return html`<p class="setup-sub">Zone switches appear here once the card is provisioned.</p>`;
+      return html`${head}<p class="setup-sub">Nothing is set up yet. Set up: preview and apply shows what the card
+        will create in Home Assistant, then creates it. Zone switches appear here after that.</p>`;
     }
     const zones = (this._config?.zones ?? []).map((z) => {
       const slug = slugify(z.name);
@@ -1475,6 +1533,7 @@ export class MzcsCard extends LitElement {
     const allOn = zones.length > 0 && zones.every((z) => hass.states[z.enableId]?.state === 'on');
     const anyOn = zones.some((z) => hass.states[z.enableId]?.state === 'on');
     return html`
+      ${head}
       ${zones.length > 0
         ? html`
             <div class="managerow master">
@@ -1485,6 +1544,7 @@ export class MzcsCard extends LitElement {
                   // Kill switch bias: with ANY zone on, the master acts as
                   // all-off. It must never re-enable a zone the user
                   // deliberately disabled (QA-R C1-5).
+                  if (!anyOn && !this._confirmCardControl()) return;
                   for (const z of zones) void setZoneEnabled(hass, z.enableId, z.markerId, !anyOn);
                 }}
               >
@@ -1500,32 +1560,26 @@ export class MzcsCard extends LitElement {
                     class=${on ? 'chip togg on' : 'chip togg'}
                     aria-label="${z.name} card control"
                     aria-pressed=${on ? 'true' : 'false'}
-                    @click=${() => void setZoneEnabled(hass, z.enableId, z.markerId, !on)}
+                    @click=${() => {
+                      if (!on && !this._confirmCardControl()) return;
+                      void setZoneEnabled(hass, z.enableId, z.markerId, !on);
+                    }}
                   >
                     ${on ? 'On' : 'Off'}
                   </button>
                 </div>
                 <p class="zstatus">
                   ${on
-                    ? `The card is running this zone. Keep the thermostat's own schedule empty${z.rooms ? ' and its sensor on the thermostat itself' : ''}.`
+                    ? `The card is running this zone. Keep the schedule in the thermostat's own app off${z.rooms ? ' and its sensor on the thermostat itself' : ''}.`
                     : 'Off. The thermostat holds its last setting.'}
                 </p>
               `;
             })}
             <p class="muted" style="font-size:11px;margin:6px 0 2px;">
-              Turn a zone On only once its schedule here is complete and the thermostat's own
-              schedule is empty - otherwise the two will fight. Zones, room sensors and their labels
-              are added in the dashboard card editor (edit the dashboard, then the pencil on this
-              card).
+              ${CARD_CONTROL_FIRST} Zones, room sensors and their labels are added in the dashboard
+              card editor (edit the dashboard, then the pencil on this card).
             </p>
           `
-        : nothing}
-      ${this._metricHint()
-        ? html`<p class="muted" style="font-size:11px;margin:6px 0 2px;">
-            Your Home Assistant is set to °C, but this card provisions in °F (the default). To
-            get Celsius helpers, set Temperature units to °C in the card editor (Advanced) and
-            re-apply; the degree-valued helpers are re-ranged and their current values clamped.
-          </p>`
         : nothing}
       ${this._renderHolidaySection()}
     `;
@@ -1608,7 +1662,7 @@ export class MzcsCard extends LitElement {
       id: globalEntityId(t.cls, this._prefix),
     })).filter((t) => entityExists(hass, t.id));
     if (rows.length === 0) {
-      return html`<p class="setup-sub">Tuning helpers appear here once the card is provisioned.</p>`;
+      return html`<p class="setup-sub">Tuning helpers appear here once the card is set up (Set up: preview and apply, on the first page of the gear).</p>`;
     }
     // QA reviewer B, D1: the running sensor's template is creation-only, so a
     // sensor created before these helpers existed ignores them.
@@ -1845,10 +1899,9 @@ export class MzcsCard extends LitElement {
   protected render() {
     if (!this._config || !this.hass) return nothing;
     this._applyTheme();
-    const zone = this._zone();
-    if (!zone || !zone.entity || !zone.entity.startsWith('climate.')) {
+    if (!this._zone()) {
       return html`<ha-card>
-        <div class="wrap"><p class="muted pad">Pick a thermostat for each zone in the card editor to get started.</p></div>
+        <div class="wrap"><p class="muted pad">Add a zone and pick its thermostat in the card editor (edit the dashboard, then the pencil on this card) to get started.</p></div>
       </ha-card>`;
     }
     if (this._setupOpen) {
@@ -1891,7 +1944,7 @@ export class MzcsCard extends LitElement {
       offPeak: (z) => this._renderOffPeakChip(z),
       roomNotes: rc
         ? roomNotes(rc)
-        : [cfg.features?.steering === true ? 'Run Apply in setup to choose rooms here.' : 'Choose in Google Home'],
+        : [cfg.features?.steering === true ? 'Room control is not set up yet. Open the gear, then Set up: preview and apply.' : 'Choose in Google Home'],
       ecoOn: (z) => preset !== null && ecoActive(hass, z.entity, preset),
       rooms: (z) => {
         const sensors = normalizeRoomSensors(z.room_sensors);
@@ -2018,7 +2071,9 @@ export class MzcsCard extends LitElement {
   private _renderNestWeek(zone: ZoneConfig) {
     const hass = this.hass!;
     const schedId = this._scheduleEntityId(zone);
-    if (!schedId || !entityExists(hass, schedId)) return html`<p class="n-note">No schedule for this zone yet.</p>`;
+    if (!schedId || !entityExists(hass, schedId))
+      return html`<div class="n-pad"><p class="n-note">No schedule for this mode yet. The card creates it when you set up.</p>
+        <button class="chip setupgo" @click=${() => this._openSetupApply()}>Set up: preview and apply</button></div>`;
     if (this._schedLoadedFor !== schedId) {
       this._nsFlush(); // still pinned to the schedule it was edited on
       this._ns = NEW_NEST_SCHED;
@@ -3054,6 +3109,17 @@ export class MzcsCard extends LitElement {
   }
 
   static styles = [nestStyles, nestScheduleStyles, css`
+    .setup .chip.setupgo, .n-root .n-pad .chip.setupgo {
+      display: block;
+      width: 100%;
+      margin: 4px 0 8px;
+      padding: 9px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      background: var(--mzcs-accent);
+      border-color: var(--mzcs-accent);
+      color: #fff;
+    }
     :host{
       --mzcs-accent: #1e88e5;
       --mzcs-accent-bright: #42a5f5;

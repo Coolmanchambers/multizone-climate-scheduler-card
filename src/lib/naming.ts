@@ -318,3 +318,18 @@ export function seasonKeyProvisioned(stateIds: Iterable<string>, prefix: string,
   }
   return false;
 }
+
+/**
+ * beta.8: whether Apply has set this zone up: its switch, its marker or any mode
+ * schedule (or holiday twin) exists. Several ids, so one deleted helper does not
+ * hide a zone whose schedules are still there.
+ */
+export function zoneIsSetUp(stateIds: Iterable<string>, prefix: string, slug: string): boolean {
+  if (!slug) return false;
+  const ids = new Set(stateIds);
+  return (
+    ids.has(zoneEntityId('zone_enabled', prefix, slug)) ||
+    ids.has(zoneEntityId('applied_block_marker', prefix, slug)) ||
+    MODE_KEYS.some((m) => ids.has(zoneScheduleId(prefix, slug, m)) || ids.has(zoneHolidayScheduleId(prefix, slug, m)))
+  );
+}

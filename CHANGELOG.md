@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## [Unreleased]
 
+### Setup
+- **New cards take Home Assistant's unit**, and Celsius installs get Celsius starter schedules (20 °C heat, 26 °C cool, 19-29 °C Heat Cool) instead of Fahrenheit numbers. A saved config with no `units` stays °F, as before. On a °C Home Assistant the °F hint now shows before the first Apply.
+- **A zone with no thermostat** no longer blanks the card, and Apply leaves it out until one is picked. The gear's first page says which zone is waiting.
+- **Picking a thermostat names the zone** after it (when it is still "Zone N"). Renaming a zone that is already set up asks first: Apply then replaces its objects, and its schedule edits are lost.
+- **One "Set up: preview and apply" button** on the gear's first page. Every "not set up yet" message says where to go.
+- **The off-peak entity is a picker** and takes a calendar (on during its all-day events), a switch or a binary sensor.
+- **Turning card control on asks first**: switch off the schedule in the thermostat's own app. The app keeps one schedule per mode, so a schedule cleared in one mode comes back when the thermostat changes mode, and the two then fight.
+
 ### Changed
 - **One layout: the round dial.** The card always shows the round-dial layout. A saved `layout:` value (`nest`, `classic` or anything else) is accepted and ignored, so no config needs editing. The classic layout's code and styles are removed. What only classic had moved over:
   - On an off-peak day the dial shows an off-peak chip; tap it to treat today as a normal day, and tap again to undo.
