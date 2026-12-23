@@ -190,7 +190,8 @@ const card = document.createElement('multizone-climate-scheduler-card') as HTMLE
   setConfig(c: MzcsCardConfig): void;
 };
 // New-user walk-through (beta.8): `#new=<F|C>-<step>` starts from the stub config a new card
-// gets, under a prefix nothing exists for. Steps: empty | nostat | named | preview | schedule.
+// gets, under a prefix nothing exists for. Steps: empty | nostat | named | preview | schedule,
+// then, after a real Apply through the card's buttons: applied | edited | control.
 const fresh = new URLSearchParams(location.hash.slice(1)).get('new');
 const [freshUnits, freshStep] = (fresh ?? '').split('-');
 if (fresh) {
@@ -266,7 +267,7 @@ if (shot) {
 
 if (fresh) {
   document.querySelectorAll('h1, .controls, pre').forEach((el) => el.remove());
-  const c = card as unknown as Record<string, unknown> & { requestUpdate(): void; _openSetup(): void; _setSetupTab(t: string): void; _runDryRun(): Promise<void> };
+  const c = card as unknown as Record<string, unknown> & { requestUpdate(): void; _openSetup(): void; _setSetupTab(t: string): void; _runDryRun(): Promise<void>; _closeSetup(): void };
   setTimeout(() => {
     if (freshStep === 'nostat' || freshStep === 'named') c._openSetup();
     if (freshStep === 'preview') {
@@ -276,7 +277,56 @@ if (fresh) {
     }
     if (freshStep === 'schedule') c._nest = { ...(c._nest as object), view: 'zone', page: 'schedule' };
     c.requestUpdate();
+    if (['applied', 'edited', 'control'].includes(freshStep ?? '')) void afterApply(c);
   }, 300);
+}
+
+/** Apply through the real buttons, then the step's own screen. Its result is shown in a note under the card. */
+async function afterApply(c: Record<string, unknown> & { requestUpdate(): void; _openSetup(): void; _setSetupTab(t: string): void; _runDryRun(): Promise<void>; _closeSetup(): void }) {
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const root = (card as unknown as { shadowRoot: ShadowRoot }).shadowRoot;
+  const button = (text: string) => [...root.querySelectorAll('button')].find((b) => b.textContent!.trim().startsWith(text));
+  const note = document.createElement('p');
+  note.style.cssText = 'font-size:12px;color:#c8d4dc;white-space:pre-wrap;margin:10px 4px';
+  document.querySelector('main')!.appendChild(note);
+  c._openSetup();
+  c._setSetupTab('setup');
+  await c._runDryRun();
+  await wait(300);
+  button('Apply')!.click();
+  await wait(200);
+  button('Confirm: apply')!.click();
+  for (let i = 0; i < 400 && !c._execResult; i++) await wait(250);
+  const res = c._execResult as { ok: boolean; created: number } | undefined;
+  note.textContent = `Apply: ${res?.ok ? 'ok' : 'FAILED'}, ${res?.created ?? 0} created.`;
+  if (freshStep === 'applied') {
+    c._setSetupTab('zones');
+  } else if (freshStep === 'control') {
+    c._setSetupTab('zones');
+    await wait(300);
+    let asked = '';
+    window.confirm = (m?: string) => ((asked = String(m)), true);
+    root.querySelector<HTMLButtonElement>('button[aria-label="Upstairs card control"]')!.click();
+    await wait(500);
+    note.textContent += `\nCard control On asked first:\n"${asked}"`;
+  } else {
+    c._closeSetup();
+    c._nest = { ...(c._nest as object), view: 'zone', page: 'schedule' };
+    c.requestUpdate();
+    for (let i = 0; i < 40 && !c._schedWeek; i++) await wait(250);
+    // The edit the bubble editor makes when a bubble's temperature is changed: Monday's first block, 2 degrees lower.
+    const week = c._schedWeek as Record<string, Array<{ from: string; to: string; data: Record<string, unknown> }>>;
+    const mon = week.monday!;
+    const field = mon[0]!.data.cool_temp != null ? 'cool_temp' : 'heat_temp';
+    const before = Number(mon[0]!.data[field]);
+    const blocks = (await import('../src/lib/schedule-view')).rangesToDayBlocksWithGaps(mon as never);
+    blocks[0] = { ...blocks[0]!, [field]: before - 2 };
+    (c as unknown as { _nsEdit(d: string, b: unknown[], now: boolean): void })._nsEdit('monday', blocks, true);
+    await wait(1500);
+    const stored = (c._schedWeek as typeof week).monday![0]!.data[field];
+    note.textContent += `\nEdited Monday ${mon[0]!.from.slice(0, 5)} ${field}: ${before} -> ${stored} (read back from the stored schedule).`;
+  }
+  c.requestUpdate();
 }
 
 // Harness controls

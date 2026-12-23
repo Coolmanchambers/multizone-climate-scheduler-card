@@ -986,6 +986,7 @@ Tap the chip again to resume.`;try{return window.confirm(o)}catch{return true}}_
     }
     .planwrap{
       width: 100%;
+      box-sizing: border-box;
       max-height: 320px;
       overflow-y: auto;
       border: 0.5px solid var(--mzcs-border);
@@ -1015,6 +1016,7 @@ Tap the chip again to resume.`;try{return window.confirm(o)}catch{return true}}_
     }
     .cwwrap{
       width: 100%;
+      box-sizing: border-box;
       border: 0.5px solid var(--mzcs-border);
       border-radius: 10px;
       padding: 8px 10px;
