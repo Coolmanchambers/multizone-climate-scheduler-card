@@ -11,8 +11,9 @@ import {
   stepTemp,
   tempLimits,
 } from '../src/lib/nest-schedule';
-import { detectSets, rangesToDayBlocks, replaceSetBlocks, type Week } from '../src/lib/schedule-view';
+import { rangesToDayBlocks, replaceSetBlocks, type Week } from '../src/lib/schedule-view';
 import { ALL_DAYS, buildWeeklySchedule, type ScheduleBlock } from '../src/lib/schedule-ranges';
+import { normalizeCardConfig } from '../src/types';
 
 const hc = (time: string, heat: number, cool: number, name = 'Day'): ScheduleBlock => ({
   time,
@@ -94,7 +95,7 @@ describe('add, remove, copy', () => {
     const next = replaceSetBlocks(WEEK, ['tuesday'], addBlock(DAY, 720)!.blocks);
     expect(rangesToDayBlocks(next.tuesday!).map((b) => b.time)).toEqual(['06:30', '09:00', '12:00', '19:00']);
     expect(next.monday).toEqual(WEEK.monday);
-    expect(detectSets(next).granularity).toBe('days');
+    expect(next.tuesday).not.toEqual(next.wednesday);
   });
 
   it('copies one day onto the other six as separate blocks', () => {
@@ -103,7 +104,7 @@ describe('add, remove, copy', () => {
     expect(entries.map(([d]) => d)).toEqual(ALL_DAYS.filter((d) => d !== 'friday'));
     expect(entries[0]![1][0]).not.toBe(entries[1]![1][0]);
     const all = entries.reduce((w, [d, blocks]) => replaceSetBlocks(w, [d], blocks), edited);
-    expect(detectSets(all).granularity).toBe('all');
+    for (const d of ALL_DAYS) expect(all[d]).toEqual(all.friday);
   });
 
   it('titles the page from the modes stored', () => {
@@ -113,22 +114,23 @@ describe('add, remove, copy', () => {
   });
 });
 
-describe('the default layout is unchanged', () => {
+describe('beta.8: one layout', () => {
   const card = readFileSync(new URL('../src/multizone-climate-scheduler-card.ts', import.meta.url), 'utf8');
 
-  it('still renders its own schedule drawer, and only layout: nest reaches the bubble page', () => {
-    expect(card).toContain('${this._renderSchedule(zone)} ${this._renderRuntime(zone)}');
-    expect(card).toContain('if (isNestLayout(this._config)) return this._renderNestLayout();');
-    expect(card.split('this._renderNestSchedule(').length).toBe(2);
-    expect(card).toContain('renderSchedule: (z) => this._renderNestSchedule(z),');
+  it('every config renders the round dial; a saved `layout:` is accepted and left in the config', () => {
+    expect(card).toContain('return this._renderNestLayout();');
+    expect(card).not.toMatch(/isNestLayout|_renderScheduleBody|_renderRuntime\(|_renderControls\(/);
+    for (const layout of ['nest', 'classic', 'anything']) {
+      const cfg = normalizeCardConfig({ type: 'x', layout, zones: [{ entity: 'climate.a', name: 'A' }] } as never);
+      expect((cfg as { layout?: unknown }).layout).toBe(layout);
+    }
+    expect('layout' in normalizeCardConfig({ type: 'x', zones: [{ entity: 'climate.a', name: 'A' }] })).toBe(false);
   });
 
-  it('both views write through the one fresh-base commit', () => {
-    for (const method of ['_saveSchedDrafts', '_nsFlush']) {
-      const from = card.indexOf(`private async ${method}(`) >= 0 ? card.indexOf(`private async ${method}(`) : card.indexOf(`private ${method}(`);
-      const body = card.slice(from, card.indexOf('\n  private ', from + 10));
-      expect(body, method).toContain('this._commitSchedule(');
-      expect(body, method).not.toContain('updateScheduleWeek(');
-    }
+  it('the schedule page saves through the one fresh-base commit', () => {
+    const from = card.indexOf('private _nsFlush(');
+    const body = card.slice(from, card.indexOf('\n  private ', from + 10));
+    expect(body).toContain('this._commitSchedule(');
+    expect(body).not.toContain('updateScheduleWeek(');
   });
 });

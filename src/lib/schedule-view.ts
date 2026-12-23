@@ -4,7 +4,7 @@
 
 import type { ScheduleBlock, TimeRange, DayKey } from './schedule-ranges';
 import { ALL_DAYS } from './schedule-ranges';
-import type { BlockMode, DayGranularity } from '../types';
+import type { BlockMode } from '../types';
 
 export type Week = Partial<Record<DayKey, TimeRange[]>>;
 
@@ -53,40 +53,22 @@ export function rangesToDayBlocks(ranges: TimeRange[]): ScheduleBlock[] {
   return kept.map(dataOf);
 }
 
-/** Canonical string for one day's ranges, for grouping identical days. */
-function dayKeyOf(ranges: TimeRange[]): string {
-  return JSON.stringify(
-    [...ranges]
-      .sort((a, b) => a.from.localeCompare(b.from))
-      .map((r) => [r.from, r.to, dataOf(r)]),
-  );
-}
+/**
+ * rangesToDayBlocks for an editor that keeps off periods: each gap between
+ * ranges (and an empty day) becomes a `gap` block at its start, which
+ * blocksBackToRanges writes back as no range. A week without gaps gives the
+ * same blocks as rangesToDayBlocks.
+ */
+/** HH:MM with no editor clamp: an imported boundary keeps its real minute (23:46 stays 23:46). */
+const exactTime = (min: number): string => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
 
-const WEEKDAYS: DayKey[] = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'];
-const WEEKEND: DayKey[] = ['saturday', 'sunday'];
-
-export interface DetectedSets {
-  granularity: DayGranularity;
-  /** set key → days it covers */
-  sets: Record<string, DayKey[]>;
-}
-
-export function detectSets(week: Week): DetectedSets {
-  // dayKeyOf sorts + JSON.stringifies a day - compute it once per day and
-  // reuse for the wd/we comparisons (scan S13-A4).
-  const keys = ALL_DAYS.map((d) => dayKeyOf(week[d] ?? []));
-  const keyOf = (d: DayKey): string => keys[ALL_DAYS.indexOf(d)]!;
-  const allSame = keys.every((k) => k === keys[0]);
-  if (allSame) return { granularity: 'all', sets: { all: [...ALL_DAYS] } };
-  const wdSame = WEEKDAYS.every((d) => keyOf(d) === keyOf('monday'));
-  const weSame = WEEKEND.every((d) => keyOf(d) === keyOf('saturday'));
-  if (wdSame && weSame) {
-    return { granularity: 'wdwe', sets: { wd: [...WEEKDAYS], we: [...WEEKEND] } };
-  }
-  return {
-    granularity: 'days',
-    sets: Object.fromEntries(ALL_DAYS.map((d) => [d, [d]])),
-  };
+export function rangesToDayBlocksWithGaps(ranges: TimeRange[]): ScheduleBlock[] {
+  const gaps = stripSegmentsFromRanges(ranges)
+    .filter((s) => s.block === null)
+    .map((s): ScheduleBlock => ({ time: exactTime(s.fromMin), name: '', mode: 'off', cool_temp: null, heat_temp: null, gap: true }));
+  if (gaps.length === 0) return rangesToDayBlocks(ranges);
+  // With an off period in the day, a 00:00 range is a block of its own, not the night's tail.
+  return [...ranges.map(dataOf), ...gaps].sort((a, b) => a.time.localeCompare(b.time));
 }
 
 const JS_DAY_TO_KEY: DayKey[] = [
@@ -99,24 +81,8 @@ const JS_DAY_TO_KEY: DayKey[] = [
   'saturday',
 ];
 
-export interface ResolvedBlock extends ScheduleBlock {
-  day: DayKey;
-  /** minutes from `now` until this block starts (next-block resolution only) */
-  minutesUntil?: number;
-}
-
 function hm(now: Date): string {
   return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-}
-
-export function currentBlockAt(week: Week, now: Date): ResolvedBlock | null {
-  const day = JS_DAY_TO_KEY[now.getDay()]!;
-  const ranges = week[day] ?? [];
-  const t = `${hm(now)}:00`;
-  for (const r of ranges) {
-    if (r.from <= t && t < r.to) return { ...dataOf(r), day };
-  }
-  return null;
 }
 
 /** The next block INSTANT after now (skips the overnight-tail head ranges). */
@@ -124,6 +90,12 @@ function sameBlockData(a: ScheduleBlock, b: ScheduleBlock): boolean {
   return (
     a.name === b.name && a.mode === b.mode && a.cool_temp === b.cool_temp && a.heat_temp === b.heat_temp
   );
+}
+
+export interface ResolvedBlock extends ScheduleBlock {
+  day: DayKey;
+  /** minutes from `now` until this block starts (next-block resolution only) */
+  minutesUntil?: number;
 }
 
 /**
@@ -179,37 +151,6 @@ export function nextBlockAfter(week: Week, now: Date): ResolvedBlock | null {
 }
 
 /**
- * Apply an edit to one block across every day in its set, returning the new
- * full week payload for schedule/update. Edits keyed by original block time.
- * A time patch that would collide with another block in the set is dropped
- * (a duplicate time would emit a zero-length range - QA-R A1-5).
- */
-export function editBlockInSet(
-  week: Week,
-  setDays: DayKey[],
-  originalTime: string,
-  patch: Partial<Pick<ScheduleBlock, 'time' | 'cool_temp' | 'heat_temp'>>,
-): Week {
-  const out: Week = {};
-  for (const day of ALL_DAYS) {
-    const ranges = week[day];
-    if (!ranges) continue;
-    if (!setDays.includes(day)) {
-      out[day] = ranges;
-      continue;
-    }
-    const dayBlocks = rangesToDayBlocks(ranges);
-    const safePatch =
-      patch.time && dayBlocks.some((b) => b.time === patch.time && b.time !== originalTime)
-        ? { ...patch, time: undefined }
-        : patch;
-    const blocks = dayBlocks.map((b) => (b.time === originalTime ? { ...b, ...safePatch, time: safePatch.time ?? b.time } : b));
-    out[day] = blocksBackToRanges(blocks);
-  }
-  return out;
-}
-
-/**
  * True when any day's ranges do not contiguously cover 00:00-24:00. Schedules
  * authored in HA's native grid editor may contain OFF periods; the card's
  * block model would silently convert them into active coverage on save
@@ -254,9 +195,9 @@ export function stripSegmentsFromRanges(
 export function replaceSetBlocks(week: Week, setDays: DayKey[], blocks: ScheduleBlock[]): Week {
   const out: Week = {};
   for (const day of ALL_DAYS) {
-    const ranges = week[day];
-    if (!ranges) continue;
-    out[day] = setDays.includes(day) ? blocksBackToRanges(blocks) : ranges;
+    // A targeted day is written even when the stored week left its key out (an empty day).
+    if (setDays.includes(day)) out[day] = blocksBackToRanges(blocks);
+    else if (week[day]) out[day] = week[day];
   }
   return out;
 }
@@ -269,37 +210,6 @@ export function timeToMin(time: string): number {
 export function minToTime(min: number): string {
   const v = Math.max(0, Math.min(1425, min));
   return `${String(Math.floor(v / 60)).padStart(2, '0')}:${String(v % 60).padStart(2, '0')}`;
-}
-
-export interface StripSegment {
-  block: ScheduleBlock;
-  /** minutes from midnight */
-  fromMin: number;
-  toMin: number;
-  /** true for the pre-first-block span carrying the previous night's block */
-  wrap: boolean;
-}
-
-/**
- * Strip geometry for the SE2 heat-strip view: each block runs from its start
- * to the next block's start; the span before the first block belongs to the
- * last block of the day (previous night wrapping past midnight).
- */
-export function stripSegments(blocks: ScheduleBlock[]): StripSegment[] {
-  if (blocks.length === 0) return [];
-  const sorted = [...blocks].sort((a, b) => a.time.localeCompare(b.time));
-  const out: StripSegment[] = [];
-  const first = timeToMin(sorted[0]!.time);
-  if (first > 0) out.push({ block: sorted[sorted.length - 1]!, fromMin: 0, toMin: first, wrap: true });
-  sorted.forEach((b, i) => {
-    out.push({
-      block: b,
-      fromMin: timeToMin(b.time),
-      toMin: i < sorted.length - 1 ? timeToMin(sorted[i + 1]!.time) : 1440,
-      wrap: false,
-    });
-  });
-  return out;
 }
 
 /** blocks → contiguous ranges (mirror of schedule-ranges, local to avoid cycle). */
@@ -316,14 +226,15 @@ function blocksBackToRanges(blocks: ScheduleBlock[]): TimeRange[] {
     ...(b.cool_temp != null ? { cool_temp: b.cool_temp } : {}),
     ...(b.heat_temp != null ? { heat_temp: b.heat_temp } : {}),
   });
-  if (sorted.length === 1) return [{ from: '00:00:00', to: '24:00:00', data: toData(first) }];
+  if (sorted.length === 1) return first.gap ? [] : [{ from: '00:00:00', to: '24:00:00', data: toData(first) }];
   const ranges: TimeRange[] = [];
-  if (first.time !== '00:00') {
+  if (first.time !== '00:00' && !last.gap) {
     ranges.push({ from: '00:00:00', to: `${first.time}:00`, data: toData(last) });
   }
   for (let i = 0; i < sorted.length; i++) {
     const cur = sorted[i]!;
     const next = sorted[i + 1];
+    if (cur.gap) continue;
     ranges.push({
       from: `${cur.time}:00`,
       to: next ? `${next.time}:00` : '24:00:00',
@@ -333,107 +244,3 @@ function blocksBackToRanges(blocks: ScheduleBlock[]): TimeRange[] {
   return ranges;
 }
 
-/**
- * Would saving these drafts actually change the stored week?
- *
- * Draft presence is not the same question. `_switchGranularity` populates drafts
- * on every granularity change, and those expansions are value-preserving by
- * design - splitting one schedule into weekday/weekend clones the same blocks.
- * Treating "drafts exist" as "unsaved changes" therefore told users their
- * schedule was not running when it was, purely because they had looked at a
- * different view of it (QA S1).
- *
- * Compares the week the drafts would produce against the week as stored.
- */
-export function draftsChangeWeek(
-  week: Week,
-  det: DetectedSets,
-  drafts: Map<string, ScheduleBlock[]>,
-  /** Set keys the user actually edited (as opposed to drafted by a granularity switch). */
-  edited: Iterable<string> = [],
-): boolean {
-  if (drafts.size === 0) return false;
-  const editedKeys = new Set(edited);
-  let out: Week = week;
-  const editedDays = new Set<DayKey>();
-  for (const [key, days] of Object.entries(det.sets)) {
-    const blocks = drafts.get(key);
-    if (blocks) out = replaceSetBlocks(out, days, blocks);
-    if (editedKeys.has(key)) for (const d of days) editedDays.add(d);
-  }
-  // Two normalisations, applied to BOTH sides (backlog 52, QA 2026-09-05):
-  // - ranges are compared in time order (HA's storage order is not meaningful);
-  // - for a day the user did NOT edit, adjacent ranges with identical data are
-  //   merged before comparing - HA's native editor can store a day split that
-  //   way, and a drafted-but-untouched copy must not read as "unsaved".
-  // A day the user DID edit compares range-for-range, so removing or moving
-  // a redundant split block is a real, saveable change (the QA refutation of
-  // the all-coalesced version: an edit the card displayed was not saveable).
-  for (const day of ALL_DAYS) {
-    const a = sortRanges(out[day] ?? []);
-    const b = sortRanges(week[day] ?? []);
-    const edited = editedDays.has(day);
-    if (!rangesEqual(edited ? a : coalesceRanges(a), edited ? b : coalesceRanges(b))) return true;
-  }
-  return false;
-}
-
-function sortRanges(ranges: TimeRange[]): TimeRange[] {
-  return [...ranges].sort((x, y) => x.from.localeCompare(y.from));
-}
-
-/** Merge adjacent ranges whose data is identical (see draftsChangeWeek). Expects time order. */
-export function coalesceRanges(ranges: TimeRange[]): TimeRange[] {
-  const out: TimeRange[] = [];
-  for (const r of ranges) {
-    const prev = out[out.length - 1];
-    if (prev && prev.to === r.from && sameData(prev, r)) {
-      out[out.length - 1] = { ...prev, to: r.to };
-    } else {
-      out.push(r);
-    }
-  }
-  return out;
-}
-
-function coalesceWeek(week: Week): Week {
-  const out: Week = {};
-  for (const day of ALL_DAYS) {
-    const ranges = week[day];
-    if (ranges) out[day] = coalesceRanges(ranges);
-  }
-  return out;
-}
-
-/** Structural comparison of two weeks, per day and per range. */
-export function weeksEqual(a: Week, b: Week): boolean {
-  for (const day of ALL_DAYS) {
-    if (!rangesEqual(a[day] ?? [], b[day] ?? [])) return false;
-  }
-  return true;
-}
-
-/** Structural comparison of one day's ranges, in the order given. */
-export function rangesEqual(ra: TimeRange[], rb: TimeRange[]): boolean {
-  if (ra.length !== rb.length) return false;
-  for (let i = 0; i < ra.length; i++) {
-    const x = ra[i]!;
-    const y = rb[i]!;
-    if (x.from !== y.from || x.to !== y.to) return false;
-    // Field-wise, not JSON.stringify: regenerating ranges from blocks can
-    // reorder keys or add an explicit undefined, and neither is a change the
-    // user made.
-    const dx = dataOf(x);
-    const dy = dataOf(y);
-    if (
-      dx.time !== dy.time ||
-      (dx.name ?? '') !== (dy.name ?? '') ||
-      (dx.mode ?? null) !== (dy.mode ?? null) ||
-      (dx.cool_temp ?? null) !== (dy.cool_temp ?? null) ||
-      (dx.heat_temp ?? null) !== (dy.heat_temp ?? null)
-    ) {
-      return false;
-    }
-  }
-  return true;
-}

@@ -2,14 +2,8 @@ import { describe, it, expect } from 'vitest';
 import type { TimeRange } from '../src/lib/schedule-ranges';
 import {
   rangesToDayBlocks,
-  coalesceRanges,
-  draftsChangeWeek,
-  detectSets,
-  currentBlockAt,
   nextBlockAfter,
-  editBlockInSet,
   replaceSetBlocks,
-  stripSegments,
   stripSegmentsFromRanges,
   weekHasGaps,
   timeToMin,
@@ -63,94 +57,23 @@ describe('rangesToDayBlocks (inverse conversion)', () => {
   });
 });
 
-describe('detectSets', () => {
-  it('detects wdwe on the real week', () => {
-    const d = detectSets(WEEK);
-    expect(d.granularity).toBe('wdwe');
-    expect(d.sets.wd).toHaveLength(5);
-    expect(d.sets.we).toEqual(['saturday', 'sunday']);
-  });
-  it('detects all when every day matches', () => {
-    const week: Week = Object.fromEntries(
-      Object.keys(WEEK).map((k) => [k, blocksToDayRanges(WE)]),
-    );
-    expect(detectSets(week).granularity).toBe('all');
-  });
-  it('falls back to days on divergence', () => {
-    const week: Week = { ...WEEK, wednesday: blocksToDayRanges(WE) };
-    expect(detectSets(week).granularity).toBe('days');
-  });
-});
-
-describe('current/next block resolution', () => {
-  it('Saturday 14:20 → current Wake 78, next Sleep 76 at 21:30', () => {
+describe('next block resolution', () => {
+  it('Saturday 14:20 → next Sleep 76 at 21:30', () => {
     const now = new Date('2026-08-22T14:20:00'); // a Saturday
-    const cur = currentBlockAt(WEEK, now);
-    expect(cur).toMatchObject({ name: 'Wake', cool_temp: 78, day: 'saturday' });
     const next = nextBlockAfter(WEEK, now);
     expect(next).toMatchObject({ name: 'Sleep', cool_temp: 76, time: '21:30', day: 'saturday' });
     expect(next!.minutesUntil).toBe(430);
   });
 
-  it('Friday 23:00 → current Sleep, next is Saturday Wake 07:30', () => {
+  it('Friday 23:00 → next is Saturday Wake 07:30', () => {
     const now = new Date('2026-08-21T23:00:00'); // a Friday
-    expect(currentBlockAt(WEEK, now)).toMatchObject({ name: 'Sleep', day: 'friday' });
     const next = nextBlockAfter(WEEK, now);
     expect(next).toMatchObject({ name: 'Wake', day: 'saturday', time: '07:30' });
   });
 
-  it('weekday 10:00 → current Away 80, next Pre-cool 14:00', () => {
+  it('weekday 10:00 → next Pre-cool 14:00', () => {
     const now = new Date('2026-08-19T10:00:00'); // a Wednesday
-    expect(currentBlockAt(WEEK, now)).toMatchObject({ name: 'Away', cool_temp: 80 });
     expect(nextBlockAfter(WEEK, now)).toMatchObject({ name: 'Pre-cool', cool_temp: 76 });
-  });
-});
-
-describe('editBlockInSet', () => {
-  it('edits a temp across the whole weekday set only', () => {
-    const edited = editBlockInSet(WEEK, detectSets(WEEK).sets.wd!, '14:00', { cool_temp: 75 });
-    const wedBlocks = rangesToDayBlocks(edited.wednesday!);
-    expect(wedBlocks.find((b) => b.time === '14:00')!.cool_temp).toBe(75);
-    // weekend untouched
-    expect(rangesToDayBlocks(edited.saturday!)).toEqual(WE);
-    // structure stays contiguous + valid
-    expect(edited.monday!.length).toBe(WEEK.monday!.length);
-  });
-
-  it('edits a block time and keeps ranges contiguous', () => {
-    const edited = editBlockInSet(WEEK, detectSets(WEEK).sets.wd!, '14:00', { time: '13:30' });
-    const mon = edited.monday!;
-    for (let i = 1; i < mon.length; i++) expect(mon[i]!.from).toBe(mon[i - 1]!.to);
-    expect(rangesToDayBlocks(mon).find((b) => b.name === 'Pre-cool')!.time).toBe('13:30');
-  });
-});
-
-describe('stripSegments (SE2 heat-strip geometry)', () => {
-  it('attributes the pre-first-block span to the last block (overnight wrap)', () => {
-    const segs = stripSegments(WD);
-    expect(segs[0]!.wrap).toBe(true);
-    expect(segs[0]!.block.name).toBe('Sleep');
-    expect(segs[0]!.fromMin).toBe(0);
-    expect(segs[0]!.toMin).toBe(360);
-  });
-
-  it('covers the full day contiguously', () => {
-    const segs = stripSegments(WD);
-    expect(segs[0]!.fromMin).toBe(0);
-    expect(segs[segs.length - 1]!.toMin).toBe(1440);
-    for (let i = 1; i < segs.length; i++) {
-      expect(segs[i]!.fromMin).toBe(segs[i - 1]!.toMin);
-    }
-  });
-
-  it('a single 00:00 block is one full-day segment with no wrap', () => {
-    const segs = stripSegments([cool('00:00', 'Hold', 78)]);
-    expect(segs).toHaveLength(1);
-    expect(segs[0]).toMatchObject({ fromMin: 0, toMin: 1440, wrap: false });
-  });
-
-  it('empty blocks produce no segments', () => {
-    expect(stripSegments([])).toEqual([]);
   });
 });
 
@@ -240,80 +163,5 @@ describe('gap handling (native-editor OFF periods, QA-R A1-3)', () => {
       [840, 1200, 'B'],
       [1200, 1440, null],
     ]);
-  });
-});
-
-describe('editBlockInSet time-collision guard (QA-R A1-5)', () => {
-  it('drops a time patch that collides with another block', () => {
-    const edited = editBlockInSet(WEEK, detectSets(WEEK).sets.wd!, '14:00', { time: '16:00', cool_temp: 75 });
-    const blocks = rangesToDayBlocks(edited.monday!);
-    // time kept at 14:00, temp patch still applied
-    const b = blocks.find((x) => x.name === 'Pre-cool')!;
-    expect(b.time).toBe('14:00');
-    expect(b.cool_temp).toBe(75);
-    for (const r of edited.monday!) expect(r.from).not.toBe(r.to);
-  });
-});
-
-describe('backlog 52: schedule comparison (QA 2026-09-05: edited days raw, untouched days normalised)', () => {
-  const r = (from: string, to: string, block: string, cool: number): TimeRange => ({
-    from,
-    to,
-    data: { block, mode: 'cool', cool_temp: cool },
-  });
-  // As HA's native editor can store it: Wake split at 08:00 with the same
-  // data on both sides, plus the overnight head every real week carries.
-  const stored: Week = {
-    monday: [
-      r('00:00:00', '06:00:00', 'Sleep', 72),
-      r('06:00:00', '08:00:00', 'Wake', 76),
-      r('08:00:00', '22:00:00', 'Wake', 76),
-      r('22:00:00', '24:00:00', 'Sleep', 72),
-    ],
-  };
-  const merged = [
-    { time: '06:00', name: 'Wake', mode: 'cool' as const, cool_temp: 76, heat_temp: null },
-    { time: '22:00', name: 'Sleep', mode: 'cool' as const, cool_temp: 72, heat_temp: null },
-  ];
-
-  it('coalesceRanges merges touching ranges with identical data only', () => {
-    expect(coalesceRanges([r('06:00:00', '08:00:00', 'Wake', 76), r('08:00:00', '12:00:00', 'Wake', 76)])).toEqual([
-      r('06:00:00', '12:00:00', 'Wake', 76),
-    ]);
-    expect(coalesceRanges([r('06:00:00', '08:00:00', 'Wake', 76), r('08:00:00', '12:00:00', 'Wake', 78)])).toHaveLength(2);
-    expect(coalesceRanges([r('06:00:00', '08:00:00', 'Wake', 76), r('09:00:00', '12:00:00', 'Wake', 76)])).toHaveLength(2);
-  });
-
-  it('an UNTOUCHED drafted day that only differs by the split reads as unchanged', () => {
-    const det = detectSets(stored);
-    const key = Object.keys(det.sets)[0]!;
-    // drafted by a granularity switch, not edited -> no edited keys
-    expect(draftsChangeWeek(stored, det, new Map([[key, merged]]))).toBe(false);
-  });
-
-  it('an untouched draft of a stored day held in a different ORDER reads as unchanged', () => {
-    const unsorted: Week = { monday: [stored.monday![1]!, stored.monday![2]!, stored.monday![3]!, stored.monday![0]!] };
-    const det = detectSets(unsorted);
-    const key = Object.keys(det.sets)[0]!;
-    expect(draftsChangeWeek(unsorted, det, new Map([[key, rangesToDayBlocks(unsorted.monday!)]]))).toBe(false);
-  });
-
-  it('the SAME merged draft on an EDITED day is a real change (the user removed the redundant block): saveable', () => {
-    const det = detectSets(stored);
-    const key = Object.keys(det.sets)[0]!;
-    expect(draftsChangeWeek(stored, det, new Map([[key, merged]]), [key])).toBe(true);
-    // and moving the redundant block is a change too
-    const moved = rangesToDayBlocks(stored.monday!).map((b) => (b.time === '08:00' ? { ...b, time: '10:00' } : b));
-    expect(draftsChangeWeek(stored, det, new Map([[key, moved]]), [key])).toBe(true);
-    // while an edited day whose blocks equal the stored ones is not
-    expect(draftsChangeWeek(stored, det, new Map([[key, rangesToDayBlocks(stored.monday!)]]), [key])).toBe(false);
-  });
-
-  it('a temperature edit is a change with or without the edited flag', () => {
-    const det = detectSets(stored);
-    const key = Object.keys(det.sets)[0]!;
-    const edited = merged.map((b, i) => (i === 0 ? { ...b, cool_temp: 74 } : b));
-    expect(draftsChangeWeek(stored, det, new Map([[key, edited]]))).toBe(true);
-    expect(draftsChangeWeek(stored, det, new Map([[key, edited]]), [key])).toBe(true);
   });
 });

@@ -79,8 +79,12 @@ export function addBlock(blocks: ScheduleBlock[], atMin: number): { blocks: Sche
   const t = snapTime(atMin);
   const time = minToTime(t);
   if (blocks.length === 0 || blocks.some((b) => b.time === time)) return null;
-  const before = blocks.filter((b) => timeToMin(b.time) < t);
-  const from = before[before.length - 1] ?? blocks[blocks.length - 1]!;
+  // Copy the nearest real block before it; an off period has no temperatures to copy.
+  const real = blocks.filter((b) => !b.gap);
+  if (real.length === 0) return null;
+  const before = real.filter((b) => timeToMin(b.time) < t);
+  const { gap: _gap, ...from } = before[before.length - 1] ?? real[real.length - 1]!;
+  void _gap;
   const added: ScheduleBlock = { ...from, time, name: 'New block' };
   const out = [...blocks, added].sort((a, b) => a.time.localeCompare(b.time));
   return { blocks: out, idx: out.indexOf(added) };
@@ -98,7 +102,7 @@ export function copyToOtherDays(from: DayKey, blocks: ScheduleBlock[]): Array<[D
 }
 
 export function scheduleTitle(all: ScheduleBlock[]): string {
-  const modes = new Set(all.map((b) => b.mode));
+  const modes = new Set(all.filter((b) => !b.gap).map((b) => b.mode));
   if (modes.size !== 1) return 'Schedule';
   const [m] = modes;
   return m === 'heat_cool' ? 'Heat and cool schedule' : m === 'cool' ? 'Cool schedule' : m === 'heat' ? 'Heat schedule' : 'Schedule';

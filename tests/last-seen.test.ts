@@ -1,8 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { roomReading, ROOM_STALE_MS } from '../src/ha-adapter';
 import {
-  formatAge,
-  ageVisible,
   ageing,
   lastSeenCandidateId,
   lastSeenSuggestion,
@@ -151,54 +149,6 @@ describe('configurable stale threshold (item 12)', () => {
     });
     expect(roomReading(h, TEMP, NOW, { lastSeenEntity: SEEN }).stale).toBe(false);
     expect(roomReading(h, TEMP, NOW, { lastSeenEntity: SEEN, staleMs: 3_600_000 }).stale).toBe(true);
-  });
-});
-
-describe('formatAge - compact single unit for the 300px row', () => {
-  it.each([
-    [0, 'now'],
-    [59_000, 'now'],
-    [60_000, '1m'],
-    [45 * 60_000, '45m'],
-    [59 * 60_000 + 59_000, '59m'],
-    [60 * 60_000, '1h'],
-    [5 * 3_600_000 + 30 * 60_000, '5h'],
-    [24 * 3_600_000, '1d'],
-    [3 * 24 * 3_600_000 + 3_600_000, '3d'],
-  ])('%d ms -> %s', (ms, label) => {
-    expect(formatAge(ms)).toBe(label);
-  });
-
-  it('never renders nonsense for a negative or non-finite age', () => {
-    expect(formatAge(-1)).toBe('');
-    expect(formatAge(NaN)).toBe('');
-  });
-});
-
-describe('ageVisible - the tri-state setting', () => {
-  it('no usable companion shows nothing in EVERY mode (non-negotiable 1)', () => {
-    for (const mode of ['off', 'always', 'ageing'] as const) {
-      expect(ageVisible(mode, undefined, 45 * 60_000)).toBe(false);
-    }
-  });
-
-  it('off shows nothing even with a companion', () => {
-    expect(ageVisible('off', 1000, 45 * 60_000)).toBe(false);
-  });
-
-  it('always shows any age', () => {
-    expect(ageVisible('always', 0, 45 * 60_000)).toBe(true);
-  });
-
-  it('ageing shows only past the threshold', () => {
-    expect(ageVisible('ageing', 44 * 60_000, 45 * 60_000)).toBe(false);
-    expect(ageVisible('ageing', 45 * 60_000, 45 * 60_000)).toBe(true);
-  });
-
-  it('ageing() styling flag agrees with the ageing-mode visibility cut', () => {
-    expect(ageing(undefined, 1)).toBe(false);
-    expect(ageing(44 * 60_000, 45 * 60_000)).toBe(false);
-    expect(ageing(46 * 60_000, 45 * 60_000)).toBe(true);
   });
 });
 

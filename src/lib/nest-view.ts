@@ -225,11 +225,6 @@ export function usageLabel(hours: number): string {
   return `${whole}${f === 0.25 ? '¼' : f === 0.5 ? '½' : f === 0.75 ? '¾' : ''} hr`;
 }
 
-/** Only the exact value `nest` opts in; anything else keeps the default layout. */
-export function isNestLayout(config: { layout?: unknown } | undefined): boolean {
-  return config?.layout === 'nest';
-}
-
 /** "No reading for 2 h 10 min" tail for a stale row. */
 export function quietFor(ageMs: number): string {
   const min = Math.max(0, Math.floor(ageMs / 60_000));

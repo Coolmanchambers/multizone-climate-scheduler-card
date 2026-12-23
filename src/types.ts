@@ -202,10 +202,10 @@ export interface MzcsCardConfig {
   units?: TemperatureUnits;
   zones: ZoneConfig[];
   /**
-   * `nest`: the round-dial look (opt-in). Absent or any other value = the
-   * default layout, byte-for-byte as before.
+   * Retired in 0.8.0-beta.8: the round dial is the only layout. A saved value
+   * (`nest`, `classic`, anything) is accepted, kept and ignored.
    */
-  layout?: 'nest';
+  layout?: unknown;
   seasons?: SeasonConfig[];
   season_switch?: SeasonSwitchMode;
   weather_entity?: string;

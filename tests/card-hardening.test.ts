@@ -89,15 +89,15 @@ describe('C2/C3: runtime drawer freshness and zone isolation', () => {
   });
 
   it('the daily history is keyed on the zone AND the local day, and today is re-read on open', () => {
-    const rt = bodyOf('private _renderRuntime');
+    const rt = bodyOf('private _nestHistory');
     expect(rt).toContain('this._rtLoadedFor !== runningId || this._rtLoadedDay !== dayKey');
     const od = bodyOf('private async _openDay');
     expect(od).toContain('this._rtDayCache.has(dayStart) && dayClose <= Date.now()');
   });
 
-  it('an external schedule edit re-reads the week when nothing is drafted', () => {
+  it('an external schedule edit re-reads the week when no edit is waiting to save', () => {
     const wu = bodyOf('protected willUpdate');
-    expect(wu).toContain('this._schedDrafts.size > 0) return;');
+    expect(wu).toContain('(this._nsPending?.schedId === schedId && this._nsPending.days.size > 0)) return;');
     expect(wu).toContain('prev.states[schedId] === this.hass.states[schedId]) return;');
     expect(wu).toMatch(/queueMicrotask\(\(\) => void this\._loadWeek\(zone\)\)/);
   });
@@ -109,9 +109,6 @@ describe('C4/C7: block-name bound, setConfig resets', () => {
     expect(openDay).toContain('const winStart = dayOpen;');
     expect(openDay).toMatch(/extractRunSegments\([a-zA-Z_.]+,\s*winStart,\s*dayEnd/);
     expect(openDay).toContain('start: winStart, end: dayClose');
-    const runtime = bodyOf('private _renderRuntime');
-    expect(runtime).toContain('closeOf(d) <= nowMs && d.coverage');
-    expect(runtime).not.toContain("d.day < today.getTime()");
     // 0.7.16: the card no longer re-derives the engine's rule here - both
     // "which rows are in force" and "what would it write" come from the ONE
     // shared resolver, which has behavioural tests of its own
@@ -129,12 +126,10 @@ describe('C4/C7: block-name bound, setConfig resets', () => {
     // Under room control the number the card shows - and measures the rooms
     // against - is the TARGET, never the compensated command the thermostat got
     // (tests/room-card.test.ts covers the values; wiring pinned here).
-    expect(bodyOf('protected render')).toContain('const s = this._summary(zone);');
+    expect(bodyOf('private _renderNestLayout')).toContain('summary: (z) => this._summary(z),');
     // A tap not yet reported shows only where the card writes the thermostat itself.
     expect(bodyOf('private _summary')).toContain('const s = shownSummary(climateSummary(this.hass!, zone.entity), rc);');
     expect(bodyOf('private _summary')).toContain('return rc?.enabled ? s : withPending(s, this._setPending, zone.entity, Date.now());');
-    expect(bodyOf('protected render')).toContain('this._renderRooms(zone, s.setpoint)');
-    expect(bodyOf('private _renderRooms')).toContain('deviationColor(Math.round(r.temp - setpoint), greenMax, amberMax)');
     // ...and +/- on a room-controlled zone never writes the thermostat.
     expect(bodyOf('private _nudge')).toContain("if (rc?.enabled) return rc.holds ? this._hold(");
     expect(bodyOf('private _nestNudge')).toContain("if (rc?.enabled) return rc.holds ? this._hold(");
@@ -144,35 +139,15 @@ describe('C4/C7: block-name bound, setConfig resets', () => {
     expect(editor).toContain("this._emit({ units: v === 'C' || v === 'F' ? v : undefined } as Partial<MzcsCardConfig>);");
   });
 
-  it('0.7.11 (reported on mobile): the off-peak chip sits on its own line, and the drawer badges the day actually in force', () => {
-    const sched = bodyOf('private _renderSchedule');
-    // The chips are their own row under the next-block line - the long
-    // "Off-peak · Weekend rows" chip wrapped mid-chip on a phone.
-    expect(sched).toContain('<span class="schedrow-main">');
-    expect(sched).toContain('<span class="schedrow-next">');
-    expect(sched).toContain('<span class="schedrow-chips">');
-    expect(CARD_SRC).toContain('.schedrow-chips .opchip,');
-    expect(CARD_SRC).toContain('white-space: nowrap;');
-    // The drawer's "today" badge follows the holiday source while its rows run.
-    const body = bodyOf('private _renderScheduleBody');
-    // 0.7.13 (maintainer): every zone badges the holiday while off-peak is in
-    // force, and the set badged is the one actually running.
-    expect(body).toContain("const holToday = this._schedTarget === 'rows' && !!this._offPeakState()?.active && this._viewMode(zone) === this._liveMode(zone);");
-    expect(body).toContain('holToday && this._holidayInUse(zone) ? holidayDayKey(holSrcNow, realTodayKey) : realTodayKey');
-    expect(body).toContain("const todayBadge = holToday ? 'today · holiday' : 'today';");
-    // ...and the chip names a source for every zone, Weekday rows included
-    // (0.7.13) - but 0.7.16 makes it name the rows ACTUALLY IN FORCE, so a
-    // zone whose non-default twin has no current block is not labelled with a
-    // source the engine is not reading.
-    expect(sched).toContain('offPeak.active && holSource');
-    expect(sched).toContain('`Off-peak · ${holLive || !holidayRowsInUse(holSource) ? holSource : HOLIDAY_DEFAULT}`');
-    expect(body).not.toMatch(/const isToday = days\.includes\(todayKey\)/);
+  it('the off-peak chip names the rows actually in force (0.7.13 / 0.7.16), on the dial and the schedule page', () => {
+    const chip = bodyOf('private _renderOffPeakChip');
+    expect(chip).toContain('offPeak.active && holSource');
+    expect(chip).toContain('`Off-peak · ${holLive || !holidayRowsInUse(holSource) ? holSource : HOLIDAY_DEFAULT}`');
+    expect(chip).toContain('void this._toggleOffPeakPause(offPeak.paused);');
+    expect(bodyOf('private _renderNestLayout')).toContain('offPeak: (z) => this._renderOffPeakChip(z),');
+    expect(bodyOf('private _renderNextLine')).toContain('${this._renderOffPeakChip(zone)}');
   });
 
-  it('block names are bounded to 40 characters (they live inside the composed marker)', () => {
-    expect(CARD_SRC).toContain('maxlength="40"');
-    expect(CARD_SRC).toContain('.value.slice(0, 40)');
-  });
 
   it('setConfig resets the Danger tab arming and the Objects tab key', () => {
     const sc = bodyOf('public setConfig');
@@ -182,23 +157,9 @@ describe('C4/C7: block-name bound, setConfig resets', () => {
   });
 
   it('the next-block line shows the block value itself - no off-peak preview arithmetic (0.7.12)', () => {
-    const sched = bodyOf('private _renderSchedule');
-    expect(sched).toContain('${nextTemp != null ? ` → ${nextTemp}°` : \'\'}');
+    const sched = bodyOf('private _renderNextLine');
+    expect(sched).toContain('${t != null ? ` → ${t}°` : \'\'}');
     expect(sched).not.toContain('previewOffset');
     expect(sched).not.toContain('offPeak.offset');
-  });
-});
-
-describe('backlog 52: granularity switch refuses rather than drops an edit made under the drafted grouping', () => {
-  it('_switchGranularity checks edited sets against the STORED detection and refuses with a notice', () => {
-    const src = readFileSync(resolve(__dirname, '../src/multizone-climate-scheduler-card.ts'), 'utf8');
-    const body = src.slice(src.indexOf('private _switchGranularity('), src.indexOf('private async _saveSchedDrafts('));
-    expect(body).toContain('this._activeDet(week).granularity !== storedDet.granularity && this._schedEdited.size > 0');
-    expect(body).toContain('Save or discard your edits before switching how days are grouped.');
-    // the refusal returns BEFORE the transition is computed
-    expect(body.indexOf('Save or discard your edits')).toBeLessThan(body.indexOf('transitionSets('));
-    // ...and only for a REAL change: a no-op edit must not dead-end the drawer (QA 2026-09-05)
-    expect(body).toContain('const dirty = draftsChangeWeek(week, this._activeDet(week), this._schedDrafts, this._schedEdited);');
-    expect(body.indexOf('const dirty = draftsChangeWeek(')).toBeLessThan(body.indexOf('Save or discard your edits'));
   });
 });

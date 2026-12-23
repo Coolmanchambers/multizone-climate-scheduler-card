@@ -45,8 +45,6 @@ const config: MzcsCardConfig = {
   features: { off_peak_entity: 'binary_sensor.off_peak_today', steering: true },
 };
 
-// `#layout=nest` opens the round-dial layout (opt-in; the default stays as is).
-if (new URLSearchParams(location.hash.slice(1)).get('layout') === 'nest') config.layout = 'nest';
 
 const hass = new MockHass();
 // Item 36 companions, seeded relative to the real clock so the harness shows

@@ -4,9 +4,7 @@ import { CARD_TYPE, CARD_NAME, CARD_VERSION, EDITOR_TYPE } from './const';
 import { buildDiagnostics } from './lib/diagnostics';
 import type { MzcsCardConfig, ZoneConfig } from './types';
 import { resolveEcoPreset, resolveOffPeak, normalizeRoomSensors, normalizeCardConfig, resolveDisplay, resolveUnits, hassIsMetric } from './types';
-import { formatAge, ageVisible, ageing } from './lib/last-seen';
 import { renderNest, nestStyles, type NestState } from './nest-layout';
-import { isNestLayout } from './lib/nest-view';
 import { renderNestSchedule, nestScheduleStyles, NEW_NEST_SCHED, type NestSchedState } from './nest-schedule';
 import { copyToOtherDays, scheduleTitle, tempLimits } from './lib/nest-schedule';
 import type { HassLike } from './ha-types';
@@ -14,18 +12,12 @@ import { execContextFor } from './provision-exec';
 import { planIdShape } from './lib/provisioning';
 import {
   climateSummary,
-  fanTimerActive,
   setTemperature,
   entityExists,
-  hvacModes,
-  ecoSupported,
   ecoActive,
   numberHelperValue,
   roomReading,
   reportReference,
-  setHvacMode,
-  setEco,
-  startFanTimer,
   clampSetpoint,
   fetchScheduleConfig,
   updateScheduleWeek,
@@ -166,30 +158,14 @@ const MANAGE_TUNABLES: Array<{ cls: GlobalClass; label: string }> = [
   { cls: 'steer_max_offset', label: 'Room control · largest correction (°)' },
 ];
 import {
-  detectSets,
-  currentBlockAt,
-  draftsChangeWeek,
-  rangesToDayBlocks,
+  rangesToDayBlocksWithGaps,
   nextBlockAfter,
   replaceSetBlocks,
-  stripSegments,
-  stripSegmentsFromRanges,
   weekHasGaps,
-  timeToMin,
-  minToTime,
   type Week,
-  type DetectedSets,
 } from './lib/schedule-view';
-import { transitionSets, daysForSet, ALL_DAYS } from './lib/schedule-ranges';
+import { ALL_DAYS } from './lib/schedule-ranges';
 import type { DayKey, TimeRange, ScheduleBlock } from './lib/schedule-ranges';
-import type { DayGranularity } from './types';
-
-/** SE2 strip color: cool blue → warm amber in RGB (no green detour). */
-function tempColor(t: number, lo: number, hi: number): string {
-  const k = hi > lo ? Math.max(0, Math.min(1, (t - lo) / (hi - lo))) : 0.5;
-  const a = [41, 121, 230], b = [226, 122, 49];
-  return `rgb(${a.map((v, i) => Math.round(v + (b[i]! - v) * k)).join(',')})`;
-}
 
 function fmtTime(t: string): string {
   const [hRaw, m] = t.split(':');
@@ -199,11 +175,6 @@ function fmtTime(t: string): string {
   return `${h}:${m} ${ap}`;
 }
 
-const SET_LABELS: Record<string, string> = {
-  all: 'Every day',
-  wd: 'Weekdays',
-  we: 'Weekend',
-};
 import {
   slugify,
   zoneEntityId,
@@ -221,13 +192,11 @@ import {
   HOLIDAY_CUSTOM,
   HOLIDAY_DEFAULT,
   holidayRowsInUse,
-  holidayDayKey,
   scheduleInForce,
   type ScheduleInForce,
 } from './lib/holiday';
 import { DEFAULT_TREND_MINUTES, resolveTrendMinutes, runningOverrides } from './lib/provisioning';
 import { syncHolidaySchedules, describeHolidaySync } from './holiday-sync';
-import { deviationColor, formatDelta, formatRoomTemp, sanitizeThresholds } from './lib/deviation';
 import {
   buildDesired,
   plan,
@@ -293,20 +262,12 @@ export class MzcsCard extends LitElement {
   @state() private _config?: MzcsCardConfig;
   @state() private _zoneIndex = 0;
   @state() private _nest: NestState = { view: 'home', sel: '', sheet: '', page: '', fanDur: 15 };
-  @state() private _ctrlOpen = false;
   @state() private _setupOpen = false;
-  @state() private _schedOpen = false;
   @state() private _schedWeek?: Week;
   private _schedName = '';
   @state() private _schedError?: string;
   @state() private _schedBusy = false;
-  @state() private _schedSel?: { setKey: string; idx: number };
-  @state() private _schedDrafts = new Map<string, ScheduleBlock[]>();
-  /** Set keys the user genuinely edited (not merely produced by a clone). */
-  private _schedEdited = new Set<string>();
   @state() private _schedNotice?: string;
-  /** pending day-granularity change (draft; applied on Save) */
-  @state() private _schedGran?: DayGranularity;
   /** Item 63: which schedule the drawer edits - the mode's own rows, or (Custom
    * source only) its holiday rows. */
   @state() private _schedTarget: 'rows' | 'holiday' = 'rows';
@@ -316,7 +277,6 @@ export class MzcsCard extends LitElement {
   @state() private _holidayWeek?: Week;
   /** Item 63: result line of the last holiday-schedule sync (Zones tab). */
   @state() private _holidayNotice?: string;
-  @state() private _rtOpen = false;
   /** Runtime drawer range (backlog 42b): 10 days from the recorder, 30 from long-term statistics. */
   @state() private _rtRange: 10 | 30 = 10;
   @state() private _rt30?: LtsResult;
@@ -941,9 +901,7 @@ export class MzcsCard extends LitElement {
         ${tab === 'zones'
           ? html`
               ${this._renderZonesTab()}
-              ${this._config && isNestLayout(this._config)
-                ? html`<p class="setline">Airwave: managed on the thermostat</p>`
-                : nothing}
+              <p class="setline">Airwave: managed on the thermostat</p>
               ${row('appearance', 'Appearance', 'Theme presets and colours')}
               ${row('advanced', 'Advanced', 'Limits, setup and health, configuration, remove')}
             `
@@ -1862,7 +1820,7 @@ export class MzcsCard extends LitElement {
     if (!changed.has('hass') || !this.hass) return;
     const prev = changed.get('hass') as HassLike | undefined;
     const schedId = this._schedLoadedFor;
-    if (!prev || !schedId || this._schedBusy || this._schedDrafts.size > 0) return;
+    if (!prev || !schedId || this._schedBusy || (this._nsPending?.schedId === schedId && this._nsPending.days.size > 0)) return;
     if (prev.states[schedId] === this.hass.states[schedId]) return;
     const zone = this._zone();
     if (zone && this._scheduleEntityId(zone) === schedId) queueMicrotask(() => void this._loadWeek(zone));
@@ -1896,106 +1854,8 @@ export class MzcsCard extends LitElement {
     if (this._setupOpen) {
       return html`<ha-card><div class="wrap">${this._renderSetup()}</div></ha-card>`;
     }
-    if (isNestLayout(this._config)) return this._renderNestLayout();
-    // Under room control the number shown is the target, not what the thermostat was told.
-    const s = this._summary(zone);
-    const fanOn = fanTimerActive(
-      this.hass,
-      zoneEntityId('fan_timer', this._prefix, slugify(zone.name)),
-    );
-    const cooling = s.action === 'cooling';
-    const heating = s.action === 'heating';
-    // heat_cool thermostats carry target_temp_low/high instead of a single
-    // temperature - never render "Cooling to null" (QA-R C2-7).
-    const range =
-      s.targetLow != null && s.targetHigh != null ? `${s.targetLow}–${s.targetHigh}` : null;
-    const target = s.setpoint ?? range ?? '–';
-    const statusHead = !s.available
-      ? 'Unavailable'
-      : cooling
-        ? `Cooling to ${target}`
-        : heating
-          ? `Heating to ${target}`
-          : s.mode === 'off'
-            ? 'Off'
-            : `Idle · set ${target}`;
-
-    return html`
-      <ha-card>
-        <div class="wrap">
-          <div class="tabs" role="tablist">
-            ${this._config.zones.map(
-              (z, i) => html`
-                <button
-                  role="tab"
-                  aria-selected=${i === this._zoneIndex}
-                  class=${i === this._zoneIndex ? 'tab on' : 'tab'}
-                  @click=${() => {
-                    if (this._zoneIndex === i) return;
-                    this._zoneIndex = i;
-                    // Day-detail caches are zone-specific - never serve
-                    // another zone's day details (QA-R C2-6). The daily pills
-                    // re-key on the running sensor id in _renderRuntime.
-                    this._rtDayCache.clear();
-                    this._rtDaysOpen = new Set();
-                    this._rtDayErr = new Map();
-                    this._rtDayLoading = new Set();
-                  }}
-                >
-                  ${z.name}
-                </button>
-              `,
-            )}
-            <button
-              class="tab gear"
-              aria-label="Setup"
-              @click=${() => this._openSetup()}
-            >
-              ⚙
-            </button>
-          </div>
-
-          <div class="hero">
-            <span
-              class="dot ${cooling ? 'cool' : heating ? 'heat' : ''}"
-              aria-hidden="true"
-            ></span>
-            <div class="mid">
-              <p class="name">${zone.name}</p>
-              <p class="status">
-                ${statusHead}${s.inside != null ? ` · inside ${s.inside}°` : ''}${s.humidity !=
-                null
-                  ? ` · ${s.humidity}% RH`
-                  : ''}${fanOn ? html`<span class="fan"> · fan on</span>` : ''}
-              </p>
-            </div>
-            <button
-              class="nudge"
-              aria-label="Lower setpoint"
-              .disabled=${s.setpoint == null}
-              @click=${() => this._nudge(-1)}
-            >
-              −
-            </button>
-            <span class="set"
-              >${s.setpoint ??
-              (range ? `${s.targetLow} · ${s.targetHigh}` : '–')}</span
-            >
-            <button
-              class="nudge"
-              aria-label="Raise setpoint"
-              .disabled=${s.setpoint == null}
-              @click=${() => this._nudge(1)}
-            >
-              +
-            </button>
-          </div>
-
-          ${this._renderControls(zone.entity)} ${this._renderRooms(zone, s.setpoint)}
-          ${this._renderSchedule(zone)} ${this._renderRuntime(zone)}
-        </div>
-      </ha-card>
-    `;
+    // One layout since 0.8.0-beta.8: any `layout:` value in a saved config is accepted and ignored.
+    return this._renderNestLayout();
   }
 
   /** `layout: nest`: gather what the renderer needs; it draws, this reads and writes. */
@@ -2028,6 +1888,7 @@ export class MzcsCard extends LitElement {
       summary: (z) => this._summary(z),
       canPick,
       ...(rc ? { pick: (key: string) => this._pickRoom(rc, key === '' ? THERMOSTAT : rc.labels.get(key)!) } : {}),
+      offPeak: (z) => this._renderOffPeakChip(z),
       roomNotes: rc
         ? roomNotes(rc)
         : [cfg.features?.steering === true ? 'Run Apply in setup to choose rooms here.' : 'Choose in Google Home'],
@@ -2069,6 +1930,8 @@ export class MzcsCard extends LitElement {
       renderSchedule: (z) => this._renderNestSchedule(z),
       hasHistory: (z) => entityExists(hass, zoneEntityId('runtime_today', this._prefix, slugify(z.name))),
       history: (z) => this._nestHistory(z),
+      historyHead: (z) => this._renderHistoryHead(z),
+      history30: (z) => (this._rtRange === 30 ? this._render30(z, new Date().setHours(0, 0, 0, 0)) : null),
       isDayOpen: (d) => this._rtDaysOpen.has(d),
       toggleDay: (z, d) => void this._openDay(z, d),
       renderDayDetail: (d) => this._renderDayDetail(d),
@@ -2110,7 +1973,7 @@ export class MzcsCard extends LitElement {
    * "now" dot; with the thermostat off (or in a mode with no schedule) the
    * line under the tabs says nothing is followed.
    */
-  private _renderModeTabs(zone: ZoneConfig, guardDrafts = true) {
+  private _renderModeTabs(zone: ZoneConfig) {
     const modes = zoneModes(zone);
     if (!zone.name || modes.length === 0) return nothing;
     const slug = slugify(zone.name);
@@ -2124,12 +1987,7 @@ export class MzcsCard extends LitElement {
       class=${view === m ? 'on' : ''}
       @click=${() => {
         if (view === m) return;
-        const week = this._schedWeek;
-        if (guardDrafts && week && draftsChangeWeek(week, this._activeDet(week), this._schedDrafts, this._schedEdited)) {
-          this._schedNotice = 'Save or discard your edits before switching mode.';
-          return;
-        }
-        this._nsClose();
+        this._nsClose(); // a waiting edit is saved first, on the rows it was made on
         this._modeTab = new Map(this._modeTab).set(slug, m);
       }}
     >${MODE_LABELS[m]}${live === m ? html`<span class="nowdot" title="The thermostat is in this mode: these rows run now"></span>` : nothing}</button>`;
@@ -2171,12 +2029,11 @@ export class MzcsCard extends LitElement {
     }
     const week = this._schedWeek;
     if (!week) return html`<p class="n-note">${this._schedError ?? 'Loading…'}</p>`;
-    // Off periods from HA's own editor: the existing read-only view, so they survive.
-    if (weekHasGaps(week)) return html`<div class="n-pad">${this._renderScheduleBody(zone)}</div>`;
 
+    // Off periods (from Home Assistant's own editor) show as Off bubbles and are saved back as off.
     const day = (d: DayKey): ScheduleBlock[] =>
       (this._nsPending?.schedId === schedId ? this._nsPending.days.get(d) : undefined) ??
-      rangesToDayBlocks((this._schedWeek?.[d] ?? []) as TimeRange[]);
+      rangesToDayBlocksWithGaps((this._schedWeek?.[d] ?? []) as TimeRange[]);
     const holiday = this._holidayEditable(zone);
     const source = this._holidaySource(zone);
     const target = (t: 'rows' | 'holiday', text: string) => html`<button
@@ -2190,9 +2047,12 @@ export class MzcsCard extends LitElement {
       <p class="n-stitle">
         ${scheduleTitle(ALL_DAYS.flatMap(day))}${holiday && this._schedTarget === 'holiday' ? ' · holiday rows' : ''}
       </p>
+      ${this._renderNextLine(zone)}
+      ${weekHasGaps(week) ? html`<p class="n-swarn">Off: no schedule in force (set in Home Assistant's own editor), so the card writes nothing then. Off periods stay off when you edit a day.</p>` : nothing}
       ${holiday ? html`<div class="n-starget">${target('rows', 'Schedule rows')}${target('holiday', 'Off-peak holiday rows')}</div>` : nothing}
       ${source && (holiday || this._offPeakState()?.active) ? html`<p class="n-swarn">${this._holidayExplain(zone, source)}</p>` : nothing}
       ${this._schedError ? html`<p class="n-swarn err">Not saved: ${this._schedError}</p>` : nothing}
+      ${this._schedNotice ? html`<p class="n-swarn">${this._schedNotice}</p>` : nothing}
       ${renderNestSchedule({
         day,
         today: ALL_DAYS[(new Date().getDay() + 6) % 7]!,
@@ -2208,6 +2068,65 @@ export class MzcsCard extends LitElement {
         },
       })}
     </div>`;
+  }
+
+  /**
+   * The schedule page's status: the next block of the rows on screen, the
+   * off-peak chip, and Apply now (re-assert the block in force at once).
+   */
+  private _renderNextLine(zone: ZoneConfig) {
+    const viewMode = this._viewMode(zone);
+    const viewIsLive = !!viewMode && viewMode === this._liveMode(zone);
+    const editingHoliday = this._schedTarget === 'holiday' && this._holidayEditable(zone);
+    // On a holiday with holiday rows in force, the next block comes from the holiday week (item 63).
+    const week = !editingHoliday && viewIsLive && this._holidayInUse(zone) ? this._holidayWeek : this._schedWeek;
+    const next = week ? nextBlockAfter(week, new Date()) : null;
+    const t = next ? (next.cool_temp ?? next.heat_temp) : null;
+    return html`<div class="n-next">
+      <span>${next ? `Next · ${fmtTime(next.time)} ${next.name}${t != null ? ` → ${t}°` : ''}` : 'No next block'}${viewMode && !viewIsLive ? ' (not running)' : ''}</span>
+      ${this._renderOffPeakChip(zone)}
+      <button class="n-apply" .disabled=${this._schedBusy} @click=${() => this._applyNow(zone)}>Apply now</button>
+    </div>`;
+  }
+
+  /** Apply now: forget the block marker so the zone's writer applies the block in force at once. */
+  private _applyNow(zone: ZoneConfig): void {
+    if (!this.hass) return;
+    const marker = zoneEntityId('applied_block_marker', this._prefix, slugify(zone.name));
+    // Under room control the room automation is the zone's only writer, not the engine.
+    const writer = this._roomControl(zone)?.enabled
+      ? automationEntityId(this._prefix, 'room_control', zone.name)
+      : automationEntityId(this._prefix, 'engine');
+    void applyScheduleNow(this.hass, marker, writer);
+  }
+
+  /** Off-peak day: what the zone follows today, and a tap to treat today as a normal day (or undo). */
+  private _renderOffPeakChip(zone: ZoneConfig) {
+    const offPeak = this._offPeakState();
+    if (!offPeak?.on) return nothing;
+    const holLive = this._holidayInUse(zone);
+    const holSource = this._holidaySource(zone);
+    const weekday = new Date().toLocaleDateString(undefined, { weekday: 'long' });
+    const title = offPeak.paused
+      ? 'Off-peak is paused for today - tap to resume'
+      : holLive
+        ? `Off-peak day: following ${MzcsCard._describeSource(holSource ?? '')} - tap to run today as a normal day`
+        : holidayRowsInUse(holSource)
+          ? `Off-peak day: this zone is set to ${holSource}, but those holiday rows have no block right now, so it runs its normal ${weekday} rows - tap to treat today as a normal day for every zone`
+          : `Off-peak day: this zone is on ${holSource ?? HOLIDAY_DEFAULT}, so it runs its normal ${weekday} rows - tap to treat today as a normal day for every zone`;
+    return html`<button
+      class="n-opchip ${offPeak.paused ? 'paused' : ''}"
+      title=${title}
+      aria-label=${title}
+      @click=${(e: Event) => {
+        e.stopPropagation();
+        void this._toggleOffPeakPause(offPeak.paused);
+      }}
+    >${offPeak.paused
+      ? 'Off-peak paused · undo'
+      : offPeak.active && holSource
+        ? `Off-peak · ${holLive || !holidayRowsInUse(holSource) ? holSource : HOLIDAY_DEFAULT}`
+        : 'Off-peak'}</button>`;
   }
 
   /** Keep a day's edit on screen and save it after a pause, or at once. */
@@ -2281,6 +2200,43 @@ export class MzcsCard extends LitElement {
     return d.ok ? { rows: d.rows } : { rows: [], error: d.error };
   }
 
+  /**
+   * Energy History header: today's runtime against what the learned model
+   * expects (the anomaly verdict), why the running sensor reads "on", and the
+   * 10-day / 30-day switch. The 30-day view reads long-term statistics.
+   */
+  private _renderHistoryHead(zone: ZoneConfig) {
+    const hass = this.hass!;
+    const slug = slugify(zone.name);
+    const todayHours = Number(hass.states[zoneEntityId('runtime_today', this._prefix, slug)]?.state);
+    const rows = this._rtDays?.ok ? this._rtDays.rows : [];
+    const nowMs = Date.now();
+    const midnight = new Date();
+    midnight.setHours(0, 0, 0, 0);
+    const running = rows.find((d) => (d.end ?? midnight.getTime() + 86_400_000) > nowMs);
+    const todayStart = running?.start ?? midnight.getTime();
+    const model = parseRuntimeModel(hass.states[zoneEntityId('runtime_model', this._prefix, slug)]?.state);
+    const outdoorState = hass.states[globalEntityId('outdoor_daily_mean', this._prefix)]?.state;
+    const verdict = computeVerdict(
+      todayHours,
+      Number(hass.states[zoneEntityId('runtime_expected', this._prefix, slug)]?.state),
+      numberHelperValue(hass, globalEntityId('runtime_alert_margin', this._prefix)) ?? 20,
+      (nowMs - todayStart) / 3600_000,
+      { samples: model.n, scale: model.sc },
+      outdoorState != null && Number.isFinite(Number(outdoorState)),
+    );
+    const explain = this._runningExplain(zone);
+    const range = (n: 10 | 30) => html`<button class=${this._rtRange === n ? 'on' : ''} aria-pressed=${this._rtRange === n ? 'true' : 'false'} @click=${() => (this._rtRange = n)}>${n} days</button>`;
+    return html`<div class="n-hhead">
+      <span>Today <b>${Number.isFinite(todayHours) ? formatHoursQuarter(todayHours) : '–'}</b>${verdict.label
+        ? html` <span class="verdict ${verdict.status}">· ${verdict.label}</span>`
+        : nothing}${explain?.reason ? html` <span class="runchip" title=${explain.title}>· ${explain.label}</span>` : nothing}${explain?.stale
+        ? html` <span class="runchip stale" title="The power sensor has not reported for longer than the trend window while the unit is on - the running sensor is relying on the temperature branch">· power feed stale ${explain.stale}</span>`
+        : nothing}</span>
+      <span class="n-range">${range(10)}${range(30)}</span>
+    </div>`;
+  }
+
   /** Dial chevrons: one target in single modes, the picked one in Heat-Cool. */
   private _nestNudge(delta: number): void {
     const zone = this._zone();
@@ -2295,162 +2251,6 @@ export class MzcsCard extends LitElement {
     if (rc?.enabled) return rc.holds ? this._hold(rc, sel === 'low' ? 'h' : 'c', sel === 'low' ? low : high) : undefined;
     if (high - low < roomLimits(this._units()).gap) return;
     this._queueSet(zone.entity, s.mode, { setpoint: null, targetLow: low, targetHigh: high });
-  }
-
-  private _renderRuntime(zone: ZoneConfig) {
-    if (!this.hass) return nothing;
-    const hass = this.hass;
-    const slug = slugify(zone.name);
-    const todayId = zoneEntityId('runtime_today', this._prefix, slug);
-    if (!entityExists(hass, todayId)) return nothing;
-    const todayHours = Number(hass.states[todayId]?.state);
-    const todayLabel = Number.isFinite(todayHours) ? formatHoursQuarter(todayHours) : '–';
-    // Past days come from the RUNNING sensor's raw history, not from
-    // long-term statistics of the runtime sensor: history_stats entries carry
-    // no state_class, so those statistics never exist, on any install - the
-    // 0.7.2 bug. Ten days matches HA's default recorder retention.
-    const runningId = zoneEntityId('running_sensor', this._prefix, slug);
-    // Keyed on the zone AND the local day (0.7.7 review C3): a wall tablet
-    // never switches zone or reloads, so the row fetched as "today" froze at
-    // its fetch-time total and became a wrong past day at midnight, and the
-    // days since never appeared.
-    const localDay = new Date();
-    localDay.setHours(0, 0, 0, 0);
-    const dayKey = localDay.getTime();
-    if (this._rtLoadedFor !== runningId || this._rtLoadedDay !== dayKey) {
-      // The previous day's drill-in was captured mid-day; drop it so a tap
-      // re-reads the completed day.
-      if (this._rtLoadedDay !== undefined && this._rtLoadedDay !== dayKey) this._rtDayCache.delete(this._rtLoadedDay);
-      this._rtLoadedFor = runningId;
-      this._rtLoadedDay = dayKey;
-      this._rtDays = undefined;
-      queueMicrotask(() =>
-        void fetchDailyRuntimeFromHistory(hass, runningId, 10).then((d) => {
-          // The user may have switched zone while this was in flight; without
-          // this guard the old zone's result lands on the new zone's panel.
-          if (this._rtLoadedFor === runningId) this._rtDays = d;
-        }),
-      );
-    }
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const rows = this._rtDays?.ok ? this._rtDays.rows : [];
-    // Days with NO recorded history are omitted, not drawn as zero-runtime
-    // days - an empty bar would assert a fact nobody has (the item-27 class).
-    // QA reviewer C (M1, second half): a day is PAST when the server day it
-    // covers has closed, never by comparing its label to the browser's date -
-    // the two calendars can disagree for a cross-zone viewer. Rows without
-    // bounds (legacy cut) close at the next local midnight, as before.
-    const closeOf = (d: { day: number; end?: number }): number => {
-      if (d.end !== undefined) return d.end;
-      const n = new Date(d.day);
-      n.setDate(n.getDate() + 1);
-      return n.getTime();
-    };
-    const nowMs = Date.now();
-    const days = rows
-      .filter((d) => closeOf(d) <= nowMs && d.coverage !== 'none')
-      .sort((a, b) => b.day - a.day);
-    const purgedDays = rows.filter((d) => closeOf(d) <= nowMs && d.coverage === 'none').length;
-    const running = rows.find((d) => closeOf(d) > nowMs);
-    const todayStart = running?.start ?? today.getTime();
-    const expected = Number(
-      hass.states[zoneEntityId('runtime_expected', this._prefix, slug)]?.state,
-    );
-    const margin =
-      numberHelperValue(hass, globalEntityId('runtime_alert_margin', this._prefix)) ?? 20;
-    const hoursElapsed = (Date.now() - todayStart) / 3600_000;
-    // Engine v2: the zone's learned band comes from its model blob.
-    const model = parseRuntimeModel(
-      hass.states[zoneEntityId('runtime_model', this._prefix, slug)]?.state,
-    );
-    // "no weather entity" also covers an outdoor pair whose mean has gone
-    // unknown (weather entity removed later): the sensors are never deleted.
-    const outdoorState = hass.states[globalEntityId('outdoor_daily_mean', this._prefix)]?.state;
-    const hasOutdoor = outdoorState != null && Number.isFinite(Number(outdoorState));
-    const verdict = computeVerdict(
-      todayHours,
-      expected,
-      margin,
-      hoursElapsed,
-      { samples: model.n, scale: model.sc },
-      hasOutdoor,
-    );
-    // Item 66: the running sensor explains itself on power zones - which
-    // branch holds it on, and a stale-feed chip when the power entity has
-    // not reported for longer than the trend window while the unit is on.
-    const explain = this._runningExplain(zone);
-    return html`
-      <button class="schedrow" @click=${() => (this._rtOpen = !this._rtOpen)}>
-        <span
-          >Runtime · Today <b class="rt-b">${todayLabel}</b>${verdict.label
-            ? html` <span class="verdict ${verdict.status}">· ${verdict.label}</span>`
-            : nothing}${explain?.reason
-            ? html` <span class="runchip" title=${explain.title}>· ${explain.label}</span>`
-            : nothing}${explain?.stale
-            ? html` <span class="runchip stale" title="The power sensor has not reported for longer than the trend window while the unit is on - the running sensor is relying on the temperature branch">· power feed stale ${explain.stale}</span>`
-            : nothing}</span
-        >
-        <span aria-hidden="true">${this._rtOpen ? '▴' : '▾'}</span>
-      </button>
-      ${this._rtOpen
-        ? html`
-            <div class="schedbody">
-              <div class="chips" style="margin-bottom:6px;">
-                <button class=${this._rtRange === 10 ? 'chip mode-on' : 'chip'} @click=${() => (this._rtRange = 10)}>
-                  10 days
-                </button>
-                <button class=${this._rtRange === 30 ? 'chip mode-on' : 'chip'} @click=${() => (this._rtRange = 30)}>
-                  30 days
-                </button>
-              </div>
-              ${this._rtRange === 30
-                ? this._render30(zone, dayKey)
-                : html`
-              ${this._renderPill(zone, 'Today', Number.isFinite(todayHours) ? todayHours : 0, todayStart, true)}
-              ${days.map((d) =>
-                this._renderPill(
-                  zone,
-                  new Date(d.day).toLocaleDateString(undefined, {
-                    weekday: 'short',
-                    day: 'numeric',
-                  }),
-                  d.hours,
-                  d.day,
-                  false,
-                  d.coverage === 'partial',
-                ),
-              )}
-              ${this._rtDays && !this._rtDays.ok
-                ? html`<p class="rt-fail">
-                    Could not read history from Home Assistant, so this is not "no
-                    runtime yet" - it is unknown. ${this._rtDays.error}
-                  </p>`
-                : this._rtDays && days.length === 0
-                  ? html`<p class="muted" style="font-size:11px;margin:6px 0;">
-                      No recorded history for this zone yet - past days appear as the
-                      recorder collects them.
-                    </p>`
-                  : nothing}
-              ${purgedDays > 0 && days.length > 0
-                ? html`<p class="muted" style="font-size:10px;margin:6px 0 0;">
-                    Recorded history covers the last ${days.length + 1} days - older days
-                    are gone once the recorder purges them.
-                  </p>`
-                : days.some((d) => d.coverage === 'partial')
-                  ? html`<p class="muted" style="font-size:10px;margin:6px 0 0;">
-                      The oldest day shows ≥ because the recorder has already trimmed
-                      its start.
-                    </p>`
-                  : nothing}
-              <p class="muted" style="font-size:10px;margin:6px 0 0;">
-                Tap a day for its run segments and setpoint changes.
-              </p>
-                  `}
-            </div>
-          `
-        : nothing}
-    `;
   }
 
   /**
@@ -2647,37 +2447,6 @@ export class MzcsCard extends LitElement {
     }
   }
 
-  private _renderPill(
-    zone: ZoneConfig,
-    label: string,
-    hours: number,
-    dayStart: number,
-    isToday: boolean,
-    partial = false,
-  ) {
-    const pct = Math.min(100, Math.max(0, (hours / 24) * 100));
-    const open = this._rtDaysOpen.has(dayStart);
-    return html`
-      <button
-        class="pillrow"
-        title=${partial
-          ? 'The recorder has trimmed the start of this day; its total is at least this much.'
-          : nothing}
-        @click=${() => void this._openDay(zone, dayStart)}
-      >
-        <span class="pill-label">${label}</span>
-        <span class="pill-track">
-          <span
-            class="pill-fill ${isToday || open ? 'today-fill' : ''}"
-            style="width: ${pct.toFixed(1)}%"
-          ></span>
-        </span>
-        <span class="pill-hours">${partial ? '≥ ' : ''}${formatHoursQuarter(hours)}</span>
-      </button>
-      ${open ? this._renderDayDetail(dayStart) : nothing}
-    `;
-  }
-
   private _renderDayDetail(dayStart: number) {
     if (this._rtDayLoading.has(dayStart))
       return html`<p class="muted" style="font-size:11px;">Loading day…</p>`;
@@ -2730,7 +2499,7 @@ export class MzcsCard extends LitElement {
     // Unsaved edits pin the tab they were made on: a live mode change must
     // not swap the schedule out from under them.
     const loaded = this._schedLoadedFor;
-    if (loaded && zone.name && (this._schedDrafts.size > 0 || this._schedEdited.size > 0 || (this._nsPending?.schedId === loaded && this._nsPending.days.size > 0))) {
+    if (loaded && zone.name && (this._nsPending?.schedId === loaded && this._nsPending.days.size > 0)) {
       const slug = slugify(zone.name);
       const held = modes.find((m) => loaded === zoneScheduleId(this._prefix, slug, m) || loaded === zoneHolidayScheduleId(this._prefix, slug, m));
       if (held) return held;
@@ -2864,126 +2633,9 @@ export class MzcsCard extends LitElement {
     }
   }
 
-  /** Blocks for a set: unsaved draft when one exists, else the saved week. */
-  private _setBlocks(week: Week, setKey: string, days: DayKey[]): ScheduleBlock[] {
-    return (
-      this._schedDrafts.get(setKey) ??
-      rangesToDayBlocks((week[days[0]!] ?? []) as TimeRange[])
-    );
-  }
-
-  /** Mutate a set's draft (cloning from the saved week on first touch). */
-  private _mutateDraft(setKey: string, days: DayKey[], fn: (blocks: ScheduleBlock[]) => void): void {
-    if (!this._schedWeek) return;
-    const draft =
-      this._schedDrafts.get(setKey) ??
-      rangesToDayBlocks((this._schedWeek[days[0]!] ?? []) as TimeRange[]).map((b) => ({ ...b }));
-    fn(draft);
-    const m = new Map(this._schedDrafts);
-    m.set(setKey, draft);
-    this._schedDrafts = m;
-    this._schedEdited.add(setKey);
-    this._schedNotice = undefined;
-  }
-
   private _clearSchedEdit(): void {
-    this._schedDrafts = new Map();
-    this._schedEdited = new Set();
-    this._schedSel = undefined;
-    this._schedGran = undefined;
     // A refusal notice refers to edits that no longer exist (QA 2026-09-05).
     this._schedNotice = undefined;
-  }
-
-  /** Set structure honoring a pending granularity change (CONTRACT §2 / G2). */
-  private _activeDet(week: Week): DetectedSets {
-    if (!this._schedGran) return detectSets(week);
-    const g = this._schedGran;
-    const keys = g === 'all' ? ['all'] : g === 'wdwe' ? ['wd', 'we'] : [...ALL_DAYS];
-    return { granularity: g, sets: Object.fromEntries(keys.map((k) => [k, daysForSet(g, k)])) };
-  }
-
-  /**
-   * Switch day granularity as a DRAFT: expand clones the source set (a no-op
-   * until a day diverges), collapse keeps the survivor set - per CONTRACT §2.
-   * Nothing writes until Save.
-   */
-  private _switchGranularity(to: DayGranularity): void {
-    const week = this._schedWeek;
-    if (!week) return;
-    if (this._activeDet(week).granularity === to) return;
-    // Transition from what is SAVED, not from the current on-screen
-    // granularity. Chaining wdwe -> all -> days used to feed each clone into
-    // the next, so a stored weekend was silently replaced by the weekday
-    // schedule; a lingering unsaved switch made that reachable just by
-    // reopening the drawer. Deriving from the stored week makes switching
-    // idempotent and non-destructive.
-    const storedDet = detectSets(week);
-    // An edited set that only exists under the CURRENT (drafted) grouping -
-    // e.g. a weekend edited after switching a stored every-day schedule to
-    // weekday/weekend - has no place in the stored detection below and used
-    // to be dropped silently (backlog 52). Refuse rather than lose it.
-    // The transition below is computed from the STORED week, so any unsaved
-    // change that lives only in the drafted grouping would be lost by it:
-    // an edit on a set that is not in the stored detection (backlog 52), and
-    // also an edit made under the stored grouping and then carried by a
-    // first switch - after which the drafts hold only the new grouping's
-    // keys, so a second switch fell back to stored and dropped it silently
-    // (QA 2026-09-05 round 2, pre-existing). Whenever the current grouping
-    // differs from the stored one, a REAL change refuses the switch. Only a
-    // real change: a nudge and its undo also mark a set edited, but
-    // Save/Discard render on `dirty`, so refusing on the edited flag alone
-    // dead-ended the drawer. Edits that changed nothing are forgotten.
-    if (this._activeDet(week).granularity !== storedDet.granularity && this._schedEdited.size > 0) {
-      const dirty = draftsChangeWeek(week, this._activeDet(week), this._schedDrafts, this._schedEdited);
-      if (dirty) {
-        this._schedNotice = 'Save or discard your edits before switching how days are grouped.';
-        return;
-      }
-      this._schedEdited = new Set([...this._schedEdited].filter((k) => k in storedDet.sets));
-    }
-    const curSets: Record<string, ScheduleBlock[]> = {};
-    for (const [k, days] of Object.entries(storedDet.sets)) {
-      // A set the user actually edited still wins over the stored value.
-      const edited = this._schedEdited.has(k) ? this._schedDrafts.get(k) : undefined;
-      curSets[k] = (edited ?? rangesToDayBlocks((week[days[0]!] ?? []) as TimeRange[])).map((b) => ({ ...b }));
-    }
-    const newSets = transitionSets(storedDet.granularity, to, curSets);
-    const m = new Map<string, ScheduleBlock[]>();
-    for (const [k, blocks] of Object.entries(newSets)) m.set(k, blocks.map((b) => ({ ...b })));
-    this._schedDrafts = m;
-    this._schedGran = to;
-    this._schedSel = undefined;
-    this._schedNotice = undefined;
-  }
-
-  private async _saveSchedDrafts(): Promise<void> {
-    // Save target is PINNED to the schedule the drafts were edited against
-    // (QA-R C1-4) - a mode-tab switch racing the click must not write the old
-    // mode's week over the new mode's entity.
-    const schedId = this._schedLoadedFor;
-    if (!this.hass || !this._schedWeek || this._schedDrafts.size === 0 || !schedId) return;
-    const det = this._activeDet(this._schedWeek);
-    this._schedBusy = true;
-    try {
-      const sets: Array<[DayKey[], ScheduleBlock[]]> = [];
-      for (const [setKey, blocks] of this._schedDrafts) {
-        const days = det.sets[setKey];
-        if (days) sets.push([days, blocks]);
-      }
-      const week = await this._commitSchedule(schedId, sets, this._schedWeek, this._schedName);
-      if (this._schedLoadedFor === schedId) {
-        this._schedWeek = week;
-        this._clearSchedEdit();
-        this._schedError = undefined;
-      }
-      // Item 63: a derived holiday schedule mirrors what was just saved.
-      await this._syncHolidayFor(schedId);
-    } catch (e) {
-      this._schedError = errorText(e);
-    } finally {
-      this._schedBusy = false;
-    }
   }
 
   /**
@@ -3395,647 +3047,14 @@ export class MzcsCard extends LitElement {
     return { reason: e.reason, label, title, stale };
   }
 
-  private _renderSchedule(zone: ZoneConfig) {
-    if (!this.hass) return nothing;
-    const schedId = this._scheduleEntityId(zone);
-    if (zoneModes(zone).length === 0) return html`<div class="pad">${this._renderNoSchedule()}</div>`;
-    // No schedule for this mode yet (before Apply): the tabs must stay, or there is no way back.
-    if (!schedId || !entityExists(this.hass, schedId))
-      return html`${this._renderModeTabs(zone, false)}<p class="muted pad">No schedule for this mode yet. Run Apply in the card settings.</p>`;
-    if (this._schedLoadedFor !== schedId) {
-      // QA-R C1-3: never silently eat unsaved edits - tell the user. QA S2: only
-      // when there was something to lose, and cleared otherwise so the notice
-      // cannot resurface later against a different zone's schedule.
-      this._schedNotice =
-        this._schedWeek && draftsChangeWeek(this._schedWeek, this._activeDet(this._schedWeek), this._schedDrafts, this._schedEdited)
-          ? 'Unsaved schedule edits were discarded (zone or mode changed).'
-          : undefined;
-      this._schedLoadedFor = schedId;
-      this._schedWeek = undefined;
-      this._clearSchedEdit();
-      queueMicrotask(() => void this._loadWeek(zone));
-    }
-    const viewMode = this._viewMode(zone);
-    const modeName =
-      (viewMode ? MODE_LABELS[viewMode] : '') +
-      (viewMode && viewMode !== this._liveMode(zone) ? ' (not running)' : '') +
-      (this._schedTarget === 'holiday' && this._holidayEditable(zone) ? ' · holiday rows' : '');
-    // Item 63: on a holiday with holiday rows in use, the next block comes from
-    // the holiday week. Whatever week is in force, the number shown is the
-    // number the engine writes: the comfort offset that used to shift it (and
-    // the preview arithmetic that mirrored it) went in 0.7.12.
-    const editingHoliday = this._schedTarget === 'holiday' && this._holidayEditable(zone);
-    // The holiday rows in force belong to the LIVE mode: on another tab the
-    // line shows that tab's own rows, marked not running.
-    const viewIsLive = !!viewMode && viewMode === this._liveMode(zone);
-    // Live status (the off-peak chip) vs what the line previews (this tab).
-    const holLive = !editingHoliday && this._holidayInUse(zone);
-    const holInUse = viewIsLive && holLive;
-    const holSource = this._holidaySource(zone);
-    const week = holInUse ? this._holidayWeek : this._schedWeek;
-    const next = week ? nextBlockAfter(week, new Date()) : null;
-    const nextTemp = next ? (next.cool_temp ?? next.heat_temp) : null;
-    const offPeak = this._offPeakState();
-    const nextLine = next
-      ? `Next · ${fmtTime(next.time)} ${next.name}${nextTemp != null ? ` → ${nextTemp}°` : ''}`
-      : 'Schedule';
-    // Drafts outlive the drawer being collapsed, and a collapsed row that looks
-    // identical to a saved schedule is how someone comes back believing their
-    // week is what they see. Say so on the row itself, not only inside the body.
-    // "Would saving change anything", not "do drafts exist". A granularity
-    // switch clones values without altering them, and calling that unsaved told
-    // users a running schedule was not running (QA S1).
-    const editWeek = this._schedWeek;
-    const unsaved = editWeek ? draftsChangeWeek(editWeek, this._activeDet(editWeek), this._schedDrafts, this._schedEdited) : false;
-    return html`
-      <button
-        class="schedrow ${unsaved ? 'unsaved' : ''}"
-        @click=${() => {
-          this._schedOpen = !this._schedOpen;
-          this._schedTab = 'temp';
-          if (!this._schedWeek) void this._loadWeek(zone);
-        }}
-      >
-        <span class="schedrow-main">
-          <span class="schedrow-next">${nextLine} <span class="modelbl">· ${modeName}</span></span>
-          <span class="schedrow-chips">
-          ${offPeak?.on
-            ? html`<span
-                class="opchip ${offPeak.paused ? 'paused' : ''}"
-                role="button"
-                title=${offPeak.paused
-                  ? 'Off-peak is paused for today - tap to resume'
-                  : holLive
-                    ? `Off-peak day: following ${MzcsCard._describeSource(holSource ?? '')} - tap to run today as a normal day`
-                    : holidayRowsInUse(holSource)
-                      ? `Off-peak day: this zone is set to ${holSource}, but those holiday rows have no block right now, so it runs its normal ${new Date().toLocaleDateString(undefined, { weekday: 'long' })} rows - tap to treat today as a normal day for every zone`
-                      : `Off-peak day: this zone is on ${holSource ?? HOLIDAY_DEFAULT}, so it runs its normal ${new Date().toLocaleDateString(undefined, { weekday: 'long' })} rows - tap to treat today as a normal day for every zone`}
-                @click=${(e: Event) => {
-                  e.stopPropagation();
-                  void this._toggleOffPeakPause(offPeak.paused);
-                }}
-                >${offPeak.paused
-                  ? 'Off-peak paused'
-                  : offPeak.active && holSource
-                    ? `Off-peak · ${holLive || !holidayRowsInUse(holSource) ? holSource : HOLIDAY_DEFAULT}`
-                    : 'Off-peak'}</span
-              >`
-            : nothing}
-          ${unsaved ? html`<span class="unsavedchip">unsaved</span>` : nothing}
-          </span>
-        </span>
-        <span aria-hidden="true">${this._schedOpen ? '▴' : '▾'}</span>
-      </button>
-      ${!this._schedOpen && this._schedNotice
-        ? html`<p class="unsavedhint">${this._schedNotice}</p>`
-        : nothing}
-      ${!this._schedOpen && unsaved
-        ? html`<p class="unsavedhint">
-            This schedule has changes you have not saved. They are not running - open the
-            schedule to save or discard them.
-          </p>`
-        : nothing}
-      ${this._schedOpen ? this._renderSchedulePanel(zone) : nothing}
-    `;
-  }
-
-  private _renderSchedulePanel(zone: ZoneConfig) {
-    const sensors = this._sensorSchedule(zone);
-    return html`${this._renderSchedTabs(sensors)}
-      ${sensors && this._schedTab === 'sensors'
-        ? this._renderDayparts(sensors)
-        : zoneModes(zone).length === 0
-          ? this._renderNoSchedule()
-          : html`${this._renderModeTabs(zone)}${this._renderScheduleBody(zone)}`}`;
-  }
-
-  private _renderScheduleBody(zone: ZoneConfig) {
-    if (this._schedBusy && !this._schedWeek) return html`<p class="muted pad">Loading…</p>`;
-    const week = this._schedWeek;
-    if (!week) {
-      return this._schedError
-        ? html`<p class="schederr pad">${this._schedError}</p>`
-        : html`<p class="muted pad">No schedule data.</p>`;
-    }
-    const det = this._activeDet(week);
-    const entries = Object.entries(det.sets);
-    const today = new Date().getDay();
-    const realTodayKey = (['sunday','monday','tuesday','wednesday','thursday','friday','saturday'] as DayKey[])[today]!;
-    // Item 63 (reported on mobile, 2026-09-07): on an off-peak holiday the zone
-    // runs the rows its holiday source names, so badging the WEEKDAY set
-    // "today" told the user the opposite of what the engine was doing. Badge
-    // the set actually in force and say it is the holiday. 0.7.13 (maintainer):
-    // EVERY zone gets the holiday badge while off-peak is in force - a zone on
-    // "Weekday rows" is working as intended too, and the user should see that.
-    // Only while the drawer shows the mode's own rows: with the holiday rows on
-    // screen, what is displayed IS what runs.
-    const holToday = this._schedTarget === 'rows' && !!this._offPeakState()?.active && this._viewMode(zone) === this._liveMode(zone);
-    const holSrcNow = this._holidaySource(zone);
-    // Which set is running: the source's day while holiday rows are in force,
-    // otherwise the real day (Weekday rows, or a Custom schedule with no rows).
-    const todayKey = holToday && this._holidayInUse(zone) ? holidayDayKey(holSrcNow, realTodayKey) : realTodayKey;
-    const todayBadge = holToday ? 'today · holiday' : 'today';
-    // Shared color scale across every set so identical temps match everywhere.
-    const temps: number[] = [];
-    for (const [setKey, days] of entries) {
-      for (const b of this._setBlocks(week, setKey, days)) {
-        if (b.cool_temp != null) temps.push(b.cool_temp);
-        if (b.heat_temp != null) temps.push(b.heat_temp);
-      }
-    }
-    let lo = temps.length ? Math.min(...temps) : 70;
-    let hi = temps.length ? Math.max(...temps) : 80;
-    if (hi - lo < 6) { const mid = (hi + lo) / 2; lo = mid - 3; hi = mid + 3; }
-    const small = det.granularity === 'days';
-    const dirty = draftsChangeWeek(week, this._activeDet(week), this._schedDrafts, this._schedEdited);
-    // Schedules with OFF gaps (authored in HA's native grid editor) are shown
-    // read-only: the card's contiguous block model would silently convert the
-    // inactive periods into active coverage on save (QA-R A1-3).
-    const gaps = weekHasGaps(week);
-    if (gaps) {
-      return html`
-        <div class="schedbody">
-          ${entries.map(([setKey, days], ei) => {
-            const rsegs = stripSegmentsFromRanges((week[days[0]!] ?? []) as TimeRange[]);
-            const isToday = todayKey != null && days.includes(todayKey);
-            const label = SET_LABELS[setKey] ?? setKey.charAt(0).toUpperCase() + setKey.slice(1);
-            return html`
-              <p class="sethead">${label}${isToday ? html` <span class="today">${todayBadge}</span>` : nothing}</p>
-              <div class="sstrip ${small ? 'small' : ''}">
-                ${rsegs.map((s) => {
-                  const w = ((s.toMin - s.fromMin) / 1440) * 100;
-                  const t = s.block ? (s.block.cool_temp ?? s.block.heat_temp) : null;
-                  return html`<span
-                    class="sseg ro"
-                    style="width:${w}%;background:${s.block && t != null ? tempColor(t, lo, hi) : 'var(--mzcs-track)'}"
-                  >
-                    <span class="segt">${s.block ? `${t ?? '–'}°` : 'Off'}</span>
-                  </span>`;
-                })}
-              </div>
-              ${!small || ei === entries.length - 1
-                ? html`<div class="saxis">
-                    <span>12A</span><span>4A</span><span>8A</span><span>12P</span><span>4P</span><span>8P</span><span>12A</span>
-                  </div>`
-                : nothing}
-            `;
-          })}
-          <p class="muted pad">
-            This schedule has inactive (off) periods set in Home Assistant's own editor. Edit it
-            there - the card leaves it untouched to preserve those periods.
-          </p>
-        </div>
-      `;
-    }
-    const holEditable = this._holidayEditable(zone);
-    const holSourceLabel = this._holidaySource(zone);
-    return html`
-      <div class="schedbody">
-        ${holEditable
-          ? html`<div class="chips granchips holtarget">
-              <span class="muted" style="font-size:11px;">Editing</span>
-              ${(
-                [
-                  ['rows', 'Schedule rows'],
-                  ['holiday', 'Off-peak holiday rows'],
-                ] as Array<['rows' | 'holiday', string]>
-              ).map(
-                ([t, tl]) => html`
-                  <button
-                    class=${this._schedTarget === t ? 'chip mode-on' : 'chip'}
-                    .disabled=${this._schedBusy}
-                    @click=${() => this._switchSchedTarget(t)}
-                  >
-                    ${tl}
-                  </button>
-                `,
-              )}
-              ${holSourceLabel
-                ? html`<p class="muted" style="font-size:11px;margin:6px 0 0;">
-                    ${this._holidayExplain(zone, holSourceLabel)}
-                  </p>`
-                : nothing}
-            </div>`
-          : holSourceLabel
-            ? html`<p class="muted" style="font-size:11px;margin:0 0 6px;">
-                ${this._holidayExplain(zone, holSourceLabel)}
-              </p>`
-            : nothing}
-        <div class="chips granchips">
-          ${(
-            [
-              ['all', 'Every day'],
-              ['wdwe', 'Weekday · Weekend'],
-              ['days', 'Individual days'],
-            ] as Array<[DayGranularity, string]>
-          ).map(
-            ([g, glabel]) => html`
-              <button
-                class=${det.granularity === g ? 'chip mode-on' : 'chip'}
-                .disabled=${this._schedBusy}
-                @click=${() => this._switchGranularity(g)}
-              >
-                ${glabel}
-              </button>
-            `,
-          )}
-        </div>
-        ${entries.map(([setKey, days], ei) => {
-          const blocks = this._setBlocks(week, setKey, days);
-          const segs = stripSegments(blocks);
-          const isToday = todayKey != null && days.includes(todayKey);
-          const hc = blocks.some((b) => b.mode === 'heat_cool');
-          const label = SET_LABELS[setKey] ?? setKey.charAt(0).toUpperCase() + setKey.slice(1);
-          const strip = html`
-            <div class="sstrip ${small ? 'small' : ''} ${hc ? 'hc' : ''}">
-              ${segs.map((s) => {
-                const idx = blocks.indexOf(s.block);
-                const sel =
-                  !s.wrap && this._schedSel?.setKey === setKey && this._schedSel?.idx === idx;
-                const w = ((s.toMin - s.fromMin) / 1440) * 100;
-                const pick = () => {
-                  this._schedSel = { setKey, idx };
-                };
-                if (hc) {
-                  const ct = s.block.cool_temp, ht = s.block.heat_temp;
-                  return html`
-                    <button class="sseg hcseg ${sel ? 'sel' : ''}" style="width:${w}%" @click=${pick}>
-                      <span class="hchalf" style="background:${ct != null ? tempColor(ct, lo, hi) : 'var(--mzcs-track)'}">
-                        <span class="segt">${ct ?? '–'}°</span>
-                        ${w > 15 && !small ? html`<span class="segn">${s.block.name}</span>` : nothing}
-                      </span>
-                      <span class="hchalf" style="background:${ht != null ? tempColor(ht, lo, hi) : 'var(--mzcs-track)'}">
-                        <span class="segt">${ht ?? '–'}°</span>
-                      </span>
-                    </button>
-                  `;
-                }
-                const t = s.block.cool_temp ?? s.block.heat_temp;
-                return html`
-                  <button
-                    class="sseg ${sel ? 'sel' : ''}"
-                    style="width:${w}%;background:${t != null ? tempColor(t, lo, hi) : 'var(--mzcs-track)'}"
-                    @click=${pick}
-                  >
-                    <span class="segt">${t ?? '–'}°</span>
-                    ${w > 9 && !small ? html`<span class="segn">${s.block.name}</span>` : nothing}
-                  </button>
-                `;
-              })}
-            </div>
-          `;
-          const showAxis = !small || ei === entries.length - 1;
-          return html`
-            <p class="sethead">
-              ${label}${isToday ? html` <span class="today">${todayBadge}</span>` : nothing}
-            </p>
-            ${hc
-              ? html`<div class="hcwrap">
-                  <div class="hcgutter"><span class="gc">Cool</span><span class="gh">Heat</span></div>
-                  ${strip}
-                </div>`
-              : strip}
-            ${showAxis
-              ? html`<div class="saxis ${hc ? 'indent' : ''}">
-                  <span>12A</span><span>4A</span><span>8A</span><span>12P</span><span>4P</span><span>8P</span><span>12A</span>
-                </div>`
-              : nothing}
-          `;
-        })}
-        ${this._renderBlockEditor(det)}
-        ${this._schedNotice ? html`<p class="muted pad">${this._schedNotice}</p>` : nothing}
-        ${this._schedError ? html`<p class="schederr pad">${this._schedError}</p>` : nothing}
-        <div class="schedactions">
-          ${dirty
-            ? html`
-                <button class="chip save" .disabled=${this._schedBusy}
-                  @click=${() => void this._saveSchedDrafts()}>
-                  ${this._schedBusy ? 'Saving…' : 'Save changes'}
-                </button>
-                <button class="chip" .disabled=${this._schedBusy} @click=${() => this._clearSchedEdit()}>
-                  Discard
-                </button>
-              `
-            : html`
-                <button
-                  class="chip"
-                  .disabled=${this._schedBusy}
-                  @click=${() => {
-                    const marker = zoneEntityId('applied_block_marker', this._prefix, slugify(zone.name));
-                    void applyScheduleNow(this.hass!, marker, automationEntityId(this._prefix, 'engine'));
-                  }}
-                >
-                  Apply now
-                </button>
-                <span class="muted">Tap a block to edit. Changes apply at the next block; Apply now re-asserts immediately.</span>
-              `}
-        </div>
-      </div>
-    `;
-  }
-
   /** Item 63: switch the drawer between the schedule rows and the Custom holiday rows. */
   private _switchSchedTarget(t: 'rows' | 'holiday'): void {
     if (t === this._schedTarget) return;
-    const week = this._schedWeek;
-    if (week && draftsChangeWeek(week, this._activeDet(week), this._schedDrafts, this._schedEdited)) {
-      this._schedNotice = 'Save or discard your edits before switching between schedule and holiday rows.';
-      return;
-    }
     this._schedTarget = t;
   }
 
-  private _renderBlockEditor(det: DetectedSets) {
-    const sel = this._schedSel;
-    const week = this._schedWeek;
-    if (!sel || !week) return nothing;
-    const days = det.sets[sel.setKey];
-    if (!days) return nothing;
-    const blocks = this._setBlocks(week, sel.setKey, days);
-    const b = blocks[sel.idx];
-    if (!b) return nothing;
-    const mut = (fn: (d: ScheduleBlock[]) => void) => this._mutateDraft(sel.setKey, days, fn);
-    const nudgeTime = (d: number) => {
-      mut((blk) => {
-        const cur = blk[sel.idx]!;
-        const curMin = timeToMin(cur.time);
-        const t = curMin + d;
-        const loT = sel.idx > 0 ? timeToMin(blk[sel.idx - 1]!.time) + 15 : 0;
-        // Never move a late-night block EARLIER because of the 23:45 cap:
-        // a block already past the cap simply cannot advance (QA-R A1-6).
-        const hiT = sel.idx < blk.length - 1 ? timeToMin(blk[sel.idx + 1]!.time) - 15 : Math.max(1425, curMin);
-        cur.time = minToTime(Math.max(loT, Math.min(hiT, t)));
-      });
-    };
-    const nudgeTemp = (field: 'cool_temp' | 'heat_temp', d: number) => {
-      mut((blk) => {
-        const cur = blk[sel.idx]!;
-        // Unit-aware clamps (QA-R C2-1): hardcoded Fahrenheit bounds slam a
-        // Celsius setpoint to 50. Values below 45 read as °C.
-        const ref = cur[field] ?? cur.cool_temp ?? cur.heat_temp ?? 72;
-        const celsius = ref < 45;
-        const v = (cur[field] ?? (celsius ? 22 : 72)) + d;
-        let loT = celsius ? 5 : 45;
-        let hiT = celsius ? 35 : 95;
-        if (cur.mode === 'heat_cool') {
-          const gap = roomLimits(celsius ? 'C' : 'F').gap;
-          if (field === 'cool_temp' && cur.heat_temp != null) loT = cur.heat_temp + gap;
-          if (field === 'heat_temp' && cur.cool_temp != null) hiT = cur.cool_temp - gap;
-        }
-        cur[field] = Math.max(loT, Math.min(hiT, v));
-      });
-    };
-    const stepper = (label: string, value: string, minus: () => void, plus: () => void) => html`
-      <div class="managerow">
-        <span>${label}</span>
-        <span class="stepgrp">
-          <button class="stepbtn" @click=${minus}>−</button>
-          <span class="stepval">${value}</span>
-          <button class="stepbtn" @click=${plus}>+</button>
-        </span>
-      </div>
-    `;
-    return html`
-      <div class="bedit">
-        <div class="managerow">
-          <span>Block name</span>
-          <input
-            class="bname-in"
-            type="text"
-            maxlength="40"
-            .value=${b.name}
-            @change=${(e: Event) =>
-              mut((blk) => {
-                // Bounded (0.7.7): the block name is part of the engine's
-                // composed applied-block marker, which older installs store
-                // in a 100-character input_text.
-                blk[sel.idx]!.name = (e.target as HTMLInputElement).value.slice(0, 40);
-              })}
-          />
-        </div>
-        ${stepper('Starts', fmtTime(b.time), () => nudgeTime(-15), () => nudgeTime(15))}
-        ${b.mode === 'heat_cool'
-          ? html`
-              ${stepper('Cool to', `${b.cool_temp ?? '–'}°`, () => nudgeTemp('cool_temp', -1), () => nudgeTemp('cool_temp', 1))}
-              ${stepper('Heat to', `${b.heat_temp ?? '–'}°`, () => nudgeTemp('heat_temp', -1), () => nudgeTemp('heat_temp', 1))}
-            `
-          : b.mode === 'heat'
-            ? stepper('Heat to', `${b.heat_temp ?? '–'}°`, () => nudgeTemp('heat_temp', -1), () => nudgeTemp('heat_temp', 1))
-            : stepper('Cool to', `${b.cool_temp ?? '–'}°`, () => nudgeTemp('cool_temp', -1), () => nudgeTemp('cool_temp', 1))}
-        <div class="bedit-actions">
-          <button
-            class="chip danger"
-            .disabled=${blocks.length <= 1}
-            @click=${() => {
-              mut((blk) => {
-                blk.splice(sel.idx, 1);
-              });
-              this._schedSel = undefined;
-            }}
-          >
-            Remove
-          </button>
-          <button
-            class="chip"
-            @click=${() => {
-              const next = sel.idx < blocks.length - 1 ? timeToMin(blocks[sel.idx + 1]!.time) : 1440;
-              const cur = timeToMin(b.time);
-              if (next - cur < 45) return;
-              const t = minToTime(Math.round((cur + Math.max(30, (next - cur) / 2)) / 15) * 15);
-              mut((blk) => {
-                blk.splice(sel.idx + 1, 0, {
-                  time: t,
-                  name: 'New block',
-                  mode: b.mode,
-                  cool_temp: b.cool_temp,
-                  heat_temp: b.heat_temp,
-                });
-              });
-              this._schedSel = { setKey: sel.setKey, idx: sel.idx + 1 };
-            }}
-          >
-            Add block after
-          </button>
-          <button class="chip" @click=${() => (this._schedSel = undefined)}>Close</button>
-        </div>
-      </div>
-    `;
-  }
-
-  private _renderControls(entity: string) {
-    if (!this.hass) return nothing;
-    const hass = this.hass;
-    const zone = this._zone();
-    if (!zone) return nothing;
-    const modes = hvacModes(hass, entity);
-    const cur = hass.states[entity]?.state;
-    // The chip mirrors the engine's stand-down gate: hidden when disabled,
-    // and it toggles whichever preset the config names (default 'eco').
-    const ecoPreset = resolveEcoPreset(this._config?.features);
-    const eco = ecoPreset !== null && ecoSupported(hass, entity, ecoPreset);
-    const ecoLabel = ecoPreset === 'eco' ? 'Eco' : (ecoPreset ?? '').charAt(0).toUpperCase() + (ecoPreset ?? '').slice(1);
-    const timerId = zoneEntityId('fan_timer', this._prefix, slugify(zone.name));
-    const fanDurations = this._config?.features?.fan_timer ?? [15, 30, 60];
-    const hasTimer = entityExists(hass, timerId);
-    return html`
-      <button class="expander" @click=${() => (this._ctrlOpen = !this._ctrlOpen)}>
-        <span>Mode</span>
-        <span aria-hidden="true">${this._ctrlOpen ? '▴' : '▾'}</span>
-      </button>
-      ${this._ctrlOpen
-        ? html`
-            <div class="ctrl">
-              <div class="chips">
-                ${modes.map(
-                  (m) => html`
-                    <button
-                      class=${cur === m ? 'chip mode-on' : 'chip'}
-                      @click=${() => {
-                        this._sendSet();
-                        void setHvacMode(hass, entity, m);
-                      }}
-                    >
-                      ${modeLabel(m)}
-                    </button>
-                  `,
-                )}
-                ${eco
-                  ? html`
-                      <button
-                        class=${ecoActive(hass, entity, ecoPreset!) ? 'chip eco eco-on' : 'chip eco'}
-                        @click=${() => void setEco(hass, entity, !ecoActive(hass, entity, ecoPreset!), ecoPreset!)}
-                      >
-                        ${ecoLabel}
-                      </button>
-                    `
-                  : nothing}
-              </div>
-              ${hasTimer
-                ? html`
-                    <div class="chips fanrow">
-                      <span class="fanlbl">Fan</span>
-                      ${fanDurations.map(
-                        (m) => html`
-                          <button
-                            class="chip"
-                            @click=${() => void startFanTimer(hass, entity, timerId, m)}
-                          >
-                            ${m}m
-                          </button>
-                        `,
-                      )}
-                    </div>
-                  `
-                : nothing}
-            </div>
-          `
-        : nothing}
-    `;
-  }
-
-  private _renderRooms(zone: ZoneConfig, setpoint: number | null) {
-    if (!this.hass || !zone.room_sensors || zone.room_sensors.length === 0) return nothing;
-    const hass = this.hass;
-    const { greenMax, amberMax } = sanitizeThresholds(
-      numberHelperValue(hass, globalEntityId('dev_green_max', this._prefix)),
-      numberHelperValue(hass, globalEntityId('dev_amber_max', this._prefix)),
-    );
-    const sensors = normalizeRoomSensors(zone.room_sensors);
-    const display = resolveDisplay(this._config?.display);
-    // Reference "now" from HA's own freshest report among this zone's entities,
-    // so a wall tablet with a drifted clock cannot fake staleness (live QA).
-    // Configured last_seen companions join the set: drift-immunity applies to
-    // the age label as much as to the stale gate (item 36).
-    const ref = reportReference(hass, [
-      zone.entity,
-      ...sensors.map((x) => x.entity),
-      ...sensors.flatMap((x) => (x.last_seen ? [x.last_seen] : [])),
-    ]);
-    const rc = this._roomControl(zone);
-    const staleMs = rc ? Math.min(display.staleMs, NEST_STALE_MIN * 60000) : display.staleMs;
-    const inUse = roomInUse(rc);
-    const onKey = (fn: () => void) => (e: KeyboardEvent) => {
-      if (e.key !== 'Enter' && e.key !== ' ') return;
-      e.preventDefault();
-      fn();
-    };
-    const useThermostat = () => rc && this._pickRoom(rc, THERMOSTAT);
-    return html`
-      <div class="rooms">
-        ${rc
-          ? html`<div
-              class="room pickable ${rc.selected === THERMOSTAT ? 'picked' : ''}"
-              role="button"
-              tabindex="0"
-              @click=${useThermostat}
-              @keydown=${onKey(useThermostat)}
-            >
-              <span class="rname">Thermostat</span>
-              <span>${rc.selected === THERMOSTAT ? html`<span class="usechip">selected</span>` : nothing}</span>
-            </div>`
-          : nothing}
-        ${sensors.map((rs) => {
-          const reading = roomReading(hass, rs.entity, ref, {
-            staleMs,
-            lastSeenEntity: rs.last_seen,
-          });
-          const r = { ...reading, name: rs.name?.trim() || reading.name };
-          // Age label only when a companion is usable (ageMs present) and the
-          // display setting says so. The 30s heartbeat re-renders it, but the
-          // age is measured against the zone's server-derived reference, so it
-          // ADVANCES only as some watched entity reports - the same
-          // drift-immunity trade the stale gate has always made. A zone frozen
-          // wholesale freezes its ages along with everything else on the card.
-          const age = ageVisible(display.lastSeen, r.ageMs, display.ageingMs)
-            ? html`<span
-                class="agechip ${ageing(r.ageMs, display.ageingMs) ? 'ageing' : ''}"
-                title="Last seen ${formatAge(r.ageMs!)}${formatAge(r.ageMs!) === 'now' ? '' : ' ago'} - the device's own last report time."
-                >${formatAge(r.ageMs!)}</span
-              >`
-            : nothing;
-          const option = rc?.labels.get(rs.entity);
-          const picked = option !== undefined && option === rc?.selected;
-          const ok = option !== undefined && this._roomOk(reading, ref);
-          const pick = () => {
-            if (ok) this._pickRoom(rc!, option!);
-          };
-          const chip = picked ? html`<span class="usechip">${inUse === rs.entity ? 'in use' : 'selected'}</span>` : nothing;
-          return html`<div
-            class="room ${picked ? 'picked' : ''} ${ok ? 'pickable' : ''}"
-            role=${ok ? 'button' : nothing}
-            tabindex=${ok ? '0' : nothing}
-            title=${r.stale ? 'This sensor has not reported recently - the reading below may be out of date.' : nothing}
-            @click=${pick}
-            @keydown=${onKey(pick)}
-          >
-            <span class="rname">${r.name}</span>
-            ${r.temp == null || setpoint == null || r.stale
-              ? html`<span class="rtemp muted">
-                  ${chip}${age}${r.temp == null
-                    ? '—'
-                    : r.stale
-                      ? html`<span class="stalechip">stale</span>${formatRoomTemp(r.temp)}°`
-                      : `${formatRoomTemp(r.temp)}°`}
-                </span>`
-              : html`<span>
-                  ${chip}${age}<span class="badge ${deviationColor(Math.round(r.temp - setpoint), greenMax, amberMax)}"
-                    >${formatDelta(Math.round(r.temp - setpoint))}</span
-                  >
-                  <span class="rtemp">${formatRoomTemp(r.temp)}°</span>
-                </span>`}
-          </div>`;
-        })}
-        ${rc
-          ? roomNotes(rc).map((n) => html`<p class="roomnote">${n}</p>`)
-          : this._config?.features?.steering === true
-            ? html`<p class="roomnote">Run Apply in setup to choose rooms here.</p>`
-            : nothing}
-      </div>
-    `;
-  }
-
   static styles = [nestStyles, nestScheduleStyles, css`
-    :host {
+    :host{
       --mzcs-accent: #1e88e5;
       --mzcs-accent-bright: #42a5f5;
       --mzcs-good: #2bb673;
@@ -4049,67 +3068,15 @@ export class MzcsCard extends LitElement {
       --mzcs-text: #e8edf1;
       --mzcs-text-dim: #9fb0bd;
     }
-    ha-card {
+    ha-card{
       background: var(--mzcs-bg);
     }
-    .wrap {
+    .wrap{
       padding: 12px;
       color: var(--mzcs-text);
     }
-    .tabs {
-      display: flex;
-      gap: 4px;
-      background: var(--mzcs-track);
-      border-radius: 10px;
-      padding: 3px;
-      margin-bottom: 12px;
-    }
-    .tab {
-      flex: 1;
-      padding: 8px 0;
-      border: none;
-      border-radius: 8px;
-      background: transparent;
-      color: var(--mzcs-text-dim);
-      font-size: 12px;
-      cursor: pointer;
-    }
-    .tab.on {
-      background: var(--mzcs-chip);
-      color: var(--mzcs-text);
-      font-weight: 500;
-    }
-    .hero {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      background: var(--mzcs-surface);
-      border-radius: 12px;
-      padding: 12px 14px;
-    }
-    .dot {
-      width: 14px;
-      height: 14px;
-      border-radius: 50%;
-      background: var(--mzcs-text-dim);
-      flex: none;
-    }
-    .dot.cool {
-      background: var(--mzcs-accent);
-    }
-    .dot.heat {
-      background: var(--mzcs-warn);
-    }
-    .mid {
-      flex: 1;
-      min-width: 0;
-    }
-    .name {
-      margin: 0;
-      font-size: 14px;
-      font-weight: 500;
-    }
-    .status {
+
+    .status{
       margin: 0;
       font-size: 12px;
       color: var(--mzcs-text-dim);
@@ -4117,49 +3084,13 @@ export class MzcsCard extends LitElement {
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .fan {
-      color: var(--mzcs-accent);
-    }
-    .nudge {
-      width: 34px;
-      height: 34px;
-      border-radius: 50%;
-      border: 0.5px solid var(--mzcs-border);
-      background: var(--mzcs-chip);
-      color: var(--mzcs-text);
-      font-size: 18px;
-      cursor: pointer;
-      flex: none;
-    }
-    .set {
-      font-size: 24px;
-      font-weight: 500;
-      min-width: 36px;
-      white-space: nowrap;
-      text-align: center;
-      flex: none;
-    }
-    .expander {
-      width: 100%;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      background: none;
-      border: none;
-      color: var(--mzcs-text-dim);
-      font-size: 12px;
-      padding: 10px 4px 6px;
-      cursor: pointer;
-    }
-    .ctrl {
-      padding: 2px 2px 8px;
-    }
-    .chips {
+
+    .chips{
       display: flex;
       gap: 6px;
       flex-wrap: wrap;
     }
-    .chip {
+    .chip{
       padding: 6px 12px;
       border-radius: 14px;
       background: var(--mzcs-chip);
@@ -4168,107 +3099,41 @@ export class MzcsCard extends LitElement {
       font-size: 12px;
       cursor: pointer;
     }
-    .chip.mode-on {
+    .chip.mode-on{
       background: var(--mzcs-accent);
       border-color: var(--mzcs-accent);
       color: #fff;
     }
-    .chip.eco {
+    .chip.eco{
       border-color: var(--mzcs-good);
       color: var(--mzcs-good);
     }
-    .chip.eco-on {
-      background: var(--mzcs-good);
-      color: #fff;
-    }
-    .fanrow {
-      margin-top: 8px;
-      align-items: center;
-    }
-    .fanlbl {
-      font-size: 12px;
-      color: var(--mzcs-text-dim);
-      padding: 6px 0;
-    }
-    .rooms {
-      border-top: 0.5px solid var(--mzcs-border);
-      margin-top: 6px;
-    }
-    .room {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-      padding: 8px 2px;
-      border-bottom: 0.5px solid var(--mzcs-border);
-      font-size: 13px;
-    }
-    /* 300px discipline (items 36/31): the room NAME is what gives - it
-       truncates - while the age chip + badge + reading stay on one line.
-       Without min-width:0 a long single-word name refuses to shrink and
-       pushes the row wider than the card; without nowrap the temperature
-       wraps under its badge. */
-    .room .rname {
-      flex: 1 1 auto;
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .room > span:last-child {
-      flex: 0 0 auto;
-      white-space: nowrap;
-    }
-    .room:last-child {
-      border-bottom: none;
-    }
-    .rtemp {
-      font-size: 14px;
-    }
-    .muted {
+
+    .muted{
       color: var(--mzcs-text-dim);
     }
-    .badge {
-      font-size: 11px;
-      border-radius: 9px;
-      padding: 2px 7px;
-      margin-right: 8px;
-      color: #16202a;
-    }
-    .badge.green {
-      background: var(--mzcs-good);
-    }
-    .badge.amber {
-      background: var(--mzcs-warn);
-    }
-    .badge.red {
-      background: var(--mzcs-bad);
-    }
-    .tab.gear {
-      flex: 0 0 40px;
-      font-size: 14px;
-    }
-    .setup {
+
+    .setup{
       display: flex;
       flex-direction: column;
       gap: 8px;
       align-items: flex-start;
     }
-    .setup-title {
+    .setup-title{
       margin: 0;
       font-size: 14px;
       font-weight: 500;
     }
-    .setup-sub {
+    .setup-sub{
       margin: 0;
       font-size: 12px;
       color: var(--mzcs-text-dim);
     }
-    .setup-err {
+    .setup-err{
       color: var(--mzcs-bad);
       font-size: 12px;
     }
-    .planwrap {
+    .planwrap{
       width: 100%;
       max-height: 320px;
       overflow-y: auto;
@@ -4276,28 +3141,28 @@ export class MzcsCard extends LitElement {
       border-radius: 10px;
       padding: 8px 10px;
     }
-    .plan-h {
+    .plan-h{
       margin: 6px 0 2px;
       font-size: 13px;
       font-weight: 500;
     }
-    .plan-h.del {
+    .plan-h.del{
       color: var(--mzcs-bad);
     }
-    .plan-h.quiet {
+    .plan-h.quiet{
       color: var(--mzcs-text-dim);
       font-weight: 400;
     }
-    .plan-list {
+    .plan-list{
       margin: 0 0 4px;
       padding-left: 18px;
       font-size: 11px;
       color: var(--mzcs-text-dim);
     }
-    .plan-list.del li {
+    .plan-list.del li{
       color: var(--mzcs-bad);
     }
-    .cwwrap {
+    .cwwrap{
       width: 100%;
       border: 0.5px solid var(--mzcs-border);
       border-radius: 10px;
@@ -4308,305 +3173,80 @@ export class MzcsCard extends LitElement {
       gap: 4px;
       align-items: flex-start;
     }
-    .cw-h {
+    .cw-h{
       margin: 2px 0 0;
       font-size: 13px;
       font-weight: 500;
     }
-    .cw-h.bad {
+    .cw-h.bad{
       color: var(--mzcs-bad);
     }
-    .cw-h.warn {
+    .cw-h.warn{
       color: var(--mzcs-warn);
     }
-    .cw-h.ok {
+    .cw-h.ok{
       color: var(--mzcs-text-dim);
       font-weight: 400;
     }
-    .cw-list {
+    .cw-list{
       margin: 0;
       padding-left: 18px;
       font-size: 11px;
       width: 100%;
       box-sizing: border-box;
     }
-    .cw-list li {
+    .cw-list li{
       margin-bottom: 3px;
     }
-    .cw-src {
+    .cw-src{
       display: block;
       color: var(--mzcs-text);
       word-break: break-word;
     }
-    .cw-det {
+    .cw-det{
       display: block;
       color: var(--mzcs-text-dim);
       word-break: break-word;
     }
-    .cw-foot {
+    .cw-foot{
       margin: 2px 0 0;
       font-size: 11px;
       color: var(--mzcs-text-dim);
     }
-    .applyrow {
+    .applyrow{
       display: flex;
       gap: 8px;
       margin-top: 4px;
     }
-    .granchips {
-      margin: 6px 0 2px;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-    .chip.danger {
+    
+    .chip.danger{
       background: var(--mzcs-bad);
       border-color: var(--mzcs-bad);
       color: #fff;
     }
-    .plan-list.exec-log {
+    .plan-list.exec-log{
       max-height: 160px;
       overflow-y: auto;
       width: 100%;
       box-sizing: border-box;
     }
-    .schedrow-main {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 3px;
-      min-width: 0;
-      text-align: left;
-    }
-    .schedrow-chips {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 4px;
-    }
-    .schedrow-chips:empty {
-      display: none;
-    }
-    /* The chips sit on their own line, so no inline gap and no break inside a
-       chip: "Off-peak · Weekend rows" wrapped mid-chip on a phone. */
-    .schedrow-chips .opchip,
-    .schedrow-chips .unsavedchip {
-      margin-left: 0;
-      white-space: nowrap;
-    }
-    .schedrow {
-      width: 100%;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-      background: var(--mzcs-surface);
-      border: none;
-      border-radius: 12px;
-      color: var(--mzcs-text);
-      font-size: 12px;
-      padding: 10px 12px;
-      margin-top: 10px;
-      cursor: pointer;
-    }
-    .modelbl {
-      color: var(--mzcs-warn);
-    }
-    .schedbody {
-      background: var(--mzcs-surface);
-      border-radius: 0 0 12px 12px;
-      padding: 4px 12px 10px;
-      margin-top: -8px;
-    }
-    .sethead {
+
+    .sethead{
       margin: 8px 0 2px;
       font-size: 12px;
       font-weight: 500;
     }
-    .today {
+    .today{
       font-size: 10px;
       color: var(--mzcs-accent);
       font-weight: 400;
     }
-    .sstrip {
-      display: flex;
-      height: 46px;
-      border-radius: 9px;
-      overflow: hidden;
-      border: 0.5px solid var(--mzcs-border);
-      flex: 1;
-    }
-    .sstrip.small {
-      height: 32px;
-    }
-    .sstrip.hc {
-      height: 58px;
-    }
-    .sseg {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      color: #fff;
-      min-width: 0;
-      position: relative;
-      border: none;
-      border-right: 0.5px solid rgba(0, 0, 0, 0.35);
-      padding: 0;
-      cursor: pointer;
-      font: inherit;
-    }
-    .sseg:last-child {
-      border-right: none;
-    }
-    .sseg.ro {
-      cursor: default;
-    }
-    .sseg.sel::after {
-      content: '';
-      position: absolute;
-      inset: 0;
-      border: 2px solid #fff;
-      pointer-events: none;
-    }
-    .segt {
-      font-size: 13px;
-      font-weight: 700;
-      line-height: 1.1;
-      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
-    }
-    .sstrip.small .segt {
-      font-size: 11px;
-    }
-    .segn {
-      font-size: 9px;
-      opacity: 0.9;
-      white-space: nowrap;
-      overflow: hidden;
-      max-width: 94%;
-      text-overflow: ellipsis;
-      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
-    }
-    .hcseg {
-      background: transparent;
-    }
-    .hchalf {
-      flex: 1;
-      width: 100%;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 5px;
-      min-height: 0;
-    }
-    .hchalf .segt {
-      font-size: 11.5px;
-    }
-    .hcwrap {
-      display: flex;
-      align-items: stretch;
-      gap: 5px;
-    }
-    .hcgutter {
-      width: 34px;
-      display: flex;
-      flex-direction: column;
-      border-radius: 7px;
-      overflow: hidden;
-    }
-    .hcgutter span {
-      flex: 1;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 8px;
-      font-weight: 700;
-      letter-spacing: 0.5px;
-      text-transform: uppercase;
-      background: var(--mzcs-chip);
-    }
-    .hcgutter .gc {
-      color: #6fb1ff;
-    }
-    .hcgutter .gh {
-      color: #e8843c;
-    }
-    .saxis {
-      display: flex;
-      justify-content: space-between;
-      font-size: 9px;
-      color: var(--mzcs-text-dim);
-      margin-top: 2px;
-      padding: 0 1px;
-    }
-    .saxis.indent {
-      margin-left: 39px;
-    }
-    .bedit {
-      background: var(--mzcs-chip);
-      border: 0.5px solid var(--mzcs-border);
-      border-radius: 10px;
-      padding: 8px 10px;
-      margin-top: 10px;
-    }
-    .bedit .managerow {
-      padding: 4px 0;
-    }
-    .bname-in {
-      background: var(--mzcs-track);
-      border: 0.5px solid var(--mzcs-border);
-      border-radius: 6px;
-      color: var(--mzcs-text);
-      padding: 5px 8px;
-      font-size: 12px;
-      width: 130px;
-    }
-    .stepgrp {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    .stepbtn {
-      width: 30px;
-      height: 30px;
-      border-radius: 50%;
-      border: 0.5px solid var(--mzcs-border);
-      background: var(--mzcs-track);
-      color: var(--mzcs-text);
-      font-size: 15px;
-      cursor: pointer;
-      line-height: 1;
-    }
-    .stepval {
-      min-width: 62px;
-      text-align: center;
-      font-size: 12.5px;
-      font-weight: 600;
-    }
-    .bedit-actions {
-      display: flex;
-      gap: 8px;
-      margin-top: 8px;
-      flex-wrap: wrap;
-    }
-    .chip.save {
-      background: var(--mzcs-accent);
-      border-color: var(--mzcs-accent);
-      color: #fff;
-    }
-    .schedactions {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      margin-top: 8px;
-      font-size: 11px;
-    }
-    .pad {
+
+    .pad{
       padding: 8px 12px;
     }
-    .schederr {
-      color: var(--mzcs-bad);
-      font-size: 12px;
-    }
-    .managerow {
+    
+    .managerow{
       width: 100%;
       display: flex;
       justify-content: space-between;
@@ -4615,42 +3255,42 @@ export class MzcsCard extends LitElement {
       font-size: 12px;
       padding: 3px 0;
     }
-    .rt-b {
+    .rt-b{
       color: var(--mzcs-text);
       font-weight: 500;
     }
-    .verdict.normal {
+    .verdict.normal{
       color: var(--mzcs-good);
     }
-    .verdict.high {
+    .verdict.high{
       color: var(--mzcs-warn);
     }
-    .verdict.learning {
+    .verdict.learning{
       color: var(--mzcs-text-dim);
     }
-    .cols {
+    .cols{
       display: flex;
       align-items: flex-end;
       gap: 2px;
       height: 64px;
     }
-    .col {
+    .col{
       flex: 1;
       border-radius: 2px 2px 0 0;
       background: var(--mzcs-accent);
       display: block;
     }
     /* Backlog 60: the 30-day chart's axis, average line and value bubble. */
-    .chart30 {
+    .chart30{
       position: relative;
       padding-top: 20px;
     }
-    .chart30 .cols {
+    .chart30 .cols{
       position: relative;
       padding-right: 30px;
       min-width: 0;
     }
-    .chart30 button.col {
+    .chart30 button.col{
       border: 0;
       padding: 0;
       margin: 0;
@@ -4658,20 +3298,20 @@ export class MzcsCard extends LitElement {
       cursor: pointer;
       font: inherit;
     }
-    .chart30 button.col.sel {
+    .chart30 button.col.sel{
       background: var(--mzcs-text);
     }
-    .chart30 .gl {
+    .chart30 .gl{
       position: absolute;
       left: 0;
       right: 0;
       border-top: 1px dashed var(--mzcs-border);
       pointer-events: none;
     }
-    .chart30 .gl.base {
+    .chart30 .gl.base{
       border-top-style: solid;
     }
-    .chart30 .gl i {
+    .chart30 .gl i{
       position: absolute;
       right: 0;
       top: -6px;
@@ -4681,7 +3321,7 @@ export class MzcsCard extends LitElement {
       color: var(--mzcs-text-dim);
       white-space: nowrap;
     }
-    .chart30 .avg30 {
+    .chart30 .avg30{
       position: absolute;
       left: 0;
       right: 30px;
@@ -4689,7 +3329,7 @@ export class MzcsCard extends LitElement {
       opacity: 0.9;
       pointer-events: none;
     }
-    .bubble30 {
+    .bubble30{
       position: absolute;
       top: 0;
       font-size: 11px;
@@ -4701,64 +3341,24 @@ export class MzcsCard extends LitElement {
       white-space: nowrap;
       pointer-events: none;
     }
-    .bubble30.center {
+    .bubble30.center{
       transform: translateX(-50%);
     }
-    .bubble30.right {
+    .bubble30.right{
       transform: translateX(-100%);
     }
-    .axis30 {
+    .axis30{
       padding-right: 30px;
     }
-    .pillrow {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 4px 0;
-      font-size: 12px;
-    }
-    .pill-label {
-      width: 56px;
-      flex: none;
-    }
-    .pill-track {
-      flex: 1;
-      height: 12px;
-      border-radius: 6px;
-      background: var(--mzcs-track);
-      overflow: hidden;
-      display: block;
-    }
-    .pill-fill {
-      display: block;
-      height: 12px;
-      border-radius: 6px;
-      background: var(--mzcs-accent);
-    }
-    .pill-fill.today-fill {
-      background: var(--mzcs-accent-bright);
-    }
-    .pill-hours {
-      width: 48px;
-      text-align: right;
-      flex: none;
-    }
-    button.pillrow {
-      width: 100%;
-      background: none;
-      border: none;
-      color: inherit;
-      cursor: pointer;
-      text-align: left;
-    }
-    .daydetail {
+
+    .daydetail{
       padding: 14px 2px 6px;
     }
-    .bubblerow {
+    .bubblerow{
       position: relative;
       height: 14px;
     }
-    .bubble {
+    .bubble{
       position: absolute;
       top: -10px;
       width: 20px;
@@ -4772,31 +3372,31 @@ export class MzcsCard extends LitElement {
       align-items: center;
       justify-content: center;
     }
-    .segtrack {
+    .segtrack{
       position: relative;
       height: 12px;
       border-radius: 6px;
       background: var(--mzcs-track);
       overflow: hidden;
     }
-    .seg {
+    .seg{
       position: absolute;
       top: 0;
       height: 12px;
       background: var(--mzcs-accent);
       display: block;
     }
-    .axis {
+    .axis{
       display: flex;
       justify-content: space-between;
       font-size: 9px;
       color: var(--mzcs-text-dim);
       margin-top: 2px;
     }
-    .managerow.master {
+    .managerow.master{
       font-weight: 500;
     }
-    .swatch {
+    .swatch{
       display: inline-block;
       width: 10px;
       height: 10px;
@@ -4804,27 +3404,27 @@ export class MzcsCard extends LitElement {
       margin-right: 6px;
       vertical-align: -1px;
     }
-    .managerow input[type='color'] {
+    .managerow input[type='color']{
       width: 44px;
       height: 26px;
       padding: 1px;
     }
-    .chip.togg {
+    .chip.togg{
       min-width: 44px;
     }
-    .chip.togg.on {
+    .chip.togg.on{
       background: var(--mzcs-good);
       border-color: var(--mzcs-good);
       color: #fff;
     }
-    .setuphead {
+    .setuphead{
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
       margin-bottom: 8px;
     }
-    .setrow {
+    .setrow{
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -4841,35 +3441,35 @@ export class MzcsCard extends LitElement {
       text-align: left;
       cursor: pointer;
     }
-    .setrow .l {
+    .setrow .l{
       display: block;
       font-weight: 600;
     }
-    .setrow .d {
+    .setrow .d{
       display: block;
       font-size: 12px;
       opacity: 0.7;
     }
-    .setrow.danger .l {
+    .setrow.danger .l{
       color: #ff8a80;
     }
-    .setline {
+    .setline{
       font-size: 12px;
       opacity: 0.7;
       margin: 8px 0 0;
     }
-    .zstatus {
+    .zstatus{
       font-size: 12px;
       line-height: 1.4;
       opacity: 0.7;
       margin: 0 0 6px;
     }
-    .modetabs {
+    .modetabs{
       display: flex;
       gap: 6px;
       margin: 8px 0;
     }
-    .modetabs button {
+    .modetabs button{
       flex: 1;
       min-height: 36px;
       font: inherit;
@@ -4881,12 +3481,12 @@ export class MzcsCard extends LitElement {
       cursor: pointer;
       opacity: 0.75;
     }
-    .modetabs button.on {
+    .modetabs button.on{
       opacity: 1;
       border-color: currentColor;
       font-weight: 500;
     }
-    .nowdot {
+    .nowdot{
       display: inline-block;
       width: 7px;
       height: 7px;
@@ -4895,18 +3495,18 @@ export class MzcsCard extends LitElement {
       background: var(--mzcs-good);
       vertical-align: middle;
     }
-    .modenote {
+    .modenote{
       font-size: 12px;
       line-height: 1.45;
       opacity: 0.8;
       margin: 4px 0 8px;
     }
-    .schedtabs {
+    .schedtabs{
       display: flex;
       margin: 0 0 8px;
       border-bottom: 1px solid var(--mzcs-track);
     }
-    .schedtabs button {
+    .schedtabs button{
       flex: 1;
       min-height: 40px;
       font: inherit;
@@ -4919,15 +3519,15 @@ export class MzcsCard extends LitElement {
       cursor: pointer;
     }
     .n-root .schedtabs button.on,
-    .schedtabs button.on {
+    .schedtabs button.on{
       opacity: 1;
       border-bottom: 2px solid currentColor;
     }
-    .danger-lead {
+    .danger-lead{
       border-left: 2px solid var(--mzcs-bad);
       padding-left: 8px;
     }
-    .confirmrow {
+    .confirmrow{
       display: flex;
       flex-direction: column;
       gap: 4px;
@@ -4935,13 +3535,13 @@ export class MzcsCard extends LitElement {
       font-size: 12px;
       color: var(--mzcs-muted);
     }
-    .confirmrow code {
+    .confirmrow code{
       color: var(--mzcs-text);
       background: var(--mzcs-track);
       border-radius: 4px;
       padding: 1px 4px;
     }
-    .confirmrow input {
+    .confirmrow input{
       background: var(--mzcs-track);
       border: 1px solid var(--mzcs-bad);
       border-radius: 6px;
@@ -4949,7 +3549,7 @@ export class MzcsCard extends LitElement {
       padding: 6px 8px;
       font-size: 13px;
     }
-    .objrow {
+    .objrow{
       display: grid;
       width: 100%;
       box-sizing: border-box;
@@ -4960,17 +3560,17 @@ export class MzcsCard extends LitElement {
       border-bottom: 0.5px solid var(--mzcs-border);
       cursor: pointer;
     }
-    .objname {
+    .objname{
       font-size: 13px;
       color: var(--mzcs-text);
     }
-    .objid {
+    .objid{
       grid-column: 1;
       font-size: 10px;
       color: var(--mzcs-muted);
       word-break: break-all;
     }
-    .objstat {
+    .objstat{
       grid-row: 1 / span 2;
       grid-column: 2;
       justify-self: end;
@@ -4980,98 +3580,51 @@ export class MzcsCard extends LitElement {
       padding: 2px 7px;
       white-space: nowrap;
     }
-    .objstat.ok {
+    .objstat.ok{
       background: var(--mzcs-good);
       color: #16202a;
     }
-    .objstat.warn {
+    .objstat.warn{
       background: var(--mzcs-warn);
       color: #16202a;
     }
-    .objstat.del {
+    .objstat.del{
       background: var(--mzcs-bad);
       color: #fff;
     }
-    .schedrow.unsaved {
-      border-left: 2px solid var(--mzcs-warn);
-    }
-    .unsavedchip {
-      font-size: 10px;
-      border-radius: 999px;
-      padding: 1px 6px;
-      margin-left: 6px;
-      background: var(--mzcs-warn);
-      color: #16202a;
-      text-transform: uppercase;
-      letter-spacing: 0.03em;
-    }
-    .opchip {
-      font-size: 10px;
-      border-radius: 999px;
-      padding: 1px 6px;
-      margin-left: 6px;
-      background: var(--mzcs-accent);
-      color: #16202a;
-      text-transform: uppercase;
-      letter-spacing: 0.03em;
-      cursor: pointer;
-    }
-    .opchip.paused {
-      background: transparent;
-      color: var(--mzcs-muted);
-      border: 1px solid var(--mzcs-muted);
-    }
-    .runchip {
+
+    .runchip{
       font-size: 11px;
       color: var(--mzcs-text-dim);
     }
-    .runchip.stale {
+    .runchip.stale{
       color: var(--mzcs-warn);
     }
-    .managerow select.holsel {
+    .managerow select.holsel{
       width: auto;
       max-width: 60%;
     }
-    .holtarget {
-      align-items: center;
-      gap: 6px;
-    }
-    .room.pickable {
-      cursor: pointer;
-    }
-    .room.picked {
-      box-shadow: inset 0 0 0 1px var(--mzcs-accent);
-    }
-    .usechip {
-      font-size: 10px;
-      color: var(--mzcs-accent-bright);
-      margin-right: 6px;
-    }
-    .roomnote {
-      font-size: 11px;
-      color: var(--mzcs-text-dim);
-      margin: 4px 2px 0;
-    }
-    .steerrefusal {
+
+    .steerrefusal{
       margin: 6px 0 0;
       font-size: 11px;
       color: var(--mzcs-warn);
     }
-    .dprows {
+    .dprows{
       background: var(--mzcs-surface);
       border: 1px solid var(--mzcs-border);
       border-radius: 10px;
       padding: 10px;
       margin: 4px 0 8px;
     }
-    .dprow {
+    .dprow{
       display: flex;
       align-items: center;
       gap: 8px;
       margin: 4px 0;
     }
     .dprow input,
-    .dprow select {
+    .dprow select{
       background: var(--mzcs-track);
       color: var(--mzcs-text);
       border: 1px solid var(--mzcs-border);
@@ -5081,23 +3634,23 @@ export class MzcsCard extends LitElement {
     }
     /* Backlog 61: from -> to -> room. The two times stay on one line; the room
        select (with its remove button) wraps under them at 300 px. */
-    .dprow {
+    .dprow{
       flex-wrap: wrap;
     }
-    .dptimes {
+    .dptimes{
       display: inline-flex;
       align-items: center;
       gap: 6px;
       flex: 0 0 auto;
     }
-    .dprow select {
+    .dprow select{
       flex: 1 1 120px;
     }
-    .dparrow {
+    .dparrow{
       color: var(--mzcs-text-dim);
       font-size: 12px;
     }
-    .cfgcallout {
+    .cfgcallout{
       background: var(--mzcs-surface);
       border: 1px solid var(--mzcs-accent);
       border-radius: 10px;
@@ -5106,13 +3659,13 @@ export class MzcsCard extends LitElement {
       color: var(--mzcs-text);
       margin: 0 0 8px;
     }
-    .cfgtabs {
+    .cfgtabs{
       display: flex;
       flex-wrap: wrap;
       gap: 6px;
       margin: 0 0 8px;
     }
-    .cfgtab {
+    .cfgtab{
       background: var(--mzcs-chip);
       color: var(--mzcs-text-dim);
       border: 1px solid var(--mzcs-border);
@@ -5121,48 +3674,48 @@ export class MzcsCard extends LitElement {
       font-size: 11px;
       cursor: pointer;
     }
-    .cfgtab.on {
+    .cfgtab.on{
       background: var(--mzcs-accent);
       color: #16202a;
       border-color: var(--mzcs-accent);
     }
-    .cfgrow {
+    .cfgrow{
       padding: 6px 2px;
       border-bottom: 1px solid var(--mzcs-track);
     }
-    .cfgmain {
+    .cfgmain{
       display: flex;
       justify-content: space-between;
       gap: 10px;
       align-items: baseline;
     }
-    .cfglabel {
+    .cfglabel{
       color: var(--mzcs-text);
       font-size: 13px;
     }
-    .cfgvalue {
+    .cfgvalue{
       color: var(--mzcs-text-dim);
       font-size: 12px;
       text-align: right;
       overflow-wrap: anywhere;
     }
-    .cfgdetail {
+    .cfgdetail{
       margin: 2px 0 0;
       font-size: 11px;
       color: var(--mzcs-text-dim);
       overflow-wrap: anywhere;
     }
-    .unsavedhint {
+    .unsavedhint{
       font-size: 11px;
       margin: 4px 2px 0;
       color: var(--mzcs-warn);
     }
-    .rt-fail {
+    .rt-fail{
       font-size: 11px;
       margin: 6px 0;
       color: var(--mzcs-warn);
     }
-    .diagopt {
+    .diagopt{
       display: flex;
       align-items: center;
       gap: 8px;
@@ -5170,7 +3723,7 @@ export class MzcsCard extends LitElement {
       color: var(--mzcs-text-dim);
       margin: 6px 0;
     }
-    .diagbox {
+    .diagbox{
       width: 100%;
       min-height: 150px;
       margin-top: 8px;
@@ -5185,35 +3738,9 @@ export class MzcsCard extends LitElement {
       resize: vertical;
       white-space: pre;
     }
-    .stalechip {
-      font-size: 10px;
-      border-radius: 999px;
-      padding: 1px 6px;
-      margin-right: 6px;
-      background: var(--mzcs-track);
-      border: 0.5px solid var(--mzcs-border);
-      text-transform: uppercase;
-      letter-spacing: 0.03em;
-    }
-    /* Item 36: last-seen age. Muted so a healthy row stays quiet; amber once
-       past the ageing threshold. Sized like the stale chip so the two never
-       fight for the row's height. */
-    .agechip {
-      font-size: 10px;
-      border-radius: 999px;
-      padding: 1px 6px;
-      margin-right: 6px;
-      color: var(--mzcs-text-dim);
-      background: var(--mzcs-track);
-      border: 0.5px solid var(--mzcs-border);
-      letter-spacing: 0.03em;
-    }
-    .agechip.ageing {
-      color: var(--mzcs-warn);
-      border-color: var(--mzcs-warn);
-    }
+
     .managerow input,
-    .managerow select {
+    .managerow select{
       width: 90px;
       background: var(--mzcs-track);
       border: 0.5px solid var(--mzcs-border);

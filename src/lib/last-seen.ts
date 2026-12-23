@@ -3,37 +3,8 @@
 // decision here is unit-testable in a node environment.
 
 import type { HassLike } from '../ha-types';
-import type { LastSeenMode, RoomSensorConfig, ZoneConfig } from '../types';
+import type { RoomSensorConfig, ZoneConfig } from '../types';
 import { normalizeRoomSensors, tidyRoomSensorRow } from '../types';
-
-/**
- * Compact single-unit age for the room rows. Single unit on purpose: at the
- * 300px wall-panel width the age, the deviation badge and the reading all
- * compete for the row, and "2h 5m" buys precision nobody reads at the cost of
- * the room name (item 31). Under a minute reads "now" - a device that just
- * spoke is not aging.
- */
-export function formatAge(ms: number): string {
-  if (!Number.isFinite(ms) || ms < 0) return '';
-  const s = Math.floor(ms / 1000);
-  if (s < 60) return 'now';
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h`;
-  return `${Math.floor(h / 24)}d`;
-}
-
-/**
- * Whether a row's age label renders. `ageMs === undefined` means no usable
- * companion - never show anything, whatever the mode says (item 36
- * non-negotiable 1: no companion is a first-class state).
- */
-export function ageVisible(mode: LastSeenMode, ageMs: number | undefined, ageingMs: number): boolean {
-  if (ageMs === undefined || mode === 'off') return false;
-  if (mode === 'always') return true;
-  return ageMs >= ageingMs;
-}
 
 /** Whether an age has crossed the ageing threshold (drives the amber styling). */
 export function ageing(ageMs: number | undefined, ageingMs: number): boolean {

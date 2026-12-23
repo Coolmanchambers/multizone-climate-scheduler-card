@@ -5,7 +5,7 @@
 import { LitElement, html, css, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import type { HassLike } from './ha-types';
-import type { MzcsCardConfig, ZoneConfig, LastSeenMode } from './types';
+import type { MzcsCardConfig, ZoneConfig } from './types';
 import { normalizeCardConfig, normalizeRoomSensors, tidyRoomSensorRow, resolveDisplay, DEFAULT_AGEING_MINUTES, DEFAULT_STALE_HOURS } from './types';
 import { lastSeenSuggestion, planBulkLastSeen, applyBulkLastSeen, withLastSeen, type BulkLastSeenRow } from './lib/last-seen';
 import { slugify, RESERVED_SLUGS, MODE_KEYS, MODE_LABELS, zoneModes } from './lib/naming';
@@ -616,45 +616,6 @@ export class MzcsCardEditor extends LitElement {
         </p>
 
         <h4>Display</h4>
-        <label class="fieldrow">
-          Last-seen age on room rows
-          <select
-            .value=${resolveDisplay(c.display).lastSeen}
-            @change=${(e: Event) =>
-              // this._config, not the render-scope config: change events can
-              // land faster than Lit re-renders, and a stale spread here would
-              // silently drop the edit before it (browser-measured).
-              this._emit({
-                display: {
-                  ...this._config?.display,
-                  last_seen: (e.target as HTMLSelectElement).value as LastSeenMode,
-                },
-              })}
-          >
-            <option value="always">Always</option>
-            <option value="ageing">Only when ageing</option>
-            <option value="off">Off</option>
-          </select>
-        </label>
-        <p class="muted">
-          Shows how long since a room sensor's device actually reported, on rows whose
-          last-seen entity is set and reporting. Rows without one are unaffected.
-        </p>
-        <label class="fieldrow">
-          Ageing threshold (minutes)
-          <input
-            type="number"
-            min="1"
-            .value=${String(resolveDisplay(c.display).ageingMs / 60_000)}
-            @change=${(e: Event) => {
-              const v = Number((e.target as HTMLInputElement).value);
-              const display = { ...this._config?.display } as NonNullable<MzcsCardConfig['display']>;
-              if (Number.isFinite(v) && v > 0) display.ageing_minutes = v;
-              else delete display.ageing_minutes;
-              this._emit({ display });
-            }}
-          />
-        </label>
         <label class="fieldrow">
           Stale after (hours)
           <input

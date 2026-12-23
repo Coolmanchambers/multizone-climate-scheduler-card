@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## [Unreleased]
 
+### Changed
+- **One layout: the round dial.** The card always shows the round-dial layout. A saved `layout:` value (`nest`, `classic` or anything else) is accepted and ignored, so no config needs editing. The classic layout's code and styles are removed. What only classic had moved over:
+  - On an off-peak day the dial shows an off-peak chip; tap it to treat today as a normal day, and tap again to undo.
+  - The Schedule page shows the next block, the same off-peak chip, and **Apply now**. Under room control, Apply now runs the zone's room control automation, its only writer.
+  - Energy History has a 10 days / 30 days switch (the 30-day view reads long-term statistics) and today's runtime against what the card has learned to expect.
+  - Schedules with off periods, made in Home Assistant's own editor, now show and edit on the Schedule page. An off period shows as an Off bubble and stays off when the day is saved.
+- The editor no longer offers "Last-seen age on room rows" or "Ageing threshold": the round dial shows a sensor's age its own way. Saved values are ignored.
+
 ### Fixed
 - **Room control: a hold now ends when the block changes, not by the clock.** A hold used to end at the schedule's next event. At a block time a run could see the clock pass before the schedule flipped, so it wrote the old block's temperature and then the new one a second later (a short burst of heating or cooling). A night block is stored as two rows, so a change made late in the evening ended at midnight. Now a hold ends on a new block (name, mode or temperatures) or a thermostat mode change; a schedule that never changes ends it after 24 hours. Installs with room control plan an Update for each room control automation on their next dry-run.
 

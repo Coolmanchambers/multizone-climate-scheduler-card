@@ -17,10 +17,8 @@ import {
   resolveEcoPreset,
   resolveOffPeak,
   resolveDisplay,
-  DEFAULT_AGEING_MINUTES,
   DEFAULT_STALE_HOURS,
 } from '../types';
-import { defaultSeasons } from './provisioning';
 
 export interface SummaryRow {
   label: string;
@@ -88,10 +86,9 @@ export function configSummary(raw: MzcsCardConfig): SummaryGroup[] {
   // Contract v2: seasons no longer schedule anything. Apply still reads them
   // to find an upgraded install's old season objects (deleted) and the weeks
   // its mode schedules are seeded from. An absent block MEANS Summer+Winter.
-  const seasonList = config.seasons ?? defaultSeasons();
-  const seasonsDefaulted = config.seasons === undefined;
-  const seasons: SummaryRow[] = seasonList.map((s) => ({
-    label: `${s.name || '(unnamed)'}${seasonsDefaulted ? ' (default)' : ''}`,
+  // A new install names none, and then the section is left out.
+  const seasons: SummaryRow[] = (config.seasons ?? []).map((s) => ({
+    label: s.name || '(unnamed)',
     value: 'upgrade only',
     detail: `key: ${String(s.key)}. Its old schedules seed the mode schedules once, then are deleted.`,
   }));
@@ -137,28 +134,24 @@ export function configSummary(raw: MzcsCardConfig): SummaryGroup[] {
 
   const d = resolveDisplay(config.display);
   const display: SummaryRow[] = [
-    { label: 'Last-seen age on room rows', value: d.lastSeen },
-    {
-      label: 'Ageing threshold',
-      value: `${d.ageingMs / 60_000} min${d.ageingMs === DEFAULT_AGEING_MINUTES * 60_000 && config.display?.ageing_minutes === undefined ? ' (default)' : ''}`,
-    },
     {
       label: 'Stale after',
       value: `${d.staleMs / 3_600_000} h${d.staleMs === DEFAULT_STALE_HOURS * 3_600_000 && config.display?.stale_hours === undefined ? ' (default)' : ''}`,
     },
     { label: 'Entity prefix', value: config.prefix ?? 'climate' },
-    // Item 51: the resolved value is what provisioning uses; absent = HA's unit system.
+    // Item 51: the resolved value is what provisioning uses; absent = °F (resolveUnits), never HA's own.
     {
       label: 'Temperature units',
-      value: config.units === 'C' || config.units === 'F' ? `°${config.units}` : "Home Assistant's (default)",
+      value: config.units === 'C' || config.units === 'F' ? `°${config.units}` : '°F (default)',
     },
     { label: 'Weather entity', value: config.weather_entity ?? 'none - outdoor tracking and learning off' },
   ];
 
-  return [
+  const groups: SummaryGroup[] = [
     { key: 'zones', label: 'Zones & Rooms', rows: zones },
     { key: 'seasons', label: 'Old seasons (upgrade only)', rows: seasons },
     { key: 'features', label: 'Features', rows: features },
     { key: 'display', label: 'Display & Advanced', rows: display },
   ];
+  return groups.filter((g) => g.rows.length > 0 || g.key !== 'seasons');
 }

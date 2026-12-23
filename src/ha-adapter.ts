@@ -123,11 +123,6 @@ export function hvacModes(hass: HassLike, entityId: string): string[] {
   return Array.isArray(m) ? m.filter((x): x is string => typeof x === 'string') : [];
 }
 
-export function ecoSupported(hass: HassLike, entityId: string, preset = 'eco'): boolean {
-  const p = hass.states[entityId]?.attributes.preset_modes;
-  return Array.isArray(p) && p.includes(preset);
-}
-
 export function ecoActive(hass: HassLike, entityId: string, preset = 'eco'): boolean {
   return hass.states[entityId]?.attributes.preset_mode === preset;
 }

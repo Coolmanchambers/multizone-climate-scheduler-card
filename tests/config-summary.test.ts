@@ -85,8 +85,6 @@ describe('STANDING RULE: every editor-written key influences the Config tab', ()
     ['features.eco_preset', (c) => ({ ...c, features: { ...c.features, eco_preset: false } })],
     ['features.off_peak_entity', (c) => ({ ...c, features: { ...c.features, off_peak_entity: undefined } })],
     ['features.steering', (c) => ({ ...c, features: { ...c.features, steering: undefined } })],
-    ['display.last_seen', (c) => ({ ...c, display: { ...c.display, last_seen: 'off' } })],
-    ['display.ageing_minutes', (c) => ({ ...c, display: { ...c.display, ageing_minutes: 90 } })],
     ['display.stale_hours', (c) => ({ ...c, display: { ...c.display, stale_hours: 8 } })],
   ];
 
@@ -100,10 +98,9 @@ describe('STANDING RULE: every editor-written key influences the Config tab', ()
 describe('content rules', () => {
   it('marks unset display values as defaults, and set ones not', () => {
     const s = JSON.stringify(configSummary({ ...FULL, display: undefined }));
-    expect(s).toContain('45 min (default)');
     expect(s).toContain('3 h (default)');
-    expect(flat(FULL)).toContain('30 min');
-    expect(flat(FULL)).not.toContain('30 min (default)');
+    expect(flat(FULL)).toContain('5 h');
+    expect(flat(FULL)).not.toContain('5 h (default)');
   });
 
   it('resolves the standby preset like the engine does, default labeled', () => {
@@ -154,10 +151,13 @@ describe('content rules', () => {
     expect(JSON.stringify(configSummary(FULL))).toContain('10 / 20 min');
   });
 
-  it('absent seasons show the Summer/Winter defaults the card actually runs (browser-caught)', () => {
-    const s = JSON.stringify(configSummary({ ...FULL, seasons: undefined }));
-    expect(s).toContain('Summer (default)');
-    expect(s).toContain('Winter (default)');
+  it('beta.8: a config with no seasons shows no Old seasons section; one that names them does', () => {
+    expect(configSummary({ ...FULL, seasons: undefined }).map((g) => g.key)).not.toContain('seasons');
+    expect(configSummary(FULL).map((g) => g.key)).toContain('seasons');
+  });
+
+  it('beta.8: unset units read °F (default), what provisioning uses', () => {
+    expect(JSON.stringify(configSummary({ ...FULL, units: undefined }))).toContain('°F (default)');
   });
 
   it('a refused config (colliding season keys) still renders instead of throwing', () => {

@@ -9,7 +9,6 @@ import {
   usingLine,
   dialAngle,
   dialRange,
-  isNestLayout,
   modeSections,
   ecoAvailable,
   fanKind,
@@ -30,25 +29,6 @@ const summary = (p: Partial<ClimateSummary>): ClimateSummary => ({
   inside: 76,
   humidity: null,
   ...p,
-});
-
-describe('layout opt-in', () => {
-  it('only the exact value nest opts in', () => {
-    expect(isNestLayout({ layout: 'nest' })).toBe(true);
-    expect(isNestLayout({})).toBe(false);
-    expect(isNestLayout({ layout: 'Nest' })).toBe(false);
-    expect(isNestLayout({ layout: true })).toBe(false);
-    expect(isNestLayout(undefined)).toBe(false);
-  });
-  it('an existing config gains no layout key through normalisation', () => {
-    const cfg = normalizeCardConfig({ type: 'x', zones: [{ entity: 'climate.a', name: 'A' }] });
-    expect('layout' in cfg).toBe(false);
-    expect(isNestLayout(cfg)).toBe(false);
-  });
-  it('a nest config keeps its layout', () => {
-    const cfg = normalizeCardConfig({ type: 'x', layout: 'nest', zones: [{ entity: 'climate.a', name: 'A' }] });
-    expect(isNestLayout(cfg)).toBe(true);
-  });
 });
 
 describe('age chip thresholds', () => {

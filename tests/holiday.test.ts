@@ -8,7 +8,6 @@ import {
   deriveHolidayWeek,
   isDerivedSource,
   holidayRowsInUse,
-  holidayDayKey,
   weeksMatch,
 } from '../src/lib/holiday';
 import type { Week } from '../src/lib/schedule-view';
@@ -159,35 +158,6 @@ describe('item 63: the pure derivation', () => {
     expect(isDerivedSource('Custom')).toBe(false);
     expect(isDerivedSource('Weekend rows')).toBe(true);
     expect(isDerivedSource('nonsense')).toBe(false);
-  });
-
-  it('holidayDayKey names the day whose rows a source puts in force (the drawer "today" badge)', () => {
-    // Reported 2026-09-07: on the holiday the drawer badged "Weekdays today" while
-    // the engine was running the Weekend rows - it said the opposite of what
-    // was happening.
-    expect(holidayDayKey('Weekend rows', 'monday')).toBe('saturday'); // the day deriveHolidayWeek copies
-    expect(holidayDayKey('Sunday', 'monday')).toBe('sunday');
-    expect(holidayDayKey('Wednesday', 'monday')).toBe('wednesday');
-    // Custom rows live in the holiday schedule; no season set shows them.
-    expect(holidayDayKey('Custom', 'monday')).toBeNull();
-    // The default and anything unrecognised keep the real day.
-    expect(holidayDayKey('Weekday rows', 'monday')).toBe('monday');
-    expect(holidayDayKey(undefined, 'friday')).toBe('friday');
-    expect(holidayDayKey('unavailable', 'friday')).toBe('friday');
-  });
-
-  it('the day it names is the day deriveHolidayWeek actually copies, for every source', () => {
-    // The badge and the sync must never disagree: whatever day the badge
-    // points at is the day whose rows the holiday schedule holds.
-    const day = (name: string, t: number): TimeRange[] => [{ from: '00:00:00', to: '24:00:00', data: { block: name, mode: 'cool', cool_temp: t } }];
-    const main: Week = {
-      monday: day('Mon', 71), tuesday: day('Tue', 72), wednesday: day('Wed', 73), thursday: day('Thu', 74),
-      friday: day('Fri', 75), saturday: day('Sat', 76), sunday: day('Sun', 77),
-    };
-    for (const src of ['Weekend rows', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']) {
-      const key = holidayDayKey(src, 'monday')!;
-      expect(deriveHolidayWeek(main, src)!.monday, src).toEqual(main[key]);
-    }
   });
 
   it('holidayRowsInUse is true for every source but the default (and for nothing that is not a source)', () => {

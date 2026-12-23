@@ -33,30 +33,26 @@ describe('contract v2 Schedule page', () => {
   it('unsaved edits pin their tab against a live mode change', () => {
     const view = bodyOf('private _viewMode');
     // a finished round-dial autosave leaves an empty pending map: that is no pin
-    expect(view).toContain('this._schedEdited.size > 0 || (this._nsPending?.schedId === loaded && this._nsPending.days.size > 0)');
+    expect(view).toContain('(this._nsPending?.schedId === loaded && this._nsPending.days.size > 0)');
     // the pin sits after an explicit pick and before the live-mode fallback
     expect(view.indexOf('picked && modes.includes(picked)')).toBeLessThan(view.indexOf('const loaded'));
     expect(view.indexOf('const loaded')).toBeLessThan(view.indexOf('return this._liveMode(zone) ?? modes[0] ?? null;'));
   });
 
   it('the next-block line uses live holiday rows only on the live tab', () => {
-    const row = bodyOf('private _renderSchedule');
-    expect(row).toContain('const holLive = !editingHoliday && this._holidayInUse(zone);');
-    expect(row).toContain('const holInUse = viewIsLive && holLive;');
+    const row = bodyOf('private _renderNextLine');
+    expect(row).toContain('const week = !editingHoliday && viewIsLive && this._holidayInUse(zone) ? this._holidayWeek : this._schedWeek;');
+    expect(row).toContain('const viewIsLive = !!viewMode && viewMode === this._liveMode(zone);');
     // the off-peak chip is live status, whatever tab is on screen
-    expect(row).toContain('? `Off-peak · ${holLive || !holidayRowsInUse(holSource)');
-    expect(bodyOf('private _renderScheduleBody')).toContain('this._viewMode(zone) === this._liveMode(zone)');
+    expect(bodyOf('private _renderOffPeakChip')).toContain('const holLive = this._holidayInUse(zone);');
   });
 
-  it('a tab switch is refused while edits would be lost', () => {
+  it('a tab switch saves a waiting edit on the rows it was made on first', () => {
     const tabs = bodyOf('private _renderModeTabs');
-    expect(tabs).toContain("this._schedNotice = 'Save or discard your edits before switching mode.';");
-    expect(tabs).toContain('this._nsClose();');
+    expect(tabs.indexOf('this._nsClose();')).toBeLessThan(tabs.indexOf('this._modeTab = new Map(this._modeTab).set(slug, m);'));
   });
 
-  it('a modes: [] zone shows the no-schedule state in both layouts', () => {
+  it('a modes: [] zone shows the no-schedule state', () => {
     expect(bodyOf('private _renderNestSchedule')).toContain('zoneModes(zone).length === 0');
-    expect(bodyOf('private _renderSchedulePanel')).toContain('zoneModes(zone).length === 0');
-    expect(bodyOf('private _renderSchedule')).toContain('if (zoneModes(zone).length === 0)');
   });
 });

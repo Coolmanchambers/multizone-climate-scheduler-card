@@ -10,6 +10,8 @@ export interface ScheduleBlock {
   mode: BlockMode;
   cool_temp: number | null;
   heat_temp: number | null;
+  /** an off period (no range at all, as Home Assistant's own editor makes): saved as a gap */
+  gap?: true;
 }
 
 export interface TimeRange {
