@@ -1,5 +1,7 @@
 import '../src/multizone-climate-scheduler-card';
 import { MockHass } from './mock-hass';
+import { FakeHa, type HaDump } from '../tests/fixtures/fake-ha';
+import install0717 from '../tests/fixtures/install-0717.json';
 import type { MzcsCardConfig } from '../src/types';
 
 // ha-card doesn't exist outside HA; give it a minimal look so the harness renders.
@@ -194,21 +196,33 @@ const card = document.createElement('multizone-climate-scheduler-card') as HTMLE
 // then, after a real Apply through the card's buttons: applied | edited | control.
 const fresh = new URLSearchParams(location.hash.slice(1)).get('new');
 const [freshUnits, freshStep] = (fresh ?? '').split('-');
-if (fresh) {
+// Upgrade walk-through (0.8.0): `#up=<step>` starts from the install v0.7.17 itself provisioned.
+// Steps: before | preview, then, after Apply through the card's buttons: applied | second | schedule | zones | objects.
+const up = new URLSearchParams(location.hash.slice(1)).get('up');
+if (up) {
+  card.setConfig(install0717.card_config as unknown as MzcsCardConfig);
+} else if (fresh) {
   const units = freshUnits === 'C' ? 'C' : 'F';
   const zones =
     freshStep === 'empty' ? [] : freshStep === 'nostat' ? [{ entity: '', name: 'Zone 1' }] : [{ entity: 'climate.upstairs_thermostat', name: 'Upstairs' }];
   card.setConfig({ type: 'custom:multizone-climate-scheduler-card', prefix: 'newhome', units, zones } as unknown as MzcsCardConfig);
 } else card.setConfig(config);
-card.hass = hass.snapshot();
-hass.onChange(() => {
+if (up) {
+  const at = new Date();
+  const ha = new FakeHa(install0717.ha as unknown as HaDump, at);
+  card.hass = ha.hass();
+  ha.onChange(() => (card.hass = ha.hass()));
+} else {
   card.hass = hass.snapshot();
-});
+  hass.onChange(() => {
+    card.hass = hass.snapshot();
+  });
+}
 document.getElementById('mount')!.appendChild(card);
 
 // Shot mode (docs screenshots): `#shot=<view>` hides the harness chrome and
 // pre-opens one panel so a headless capture gets a clean, real render.
-// Views: main (home tiles) | zone | controls (mode sheet) | schedule | runtime | runtime30 | setup | tab-<setup tab> | preview
+// Views: main (home tiles) | zone | controls (mode sheet) | eco | fan | schedule | bubble | sensors | runtime | day | runtime30 | setup | tab-<setup tab> | preview
 const shot = new URLSearchParams(location.hash.slice(1)).get('shot');
 if (shot) {
   document.querySelectorAll('h1, .controls, pre').forEach((el) => el.remove());
@@ -248,6 +262,16 @@ if (shot) {
     if (shot === 'schedule') nest({ page: 'schedule' });
     if (shot === 'runtime' || shot === 'runtime30') nest({ page: 'history' });
     if (shot === 'runtime30') c._rtRange = 30;
+    // Phone-pass states: one tap further in than the docs screenshots.
+    const root = (card as unknown as { shadowRoot: ShadowRoot }).shadowRoot;
+    if (shot === 'eco' || shot === 'fan') nest({ sheet: shot });
+    if (shot === 'bubble' || shot === 'sensors') nest({ page: 'schedule' });
+    if (shot === 'sensors') c._schedTab = 'sensors';
+    if (shot === 'bubble') setTimeout(() => root.querySelector<HTMLButtonElement>('.ns .bub')?.click(), 300);
+    if (shot === 'day') {
+      nest({ page: 'history' });
+      setTimeout(() => root.querySelectorAll<HTMLButtonElement>('.n-hrow')[1]?.click(), 300);
+    }
     if (shot === 'setup') c._setupOpen = true;
     if (shot.startsWith('tab-')) {
       c._setupOpen = true;
@@ -327,6 +351,32 @@ async function afterApply(c: Record<string, unknown> & { requestUpdate(): void; 
     note.textContent += `\nEdited Monday ${mon[0]!.from.slice(0, 5)} ${field}: ${before} -> ${stored} (read back from the stored schedule).`;
   }
   c.requestUpdate();
+}
+
+if (up) {
+  document.querySelectorAll('h1, .controls, pre').forEach((el) => el.remove());
+  const c = card as unknown as Record<string, unknown> & { requestUpdate(): void; _openSetup(): void; _setSetupTab(t: string): void; _runDryRun(): Promise<void>; _closeSetup(): void };
+  setTimeout(async () => {
+    if (up === 'before') return;
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const button = (text: string) => [...(card as unknown as { shadowRoot: ShadowRoot }).shadowRoot.querySelectorAll('button')].find((b) => b.textContent!.trim().startsWith(text));
+    c._openSetup();
+    c._setSetupTab('setup');
+    await c._runDryRun();
+    if (up === 'preview') return;
+    await wait(100);
+    button('Apply')!.click();
+    await wait(100);
+    button('Confirm: apply')!.click();
+    while (c._execRunning || !c._execResult) await wait(50);
+    if (up === 'second') await c._runDryRun();
+    if (up === 'zones' || up === 'objects') c._setSetupTab(up);
+    if (up === 'schedule') {
+      c._closeSetup();
+      c._nest = { ...(c._nest as object), view: 'zone', page: 'schedule' };
+    }
+    c.requestUpdate();
+  }, 300);
 }
 
 // Harness controls

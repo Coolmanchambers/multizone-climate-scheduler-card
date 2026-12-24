@@ -1,0 +1,3316 @@
+{
+ "made_by": "v0.7.17 via scripts/capture-install.ts",
+ "card_config": {
+  "type": "custom:multizone-climate-scheduler-card",
+  "prefix": "climate",
+  "layout": "classic",
+  "zones": [
+   {
+    "entity": "climate.zone_a",
+    "name": "Upstairs",
+    "room_sensors": [
+     "sensor.bedroom_1_temperature"
+    ]
+   },
+   {
+    "entity": "climate.zone_b",
+    "name": "Downstairs"
+   },
+   {
+    "entity": "climate.zone_c",
+    "name": "Studio"
+   }
+  ],
+  "seasons": [
+   {
+    "key": "summer",
+    "name": "Summer",
+    "default_mode": "cool"
+   },
+   {
+    "key": "winter",
+    "name": "Winter",
+    "default_mode": "heat"
+   }
+  ],
+  "features": {
+   "off_peak_entity": "binary_sensor.off_peak_today"
+  },
+  "weather_entity": "weather.home"
+ },
+ "ha": {
+  "states": {
+   "climate.zone_a": {
+    "state": "cool",
+    "attributes": {
+     "friendly_name": "Upstairs thermostat",
+     "hvac_modes": [
+      "off",
+      "heat",
+      "cool",
+      "heat_cool"
+     ],
+     "hvac_action": "idle",
+     "current_temperature": 76,
+     "temperature": 78,
+     "target_temp_low": null,
+     "target_temp_high": null,
+     "min_temp": 50,
+     "max_temp": 90,
+     "fan_modes": [
+      "on",
+      "off"
+     ],
+     "fan_mode": "off",
+     "preset_modes": [
+      "none",
+      "eco"
+     ],
+     "preset_mode": "none"
+    }
+   },
+   "climate.zone_b": {
+    "state": "cool",
+    "attributes": {
+     "friendly_name": "Downstairs thermostat",
+     "hvac_modes": [
+      "off",
+      "heat",
+      "cool",
+      "heat_cool"
+     ],
+     "hvac_action": "idle",
+     "current_temperature": 77,
+     "temperature": 78,
+     "target_temp_low": null,
+     "target_temp_high": null,
+     "min_temp": 50,
+     "max_temp": 90,
+     "fan_modes": [
+      "on",
+      "off"
+     ],
+     "fan_mode": "off",
+     "preset_modes": [
+      "none",
+      "eco"
+     ],
+     "preset_mode": "none"
+    }
+   },
+   "climate.zone_c": {
+    "state": "cool",
+    "attributes": {
+     "friendly_name": "Studio thermostat",
+     "hvac_modes": [
+      "off",
+      "heat",
+      "cool",
+      "heat_cool"
+     ],
+     "hvac_action": "idle",
+     "current_temperature": 78,
+     "temperature": 78,
+     "target_temp_low": null,
+     "target_temp_high": null,
+     "min_temp": 50,
+     "max_temp": 90,
+     "fan_modes": [
+      "on",
+      "off"
+     ],
+     "fan_mode": "off",
+     "preset_modes": [
+      "none",
+      "eco"
+     ],
+     "preset_mode": "none"
+    }
+   },
+   "sensor.bedroom_1_temperature": {
+    "state": "75",
+    "attributes": {
+     "friendly_name": "Bedroom 1 temperature",
+     "unit_of_measurement": "°F"
+    }
+   },
+   "binary_sensor.off_peak_today": {
+    "state": "off",
+    "attributes": {
+     "friendly_name": "Off peak today"
+    }
+   },
+   "weather.home": {
+    "state": "sunny",
+    "attributes": {
+     "friendly_name": "Home",
+     "temperature": 95
+    }
+   },
+   "timer.climate_upstairs_fan": {
+    "state": "idle",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate Upstairs fan",
+     "restore": true,
+     "duration": "0:30:00"
+    }
+   },
+   "binary_sensor.climate_upstairs_running": {
+    "state": "unknown",
+    "attributes": {
+     "friendly_name": "Climate Upstairs running"
+    }
+   },
+   "sensor.climate_upstairs_runtime_today": {
+    "state": "unknown",
+    "attributes": {
+     "friendly_name": "Climate Upstairs runtime today"
+    }
+   },
+   "sensor.climate_upstairs_runtime_mirror": {
+    "state": "unknown",
+    "attributes": {
+     "friendly_name": "Climate Upstairs runtime mirror"
+    }
+   },
+   "input_text.climate_upstairs_runtime_model": {
+    "state": "",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate Upstairs runtime model",
+     "max": 255
+    }
+   },
+   "sensor.climate_upstairs_runtime_expected": {
+    "state": "unknown",
+    "attributes": {
+     "friendly_name": "Climate Upstairs expected runtime"
+    }
+   },
+   "input_text.climate_upstairs_applied_block": {
+    "state": "",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate Upstairs applied block",
+     "max": 255
+    }
+   },
+   "input_boolean.climate_upstairs_enabled": {
+    "state": "off",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate Upstairs enabled"
+    }
+   },
+   "schedule.climate_upstairs_summer": {
+    "state": "on",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate Upstairs Summer",
+     "block": "Away",
+     "mode": "cool",
+     "cool_temp": 82
+    }
+   },
+   "schedule.climate_upstairs_summer_holiday": {
+    "state": "on",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate Upstairs Summer holiday",
+     "block": "Holiday",
+     "mode": "cool",
+     "cool_temp": 79
+    }
+   },
+   "schedule.climate_upstairs_winter": {
+    "state": "on",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate Upstairs Winter",
+     "block": "Day",
+     "mode": "heat",
+     "heat_temp": 69
+    }
+   },
+   "schedule.climate_upstairs_winter_holiday": {
+    "state": "on",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate Upstairs Winter holiday",
+     "block": "Day",
+     "mode": "heat",
+     "heat_temp": 68
+    }
+   },
+   "input_select.climate_upstairs_holiday_source": {
+    "state": "Custom",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate Upstairs holiday source",
+     "options": [
+      "Weekday rows",
+      "Weekend rows",
+      "Monday",
+      "Tuesday",
+      "Wednesday",
+      "Thursday",
+      "Friday",
+      "Saturday",
+      "Sunday",
+      "Custom"
+     ]
+    }
+   },
+   "timer.climate_downstairs_fan": {
+    "state": "idle",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate Downstairs fan",
+     "restore": true,
+     "duration": "0:30:00"
+    }
+   },
+   "binary_sensor.climate_downstairs_running": {
+    "state": "unknown",
+    "attributes": {
+     "friendly_name": "Climate Downstairs running"
+    }
+   },
+   "sensor.climate_downstairs_runtime_today": {
+    "state": "unknown",
+    "attributes": {
+     "friendly_name": "Climate Downstairs runtime today"
+    }
+   },
+   "sensor.climate_downstairs_runtime_mirror": {
+    "state": "unknown",
+    "attributes": {
+     "friendly_name": "Climate Downstairs runtime mirror"
+    }
+   },
+   "input_text.climate_downstairs_runtime_model": {
+    "state": "",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate Downstairs runtime model",
+     "max": 255
+    }
+   },
+   "sensor.climate_downstairs_runtime_expected": {
+    "state": "unknown",
+    "attributes": {
+     "friendly_name": "Climate Downstairs expected runtime"
+    }
+   },
+   "input_text.climate_downstairs_applied_block": {
+    "state": "",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate Downstairs applied block",
+     "max": 255
+    }
+   },
+   "input_boolean.climate_downstairs_enabled": {
+    "state": "off",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate Downstairs enabled"
+    }
+   },
+   "schedule.climate_downstairs_summer": {
+    "state": "on",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate Downstairs Summer",
+     "block": "Out",
+     "mode": "off"
+    }
+   },
+   "schedule.climate_downstairs_summer_holiday": {
+    "state": "on",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate Downstairs Summer holiday",
+     "block": "Day",
+     "mode": "cool",
+     "cool_temp": 78
+    }
+   },
+   "schedule.climate_downstairs_winter": {
+    "state": "on",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate Downstairs Winter",
+     "block": "Day",
+     "mode": "heat",
+     "heat_temp": 68
+    }
+   },
+   "schedule.climate_downstairs_winter_holiday": {
+    "state": "on",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate Downstairs Winter holiday",
+     "block": "Day",
+     "mode": "heat",
+     "heat_temp": 68
+    }
+   },
+   "input_select.climate_downstairs_holiday_source": {
+    "state": "Weekend rows",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate Downstairs holiday source",
+     "options": [
+      "Weekday rows",
+      "Weekend rows",
+      "Monday",
+      "Tuesday",
+      "Wednesday",
+      "Thursday",
+      "Friday",
+      "Saturday",
+      "Sunday",
+      "Custom"
+     ]
+    }
+   },
+   "timer.climate_studio_fan": {
+    "state": "idle",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate Studio fan",
+     "restore": true,
+     "duration": "0:30:00"
+    }
+   },
+   "binary_sensor.climate_studio_running": {
+    "state": "unknown",
+    "attributes": {
+     "friendly_name": "Climate Studio running"
+    }
+   },
+   "sensor.climate_studio_runtime_today": {
+    "state": "unknown",
+    "attributes": {
+     "friendly_name": "Climate Studio runtime today"
+    }
+   },
+   "sensor.climate_studio_runtime_mirror": {
+    "state": "unknown",
+    "attributes": {
+     "friendly_name": "Climate Studio runtime mirror"
+    }
+   },
+   "input_text.climate_studio_runtime_model": {
+    "state": "",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate Studio runtime model",
+     "max": 255
+    }
+   },
+   "sensor.climate_studio_runtime_expected": {
+    "state": "unknown",
+    "attributes": {
+     "friendly_name": "Climate Studio expected runtime"
+    }
+   },
+   "input_text.climate_studio_applied_block": {
+    "state": "",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate Studio applied block",
+     "max": 255
+    }
+   },
+   "input_boolean.climate_studio_enabled": {
+    "state": "off",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate Studio enabled"
+    }
+   },
+   "schedule.climate_studio_summer": {
+    "state": "on",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate Studio Summer",
+     "block": "Day",
+     "mode": "cool",
+     "cool_temp": 78
+    }
+   },
+   "schedule.climate_studio_summer_holiday": {
+    "state": "on",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate Studio Summer holiday",
+     "block": "Day",
+     "mode": "cool",
+     "cool_temp": 78
+    }
+   },
+   "schedule.climate_studio_winter": {
+    "state": "on",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate Studio Winter",
+     "block": "Day",
+     "mode": "heat",
+     "heat_temp": 68
+    }
+   },
+   "schedule.climate_studio_winter_holiday": {
+    "state": "on",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate Studio Winter holiday",
+     "block": "Day",
+     "mode": "heat",
+     "heat_temp": 68
+    }
+   },
+   "input_select.climate_studio_holiday_source": {
+    "state": "Weekday rows",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate Studio holiday source",
+     "options": [
+      "Weekday rows",
+      "Weekend rows",
+      "Monday",
+      "Tuesday",
+      "Wednesday",
+      "Thursday",
+      "Friday",
+      "Saturday",
+      "Sunday",
+      "Custom"
+     ]
+    }
+   },
+   "input_select.climate_season": {
+    "state": "Summer",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate season",
+     "options": [
+      "Summer",
+      "Winter"
+     ]
+    }
+   },
+   "input_select.climate_season_mode": {
+    "state": "Manual",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate season mode",
+     "options": [
+      "Manual",
+      "Semi-auto",
+      "Full-auto"
+     ]
+    }
+   },
+   "input_number.climate_season_confirm_days": {
+    "state": "3",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate season confirm days",
+     "min": 1,
+     "max": 14,
+     "step": 1
+    }
+   },
+   "input_number.climate_season_dwell_days": {
+    "state": "14",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate season dwell days",
+     "min": 1,
+     "max": 60,
+     "step": 1
+    }
+   },
+   "input_number.climate_dev_green_max": {
+    "state": "2",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate dev green max",
+     "min": 1,
+     "max": 10,
+     "step": 1,
+     "unit_of_measurement": "°F"
+    }
+   },
+   "input_number.climate_dev_amber_max": {
+    "state": "4",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate dev amber max",
+     "min": 1,
+     "max": 15,
+     "step": 1,
+     "unit_of_measurement": "°F"
+    }
+   },
+   "input_number.climate_runtime_alert_margin": {
+    "state": "20",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate runtime alert margin",
+     "min": 5,
+     "max": 100,
+     "step": 5,
+     "unit_of_measurement": "%"
+    }
+   },
+   "input_number.climate_runtime_alert_days": {
+    "state": "3",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate runtime alert days",
+     "min": 1,
+     "max": 7,
+     "step": 1
+    }
+   },
+   "input_number.climate_runtime_learn_days": {
+    "state": "30",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate runtime learn days",
+     "min": 7,
+     "max": 60,
+     "step": 1
+    }
+   },
+   "input_text.climate_off_peak_paused_on": {
+    "state": "",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate off peak paused on",
+     "max": 255
+    }
+   },
+   "sensor.climate_next_block": {
+    "state": "unknown",
+    "attributes": {
+     "friendly_name": "Climate next block"
+    }
+   },
+   "sensor.climate_outdoor_temp": {
+    "state": "unknown",
+    "attributes": {
+     "friendly_name": "Climate outdoor temp"
+    }
+   },
+   "sensor.climate_outdoor_daily_mean": {
+    "state": "unknown",
+    "attributes": {
+     "friendly_name": "Climate outdoor daily mean"
+    }
+   },
+   "input_text.climate_theme": {
+    "state": "",
+    "attributes": {
+     "editable": true,
+     "friendly_name": "Climate theme",
+     "max": 255
+    }
+   },
+   "automation.climate_schedule_engine": {
+    "state": "on",
+    "attributes": {
+     "id": "climate_mzcs_engine",
+     "friendly_name": "Climate: schedule engine"
+    }
+   },
+   "automation.climate_engine_watchdog": {
+    "state": "on",
+    "attributes": {
+     "id": "climate_mzcs_watchdog",
+     "friendly_name": "Climate: engine watchdog"
+    }
+   },
+   "automation.climate_runtime_learning": {
+    "state": "on",
+    "attributes": {
+     "id": "climate_mzcs_runtime_learning",
+     "friendly_name": "Climate: runtime learning"
+    }
+   },
+   "automation.climate_runtime_anomaly_alert": {
+    "state": "on",
+    "attributes": {
+     "id": "climate_mzcs_runtime_alert",
+     "friendly_name": "Climate: runtime anomaly alert"
+    }
+   },
+   "automation.climate_upstairs_fan_timer_finished": {
+    "state": "on",
+    "attributes": {
+     "id": "climate_mzcs_fan_timer_upstairs",
+     "friendly_name": "Climate: Upstairs fan timer finished"
+    }
+   },
+   "automation.climate_downstairs_fan_timer_finished": {
+    "state": "on",
+    "attributes": {
+     "id": "climate_mzcs_fan_timer_downstairs",
+     "friendly_name": "Climate: Downstairs fan timer finished"
+    }
+   },
+   "automation.climate_studio_fan_timer_finished": {
+    "state": "on",
+    "attributes": {
+     "id": "climate_mzcs_fan_timer_studio",
+     "friendly_name": "Climate: Studio fan timer finished"
+    }
+   }
+  },
+  "registry": {
+   "timer.climate_upstairs_fan": {
+    "unique_id": "climate_upstairs_fan",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "binary_sensor.climate_upstairs_running": {
+    "unique_id": "entry_1",
+    "labels": [
+     "mzcs"
+    ],
+    "config_entry_id": "entry_1"
+   },
+   "sensor.climate_upstairs_runtime_today": {
+    "unique_id": "entry_2",
+    "labels": [
+     "mzcs"
+    ],
+    "config_entry_id": "entry_2"
+   },
+   "sensor.climate_upstairs_runtime_mirror": {
+    "unique_id": "entry_3",
+    "labels": [
+     "mzcs"
+    ],
+    "config_entry_id": "entry_3"
+   },
+   "input_text.climate_upstairs_runtime_model": {
+    "unique_id": "climate_upstairs_runtime_model",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "sensor.climate_upstairs_runtime_expected": {
+    "unique_id": "entry_4",
+    "labels": [
+     "mzcs"
+    ],
+    "config_entry_id": "entry_4"
+   },
+   "input_text.climate_upstairs_applied_block": {
+    "unique_id": "climate_upstairs_applied_block",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "input_boolean.climate_upstairs_enabled": {
+    "unique_id": "climate_upstairs_enabled",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "schedule.climate_upstairs_summer": {
+    "unique_id": "climate_upstairs_summer",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "schedule.climate_upstairs_summer_holiday": {
+    "unique_id": "climate_upstairs_summer_holiday",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "schedule.climate_upstairs_winter": {
+    "unique_id": "climate_upstairs_winter",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "schedule.climate_upstairs_winter_holiday": {
+    "unique_id": "climate_upstairs_winter_holiday",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "input_select.climate_upstairs_holiday_source": {
+    "unique_id": "climate_upstairs_holiday_source",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "timer.climate_downstairs_fan": {
+    "unique_id": "climate_downstairs_fan",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "binary_sensor.climate_downstairs_running": {
+    "unique_id": "entry_5",
+    "labels": [
+     "mzcs"
+    ],
+    "config_entry_id": "entry_5"
+   },
+   "sensor.climate_downstairs_runtime_today": {
+    "unique_id": "entry_6",
+    "labels": [
+     "mzcs"
+    ],
+    "config_entry_id": "entry_6"
+   },
+   "sensor.climate_downstairs_runtime_mirror": {
+    "unique_id": "entry_7",
+    "labels": [
+     "mzcs"
+    ],
+    "config_entry_id": "entry_7"
+   },
+   "input_text.climate_downstairs_runtime_model": {
+    "unique_id": "climate_downstairs_runtime_model",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "sensor.climate_downstairs_runtime_expected": {
+    "unique_id": "entry_8",
+    "labels": [
+     "mzcs"
+    ],
+    "config_entry_id": "entry_8"
+   },
+   "input_text.climate_downstairs_applied_block": {
+    "unique_id": "climate_downstairs_applied_block",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "input_boolean.climate_downstairs_enabled": {
+    "unique_id": "climate_downstairs_enabled",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "schedule.climate_downstairs_summer": {
+    "unique_id": "climate_downstairs_summer",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "schedule.climate_downstairs_summer_holiday": {
+    "unique_id": "climate_downstairs_summer_holiday",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "schedule.climate_downstairs_winter": {
+    "unique_id": "climate_downstairs_winter",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "schedule.climate_downstairs_winter_holiday": {
+    "unique_id": "climate_downstairs_winter_holiday",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "input_select.climate_downstairs_holiday_source": {
+    "unique_id": "climate_downstairs_holiday_source",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "timer.climate_studio_fan": {
+    "unique_id": "climate_studio_fan",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "binary_sensor.climate_studio_running": {
+    "unique_id": "entry_9",
+    "labels": [
+     "mzcs"
+    ],
+    "config_entry_id": "entry_9"
+   },
+   "sensor.climate_studio_runtime_today": {
+    "unique_id": "entry_10",
+    "labels": [
+     "mzcs"
+    ],
+    "config_entry_id": "entry_10"
+   },
+   "sensor.climate_studio_runtime_mirror": {
+    "unique_id": "entry_11",
+    "labels": [
+     "mzcs"
+    ],
+    "config_entry_id": "entry_11"
+   },
+   "input_text.climate_studio_runtime_model": {
+    "unique_id": "climate_studio_runtime_model",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "sensor.climate_studio_runtime_expected": {
+    "unique_id": "entry_12",
+    "labels": [
+     "mzcs"
+    ],
+    "config_entry_id": "entry_12"
+   },
+   "input_text.climate_studio_applied_block": {
+    "unique_id": "climate_studio_applied_block",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "input_boolean.climate_studio_enabled": {
+    "unique_id": "climate_studio_enabled",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "schedule.climate_studio_summer": {
+    "unique_id": "climate_studio_summer",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "schedule.climate_studio_summer_holiday": {
+    "unique_id": "climate_studio_summer_holiday",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "schedule.climate_studio_winter": {
+    "unique_id": "climate_studio_winter",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "schedule.climate_studio_winter_holiday": {
+    "unique_id": "climate_studio_winter_holiday",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "input_select.climate_studio_holiday_source": {
+    "unique_id": "climate_studio_holiday_source",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "input_select.climate_season": {
+    "unique_id": "climate_season",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "input_select.climate_season_mode": {
+    "unique_id": "climate_season_mode",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "input_number.climate_season_confirm_days": {
+    "unique_id": "climate_season_confirm_days",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "input_number.climate_season_dwell_days": {
+    "unique_id": "climate_season_dwell_days",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "input_number.climate_dev_green_max": {
+    "unique_id": "climate_dev_green_max",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "input_number.climate_dev_amber_max": {
+    "unique_id": "climate_dev_amber_max",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "input_number.climate_runtime_alert_margin": {
+    "unique_id": "climate_runtime_alert_margin",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "input_number.climate_runtime_alert_days": {
+    "unique_id": "climate_runtime_alert_days",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "input_number.climate_runtime_learn_days": {
+    "unique_id": "climate_runtime_learn_days",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "input_text.climate_off_peak_paused_on": {
+    "unique_id": "climate_off_peak_paused_on",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "sensor.climate_next_block": {
+    "unique_id": "entry_13",
+    "labels": [
+     "mzcs"
+    ],
+    "config_entry_id": "entry_13"
+   },
+   "sensor.climate_outdoor_temp": {
+    "unique_id": "entry_14",
+    "labels": [
+     "mzcs"
+    ],
+    "config_entry_id": "entry_14"
+   },
+   "sensor.climate_outdoor_daily_mean": {
+    "unique_id": "entry_15",
+    "labels": [
+     "mzcs"
+    ],
+    "config_entry_id": "entry_15"
+   },
+   "input_text.climate_theme": {
+    "unique_id": "climate_theme",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "automation.climate_schedule_engine": {
+    "unique_id": "climate_mzcs_engine",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "automation.climate_engine_watchdog": {
+    "unique_id": "climate_mzcs_watchdog",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "automation.climate_runtime_learning": {
+    "unique_id": "climate_mzcs_runtime_learning",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "automation.climate_runtime_anomaly_alert": {
+    "unique_id": "climate_mzcs_runtime_alert",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "automation.climate_upstairs_fan_timer_finished": {
+    "unique_id": "climate_mzcs_fan_timer_upstairs",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "automation.climate_downstairs_fan_timer_finished": {
+    "unique_id": "climate_mzcs_fan_timer_downstairs",
+    "labels": [
+     "mzcs"
+    ]
+   },
+   "automation.climate_studio_fan_timer_finished": {
+    "unique_id": "climate_mzcs_fan_timer_studio",
+    "labels": [
+     "mzcs"
+    ]
+   }
+  },
+  "collections": {
+   "timer": [
+    {
+     "restore": true,
+     "duration": "0:30:00",
+     "name": "Climate Upstairs fan",
+     "id": "climate_upstairs_fan"
+    },
+    {
+     "restore": true,
+     "duration": "0:30:00",
+     "name": "Climate Downstairs fan",
+     "id": "climate_downstairs_fan"
+    },
+    {
+     "restore": true,
+     "duration": "0:30:00",
+     "name": "Climate Studio fan",
+     "id": "climate_studio_fan"
+    }
+   ],
+   "input_text": [
+    {
+     "max": 255,
+     "name": "Climate Upstairs runtime model",
+     "id": "climate_upstairs_runtime_model"
+    },
+    {
+     "max": 255,
+     "name": "Climate Upstairs applied block",
+     "id": "climate_upstairs_applied_block"
+    },
+    {
+     "max": 255,
+     "name": "Climate Downstairs runtime model",
+     "id": "climate_downstairs_runtime_model"
+    },
+    {
+     "max": 255,
+     "name": "Climate Downstairs applied block",
+     "id": "climate_downstairs_applied_block"
+    },
+    {
+     "max": 255,
+     "name": "Climate Studio runtime model",
+     "id": "climate_studio_runtime_model"
+    },
+    {
+     "max": 255,
+     "name": "Climate Studio applied block",
+     "id": "climate_studio_applied_block"
+    },
+    {
+     "max": 255,
+     "name": "Climate off peak paused on",
+     "id": "climate_off_peak_paused_on"
+    },
+    {
+     "max": 255,
+     "name": "Climate theme",
+     "id": "climate_theme"
+    }
+   ],
+   "input_select": [
+    {
+     "options": [
+      "Weekday rows",
+      "Weekend rows",
+      "Monday",
+      "Tuesday",
+      "Wednesday",
+      "Thursday",
+      "Friday",
+      "Saturday",
+      "Sunday",
+      "Custom"
+     ],
+     "name": "Climate Upstairs holiday source",
+     "id": "climate_upstairs_holiday_source"
+    },
+    {
+     "options": [
+      "Weekday rows",
+      "Weekend rows",
+      "Monday",
+      "Tuesday",
+      "Wednesday",
+      "Thursday",
+      "Friday",
+      "Saturday",
+      "Sunday",
+      "Custom"
+     ],
+     "name": "Climate Downstairs holiday source",
+     "id": "climate_downstairs_holiday_source"
+    },
+    {
+     "options": [
+      "Weekday rows",
+      "Weekend rows",
+      "Monday",
+      "Tuesday",
+      "Wednesday",
+      "Thursday",
+      "Friday",
+      "Saturday",
+      "Sunday",
+      "Custom"
+     ],
+     "name": "Climate Studio holiday source",
+     "id": "climate_studio_holiday_source"
+    },
+    {
+     "options": [
+      "Summer",
+      "Winter"
+     ],
+     "name": "Climate season",
+     "id": "climate_season"
+    },
+    {
+     "options": [
+      "Manual",
+      "Semi-auto",
+      "Full-auto"
+     ],
+     "name": "Climate season mode",
+     "id": "climate_season_mode"
+    }
+   ],
+   "input_number": [
+    {
+     "min": 1,
+     "max": 14,
+     "step": 1,
+     "name": "Climate season confirm days",
+     "id": "climate_season_confirm_days"
+    },
+    {
+     "min": 1,
+     "max": 60,
+     "step": 1,
+     "name": "Climate season dwell days",
+     "id": "climate_season_dwell_days"
+    },
+    {
+     "min": 1,
+     "max": 10,
+     "step": 1,
+     "unit_of_measurement": "°F",
+     "name": "Climate dev green max",
+     "id": "climate_dev_green_max"
+    },
+    {
+     "min": 1,
+     "max": 15,
+     "step": 1,
+     "unit_of_measurement": "°F",
+     "name": "Climate dev amber max",
+     "id": "climate_dev_amber_max"
+    },
+    {
+     "min": 5,
+     "max": 100,
+     "step": 5,
+     "unit_of_measurement": "%",
+     "name": "Climate runtime alert margin",
+     "id": "climate_runtime_alert_margin"
+    },
+    {
+     "min": 1,
+     "max": 7,
+     "step": 1,
+     "name": "Climate runtime alert days",
+     "id": "climate_runtime_alert_days"
+    },
+    {
+     "min": 7,
+     "max": 60,
+     "step": 1,
+     "name": "Climate runtime learn days",
+     "id": "climate_runtime_learn_days"
+    }
+   ],
+   "input_boolean": [
+    {
+     "name": "Climate Upstairs enabled",
+     "id": "climate_upstairs_enabled"
+    },
+    {
+     "name": "Climate Downstairs enabled",
+     "id": "climate_downstairs_enabled"
+    },
+    {
+     "name": "Climate Studio enabled",
+     "id": "climate_studio_enabled"
+    }
+   ],
+   "schedule": [
+    {
+     "monday": [
+      {
+       "from": "00:00:00",
+       "to": "06:30:00",
+       "data": {
+        "block": "Sleep",
+        "mode": "cool",
+        "cool_temp": 75
+       }
+      },
+      {
+       "from": "06:30:00",
+       "to": "09:00:00",
+       "data": {
+        "block": "Wake",
+        "mode": "cool",
+        "cool_temp": 77
+       }
+      },
+      {
+       "from": "09:00:00",
+       "to": "16:15:00",
+       "data": {
+        "block": "Away",
+        "mode": "cool",
+        "cool_temp": 82
+       }
+      },
+      {
+       "from": "16:15:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Evening",
+        "mode": "cool",
+        "cool_temp": 76
+       }
+      }
+     ],
+     "tuesday": [
+      {
+       "from": "00:00:00",
+       "to": "06:30:00",
+       "data": {
+        "block": "Sleep",
+        "mode": "cool",
+        "cool_temp": 75
+       }
+      },
+      {
+       "from": "06:30:00",
+       "to": "09:00:00",
+       "data": {
+        "block": "Wake",
+        "mode": "cool",
+        "cool_temp": 77
+       }
+      },
+      {
+       "from": "09:00:00",
+       "to": "16:15:00",
+       "data": {
+        "block": "Away",
+        "mode": "cool",
+        "cool_temp": 82
+       }
+      },
+      {
+       "from": "16:15:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Evening",
+        "mode": "cool",
+        "cool_temp": 76
+       }
+      }
+     ],
+     "wednesday": [
+      {
+       "from": "00:00:00",
+       "to": "06:30:00",
+       "data": {
+        "block": "Sleep",
+        "mode": "cool",
+        "cool_temp": 75
+       }
+      },
+      {
+       "from": "06:30:00",
+       "to": "09:00:00",
+       "data": {
+        "block": "Wake",
+        "mode": "cool",
+        "cool_temp": 77
+       }
+      },
+      {
+       "from": "09:00:00",
+       "to": "16:15:00",
+       "data": {
+        "block": "Away",
+        "mode": "cool",
+        "cool_temp": 82
+       }
+      },
+      {
+       "from": "16:15:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Evening",
+        "mode": "cool",
+        "cool_temp": 76
+       }
+      }
+     ],
+     "thursday": [
+      {
+       "from": "00:00:00",
+       "to": "06:30:00",
+       "data": {
+        "block": "Sleep",
+        "mode": "cool",
+        "cool_temp": 75
+       }
+      },
+      {
+       "from": "06:30:00",
+       "to": "09:00:00",
+       "data": {
+        "block": "Wake",
+        "mode": "cool",
+        "cool_temp": 77
+       }
+      },
+      {
+       "from": "09:00:00",
+       "to": "16:15:00",
+       "data": {
+        "block": "Away",
+        "mode": "cool",
+        "cool_temp": 82
+       }
+      },
+      {
+       "from": "16:15:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Evening",
+        "mode": "cool",
+        "cool_temp": 76
+       }
+      }
+     ],
+     "friday": [
+      {
+       "from": "00:00:00",
+       "to": "06:30:00",
+       "data": {
+        "block": "Sleep",
+        "mode": "cool",
+        "cool_temp": 75
+       }
+      },
+      {
+       "from": "06:30:00",
+       "to": "09:00:00",
+       "data": {
+        "block": "Wake",
+        "mode": "cool",
+        "cool_temp": 77
+       }
+      },
+      {
+       "from": "09:00:00",
+       "to": "16:15:00",
+       "data": {
+        "block": "Away",
+        "mode": "cool",
+        "cool_temp": 82
+       }
+      },
+      {
+       "from": "16:15:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Evening",
+        "mode": "cool",
+        "cool_temp": 76
+       }
+      }
+     ],
+     "saturday": [
+      {
+       "from": "00:00:00",
+       "to": "08:00:00",
+       "data": {
+        "block": "Sleep",
+        "mode": "cool",
+        "cool_temp": 75
+       }
+      },
+      {
+       "from": "08:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Home",
+        "mode": "cool",
+        "cool_temp": 77
+       }
+      }
+     ],
+     "sunday": [
+      {
+       "from": "00:00:00",
+       "to": "08:00:00",
+       "data": {
+        "block": "Sleep",
+        "mode": "cool",
+        "cool_temp": 75
+       }
+      },
+      {
+       "from": "08:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Home",
+        "mode": "cool",
+        "cool_temp": 77
+       }
+      }
+     ],
+     "name": "Climate Upstairs Summer",
+     "id": "climate_upstairs_summer"
+    },
+    {
+     "monday": [
+      {
+       "from": "00:00:00",
+       "to": "10:00:00",
+       "data": {
+        "block": "Lie in",
+        "mode": "cool",
+        "cool_temp": 74
+       }
+      },
+      {
+       "from": "10:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Holiday",
+        "mode": "cool",
+        "cool_temp": 79
+       }
+      }
+     ],
+     "tuesday": [
+      {
+       "from": "00:00:00",
+       "to": "10:00:00",
+       "data": {
+        "block": "Lie in",
+        "mode": "cool",
+        "cool_temp": 74
+       }
+      },
+      {
+       "from": "10:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Holiday",
+        "mode": "cool",
+        "cool_temp": 79
+       }
+      }
+     ],
+     "wednesday": [
+      {
+       "from": "00:00:00",
+       "to": "10:00:00",
+       "data": {
+        "block": "Lie in",
+        "mode": "cool",
+        "cool_temp": 74
+       }
+      },
+      {
+       "from": "10:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Holiday",
+        "mode": "cool",
+        "cool_temp": 79
+       }
+      }
+     ],
+     "thursday": [
+      {
+       "from": "00:00:00",
+       "to": "10:00:00",
+       "data": {
+        "block": "Lie in",
+        "mode": "cool",
+        "cool_temp": 74
+       }
+      },
+      {
+       "from": "10:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Holiday",
+        "mode": "cool",
+        "cool_temp": 79
+       }
+      }
+     ],
+     "friday": [
+      {
+       "from": "00:00:00",
+       "to": "10:00:00",
+       "data": {
+        "block": "Lie in",
+        "mode": "cool",
+        "cool_temp": 74
+       }
+      },
+      {
+       "from": "10:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Holiday",
+        "mode": "cool",
+        "cool_temp": 79
+       }
+      }
+     ],
+     "saturday": [
+      {
+       "from": "00:00:00",
+       "to": "10:00:00",
+       "data": {
+        "block": "Lie in",
+        "mode": "cool",
+        "cool_temp": 74
+       }
+      },
+      {
+       "from": "10:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Holiday",
+        "mode": "cool",
+        "cool_temp": 79
+       }
+      }
+     ],
+     "sunday": [
+      {
+       "from": "00:00:00",
+       "to": "10:00:00",
+       "data": {
+        "block": "Lie in",
+        "mode": "cool",
+        "cool_temp": 74
+       }
+      },
+      {
+       "from": "10:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Holiday",
+        "mode": "cool",
+        "cool_temp": 79
+       }
+      }
+     ],
+     "name": "Climate Upstairs Summer holiday",
+     "id": "climate_upstairs_summer_holiday"
+    },
+    {
+     "monday": [
+      {
+       "from": "00:00:00",
+       "to": "06:00:00",
+       "data": {
+        "block": "Sleep",
+        "mode": "heat",
+        "heat_temp": 63
+       }
+      },
+      {
+       "from": "06:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 69
+       }
+      }
+     ],
+     "tuesday": [
+      {
+       "from": "00:00:00",
+       "to": "06:00:00",
+       "data": {
+        "block": "Sleep",
+        "mode": "heat",
+        "heat_temp": 63
+       }
+      },
+      {
+       "from": "06:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 69
+       }
+      }
+     ],
+     "wednesday": [
+      {
+       "from": "00:00:00",
+       "to": "06:00:00",
+       "data": {
+        "block": "Sleep",
+        "mode": "heat",
+        "heat_temp": 63
+       }
+      },
+      {
+       "from": "06:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 69
+       }
+      }
+     ],
+     "thursday": [
+      {
+       "from": "00:00:00",
+       "to": "06:00:00",
+       "data": {
+        "block": "Sleep",
+        "mode": "heat",
+        "heat_temp": 63
+       }
+      },
+      {
+       "from": "06:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 69
+       }
+      }
+     ],
+     "friday": [
+      {
+       "from": "00:00:00",
+       "to": "06:00:00",
+       "data": {
+        "block": "Sleep",
+        "mode": "heat",
+        "heat_temp": 63
+       }
+      },
+      {
+       "from": "06:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 69
+       }
+      }
+     ],
+     "saturday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 70
+       }
+      }
+     ],
+     "sunday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 70
+       }
+      }
+     ],
+     "name": "Climate Upstairs Winter",
+     "id": "climate_upstairs_winter"
+    },
+    {
+     "monday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "tuesday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "wednesday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "thursday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "friday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "saturday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "sunday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "name": "Climate Upstairs Winter holiday",
+     "id": "climate_upstairs_winter_holiday"
+    },
+    {
+     "monday": [
+      {
+       "from": "00:00:00",
+       "to": "09:00:00",
+       "data": {
+        "block": "Morning",
+        "mode": "cool",
+        "cool_temp": 76
+       }
+      },
+      {
+       "from": "09:00:00",
+       "to": "15:00:00",
+       "data": {
+        "block": "Out",
+        "mode": "off"
+       }
+      },
+      {
+       "from": "15:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Evening",
+        "mode": "cool",
+        "cool_temp": 77
+       }
+      }
+     ],
+     "tuesday": [
+      {
+       "from": "00:00:00",
+       "to": "09:00:00",
+       "data": {
+        "block": "Morning",
+        "mode": "cool",
+        "cool_temp": 76
+       }
+      },
+      {
+       "from": "09:00:00",
+       "to": "15:00:00",
+       "data": {
+        "block": "Out",
+        "mode": "off"
+       }
+      },
+      {
+       "from": "15:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Evening",
+        "mode": "cool",
+        "cool_temp": 77
+       }
+      }
+     ],
+     "wednesday": [
+      {
+       "from": "00:00:00",
+       "to": "09:00:00",
+       "data": {
+        "block": "Morning",
+        "mode": "cool",
+        "cool_temp": 76
+       }
+      },
+      {
+       "from": "09:00:00",
+       "to": "15:00:00",
+       "data": {
+        "block": "Out",
+        "mode": "off"
+       }
+      },
+      {
+       "from": "15:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Evening",
+        "mode": "cool",
+        "cool_temp": 77
+       }
+      }
+     ],
+     "thursday": [
+      {
+       "from": "00:00:00",
+       "to": "09:00:00",
+       "data": {
+        "block": "Morning",
+        "mode": "cool",
+        "cool_temp": 76
+       }
+      },
+      {
+       "from": "09:00:00",
+       "to": "15:00:00",
+       "data": {
+        "block": "Out",
+        "mode": "off"
+       }
+      },
+      {
+       "from": "15:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Evening",
+        "mode": "cool",
+        "cool_temp": 77
+       }
+      }
+     ],
+     "friday": [
+      {
+       "from": "00:00:00",
+       "to": "09:00:00",
+       "data": {
+        "block": "Morning",
+        "mode": "cool",
+        "cool_temp": 76
+       }
+      },
+      {
+       "from": "09:00:00",
+       "to": "15:00:00",
+       "data": {
+        "block": "Out",
+        "mode": "off"
+       }
+      },
+      {
+       "from": "15:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Evening",
+        "mode": "cool",
+        "cool_temp": 77
+       }
+      }
+     ],
+     "saturday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Weekend",
+        "mode": "heat_cool",
+        "cool_temp": 78,
+        "heat_temp": 68
+       }
+      }
+     ],
+     "sunday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Weekend",
+        "mode": "heat_cool",
+        "cool_temp": 78,
+        "heat_temp": 68
+       }
+      }
+     ],
+     "name": "Climate Downstairs Summer",
+     "id": "climate_downstairs_summer"
+    },
+    {
+     "monday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "cool",
+        "cool_temp": 78
+       }
+      }
+     ],
+     "tuesday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "cool",
+        "cool_temp": 78
+       }
+      }
+     ],
+     "wednesday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "cool",
+        "cool_temp": 78
+       }
+      }
+     ],
+     "thursday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "cool",
+        "cool_temp": 78
+       }
+      }
+     ],
+     "friday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "cool",
+        "cool_temp": 78
+       }
+      }
+     ],
+     "saturday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "cool",
+        "cool_temp": 78
+       }
+      }
+     ],
+     "sunday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "cool",
+        "cool_temp": 78
+       }
+      }
+     ],
+     "name": "Climate Downstairs Summer holiday",
+     "id": "climate_downstairs_summer_holiday"
+    },
+    {
+     "monday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "tuesday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "wednesday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "thursday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "friday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "saturday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "sunday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "name": "Climate Downstairs Winter",
+     "id": "climate_downstairs_winter"
+    },
+    {
+     "monday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "tuesday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "wednesday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "thursday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "friday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "saturday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "sunday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "name": "Climate Downstairs Winter holiday",
+     "id": "climate_downstairs_winter_holiday"
+    },
+    {
+     "monday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "cool",
+        "cool_temp": 78
+       }
+      }
+     ],
+     "tuesday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "cool",
+        "cool_temp": 78
+       }
+      }
+     ],
+     "wednesday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "cool",
+        "cool_temp": 78
+       }
+      }
+     ],
+     "thursday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "cool",
+        "cool_temp": 78
+       }
+      }
+     ],
+     "friday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "cool",
+        "cool_temp": 78
+       }
+      }
+     ],
+     "saturday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "cool",
+        "cool_temp": 78
+       }
+      }
+     ],
+     "sunday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "cool",
+        "cool_temp": 78
+       }
+      }
+     ],
+     "name": "Climate Studio Summer",
+     "id": "climate_studio_summer"
+    },
+    {
+     "monday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "cool",
+        "cool_temp": 78
+       }
+      }
+     ],
+     "tuesday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "cool",
+        "cool_temp": 78
+       }
+      }
+     ],
+     "wednesday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "cool",
+        "cool_temp": 78
+       }
+      }
+     ],
+     "thursday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "cool",
+        "cool_temp": 78
+       }
+      }
+     ],
+     "friday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "cool",
+        "cool_temp": 78
+       }
+      }
+     ],
+     "saturday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "cool",
+        "cool_temp": 78
+       }
+      }
+     ],
+     "sunday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "cool",
+        "cool_temp": 78
+       }
+      }
+     ],
+     "name": "Climate Studio Summer holiday",
+     "id": "climate_studio_summer_holiday"
+    },
+    {
+     "monday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "tuesday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "wednesday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "thursday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "friday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "saturday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "sunday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "name": "Climate Studio Winter",
+     "id": "climate_studio_winter"
+    },
+    {
+     "monday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "tuesday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "wednesday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "thursday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "friday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "saturday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "sunday": [
+      {
+       "from": "00:00:00",
+       "to": "24:00:00",
+       "data": {
+        "block": "Day",
+        "mode": "heat",
+        "heat_temp": 68
+       }
+      }
+     ],
+     "name": "Climate Studio Winter holiday",
+     "id": "climate_studio_winter_holiday"
+    }
+   ]
+  },
+  "entries": {
+   "entry_1": {
+    "domain": "template",
+    "fields": {
+     "name": "Climate Upstairs running",
+     "state": "{{ state_attr('climate.zone_a', 'hvac_action') in ['cooling', 'heating'] }}",
+     "device_class": "running"
+    }
+   },
+   "entry_2": {
+    "domain": "history_stats",
+    "fields": {
+     "name": "Climate Upstairs runtime today",
+     "state": [
+      "on"
+     ],
+     "entity_id": "binary_sensor.climate_upstairs_running",
+     "type": "time",
+     "start": "{{ today_at() }}",
+     "end": "{{ now() }}"
+    }
+   },
+   "entry_3": {
+    "domain": "template",
+    "fields": {
+     "name": "Climate Upstairs runtime mirror",
+     "state": "{{ states('sensor.climate_upstairs_runtime_today') | float(0) }}",
+     "unit_of_measurement": "h",
+     "state_class": "measurement"
+    }
+   },
+   "entry_4": {
+    "domain": "template",
+    "fields": {
+     "name": "Climate Upstairs expected runtime",
+     "state": "{% set raw = states('input_text.climate_upstairs_runtime_model') %}{% set m = (raw | from_json(default={})) if raw[:1] == '{' else {} %}{% set w = m.get('w', 0) | float(0) %}{% set tr = states('sensor.climate_outdoor_daily_mean') %}{% if w > 0 and is_number(tr) %}{% set t = ((tr | float) - 75) / 10 %}{% set m1 = (m.get('st', 0) | float(0)) / w %}{% set my = (m.get('sy', 0) | float(0)) / w %}{% set c11 = (m.get('stt', 0) | float(0)) - w * m1 * m1 + 0.25 %}{% set kt = ((m.get('sty', 0) | float(0)) - w * m1 * my) / c11 %}{{ ([my - kt * m1 + kt * t, 0] | max) | round(2) }}{% else %}{{ none }}{% endif %}",
+     "unit_of_measurement": "h",
+     "state_class": "measurement"
+    }
+   },
+   "entry_5": {
+    "domain": "template",
+    "fields": {
+     "name": "Climate Downstairs running",
+     "state": "{{ state_attr('climate.zone_b', 'hvac_action') in ['cooling', 'heating'] }}",
+     "device_class": "running"
+    }
+   },
+   "entry_6": {
+    "domain": "history_stats",
+    "fields": {
+     "name": "Climate Downstairs runtime today",
+     "state": [
+      "on"
+     ],
+     "entity_id": "binary_sensor.climate_downstairs_running",
+     "type": "time",
+     "start": "{{ today_at() }}",
+     "end": "{{ now() }}"
+    }
+   },
+   "entry_7": {
+    "domain": "template",
+    "fields": {
+     "name": "Climate Downstairs runtime mirror",
+     "state": "{{ states('sensor.climate_downstairs_runtime_today') | float(0) }}",
+     "unit_of_measurement": "h",
+     "state_class": "measurement"
+    }
+   },
+   "entry_8": {
+    "domain": "template",
+    "fields": {
+     "name": "Climate Downstairs expected runtime",
+     "state": "{% set raw = states('input_text.climate_downstairs_runtime_model') %}{% set m = (raw | from_json(default={})) if raw[:1] == '{' else {} %}{% set w = m.get('w', 0) | float(0) %}{% set tr = states('sensor.climate_outdoor_daily_mean') %}{% if w > 0 and is_number(tr) %}{% set t = ((tr | float) - 75) / 10 %}{% set m1 = (m.get('st', 0) | float(0)) / w %}{% set my = (m.get('sy', 0) | float(0)) / w %}{% set c11 = (m.get('stt', 0) | float(0)) - w * m1 * m1 + 0.25 %}{% set kt = ((m.get('sty', 0) | float(0)) - w * m1 * my) / c11 %}{{ ([my - kt * m1 + kt * t, 0] | max) | round(2) }}{% else %}{{ none }}{% endif %}",
+     "unit_of_measurement": "h",
+     "state_class": "measurement"
+    }
+   },
+   "entry_9": {
+    "domain": "template",
+    "fields": {
+     "name": "Climate Studio running",
+     "state": "{{ state_attr('climate.zone_c', 'hvac_action') in ['cooling', 'heating'] }}",
+     "device_class": "running"
+    }
+   },
+   "entry_10": {
+    "domain": "history_stats",
+    "fields": {
+     "name": "Climate Studio runtime today",
+     "state": [
+      "on"
+     ],
+     "entity_id": "binary_sensor.climate_studio_running",
+     "type": "time",
+     "start": "{{ today_at() }}",
+     "end": "{{ now() }}"
+    }
+   },
+   "entry_11": {
+    "domain": "template",
+    "fields": {
+     "name": "Climate Studio runtime mirror",
+     "state": "{{ states('sensor.climate_studio_runtime_today') | float(0) }}",
+     "unit_of_measurement": "h",
+     "state_class": "measurement"
+    }
+   },
+   "entry_12": {
+    "domain": "template",
+    "fields": {
+     "name": "Climate Studio expected runtime",
+     "state": "{% set raw = states('input_text.climate_studio_runtime_model') %}{% set m = (raw | from_json(default={})) if raw[:1] == '{' else {} %}{% set w = m.get('w', 0) | float(0) %}{% set tr = states('sensor.climate_outdoor_daily_mean') %}{% if w > 0 and is_number(tr) %}{% set t = ((tr | float) - 75) / 10 %}{% set m1 = (m.get('st', 0) | float(0)) / w %}{% set my = (m.get('sy', 0) | float(0)) / w %}{% set c11 = (m.get('stt', 0) | float(0)) - w * m1 * m1 + 0.25 %}{% set kt = ((m.get('sty', 0) | float(0)) - w * m1 * my) / c11 %}{{ ([my - kt * m1 + kt * t, 0] | max) | round(2) }}{% else %}{{ none }}{% endif %}",
+     "unit_of_measurement": "h",
+     "state_class": "measurement"
+    }
+   },
+   "entry_13": {
+    "domain": "template",
+    "fields": {
+     "name": "Climate next block",
+     "state": "{% set season = {'Summer': 'summer', 'Winter': 'winter'}.get(states('input_select.climate_season'), states('input_select.climate_season') | lower) %}{% set others = ['summer', 'winter'] | reject('eq', season) | select('search', '_' ~ season ~ '$') | list %}{% set ns = namespace(ids=states.schedule | selectattr('entity_id', 'search', '^schedule\\.climate_[a-z0-9_]+_' ~ season ~ '$') | list) %}{% if others %}{% set ns.ids = ns.ids | rejectattr('entity_id', 'search', '_(' ~ (others | join('|')) ~ ')$') | list %}{% endif %}{% set evs = ns.ids | map(attribute='attributes.next_event') | reject('none') | list %}{{ evs | min if evs | count > 0 else 'unknown' }}"
+    }
+   },
+   "entry_14": {
+    "domain": "template",
+    "fields": {
+     "name": "Climate outdoor temp",
+     "state": "{{ state_attr('weather.home', 'temperature') }}",
+     "unit_of_measurement": "°F",
+     "state_class": "measurement"
+    }
+   },
+   "entry_15": {
+    "domain": "statistics",
+    "fields": {
+     "name": "Climate outdoor daily mean",
+     "entity_id": "sensor.climate_outdoor_temp",
+     "state_characteristic": "mean",
+     "sampling_size": 500,
+     "max_age": {
+      "hours": 24,
+      "minutes": 0,
+      "seconds": 0
+     },
+     "keep_last_sample": false,
+     "percentile": 50,
+     "precision": 1
+    }
+   }
+  },
+  "automations": {
+   "climate_mzcs_engine": {
+    "id": "climate_mzcs_engine",
+    "alias": "Climate: schedule engine",
+    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Applies the active season's schedule block to each ENABLED zone at block transitions. Per-zone applied-block markers mean manual changes and external raises HOLD until the next block; the 15-minute tick only recovers missed transitions. Zones stand down while their Eco preset is active. heat_cool blocks apply dual setpoints. On off-peak days (per the configured entity) each zone follows the rows its holiday-source select names, as written: \"Weekday rows\" keeps its normal rows, any other choice runs its holiday schedule. Nothing is offset. [mzcs-sig:ba490eec]",
+    "mode": "queued",
+    "max": 5,
+    "triggers": [
+     {
+      "trigger": "state",
+      "entity_id": [
+       "schedule.climate_upstairs_summer",
+       "schedule.climate_upstairs_winter",
+       "schedule.climate_downstairs_summer",
+       "schedule.climate_downstairs_winter",
+       "schedule.climate_studio_summer",
+       "schedule.climate_studio_winter",
+       "schedule.climate_upstairs_summer_holiday",
+       "schedule.climate_upstairs_winter_holiday",
+       "schedule.climate_downstairs_summer_holiday",
+       "schedule.climate_downstairs_winter_holiday",
+       "schedule.climate_studio_summer_holiday",
+       "schedule.climate_studio_winter_holiday"
+      ],
+      "alias": "Any zone schedule changed"
+     },
+     {
+      "trigger": "homeassistant",
+      "event": "start",
+      "alias": "HA started"
+     },
+     {
+      "trigger": "time_pattern",
+      "minutes": "/15",
+      "alias": "Safety tick"
+     },
+     {
+      "trigger": "state",
+      "entity_id": "input_select.climate_season",
+      "alias": "Season changed"
+     },
+     {
+      "trigger": "state",
+      "entity_id": [
+       "input_boolean.climate_upstairs_enabled",
+       "input_boolean.climate_downstairs_enabled",
+       "input_boolean.climate_studio_enabled"
+      ],
+      "to": "on",
+      "alias": "Zone re-enabled"
+     }
+    ],
+    "conditions": [],
+    "actions": [
+     {
+      "alias": "Resolve the active season key",
+      "variables": {
+       "season": "{{ {'Summer': 'summer', 'Winter': 'winter'}.get(states('input_select.climate_season'), states('input_select.climate_season') | lower) }}"
+      }
+     },
+     {
+      "alias": "Apply per zone",
+      "repeat": {
+       "for_each": [
+        {
+         "zone": "upstairs",
+         "climate": "climate.zone_a",
+         "marker": "input_text.climate_upstairs_applied_block",
+         "enabled": "input_boolean.climate_upstairs_enabled",
+         "holiday_source": "input_select.climate_upstairs_holiday_source"
+        },
+        {
+         "zone": "downstairs",
+         "climate": "climate.zone_b",
+         "marker": "input_text.climate_downstairs_applied_block",
+         "enabled": "input_boolean.climate_downstairs_enabled",
+         "holiday_source": "input_select.climate_downstairs_holiday_source"
+        },
+        {
+         "zone": "studio",
+         "climate": "climate.zone_c",
+         "marker": "input_text.climate_studio_applied_block",
+         "enabled": "input_boolean.climate_studio_enabled",
+         "holiday_source": "input_select.climate_studio_holiday_source"
+        }
+       ],
+       "sequence": [
+        {
+         "alias": "Resolve today's schedule (off-peak holiday source)",
+         "variables": {
+          "op_day": "{{ is_state('binary_sensor.off_peak_today', 'on') and ((states('input_text.climate_off_peak_paused_on') | as_datetime) is none or (states('input_text.climate_off_peak_paused_on') | as_datetime | as_local).date() != now().date()) }}",
+          "hol_id": "{{ 'schedule.climate_' ~ repeat.item.zone ~ '_' ~ season ~ '_holiday' }}",
+          "hol": "{{ op_day and states(repeat.item.holiday_source) not in ['Weekday rows', 'unknown', 'unavailable'] and state_attr(hol_id, 'block') is not none }}",
+          "sched": "{{ hol_id if hol else 'schedule.climate_' ~ repeat.item.zone ~ '_' ~ season }}"
+         }
+        },
+        {
+         "alias": "Read this zone's active block",
+         "variables": {
+          "blk": "{{ state_attr(sched, 'block') }}",
+          "blk_mode": "{{ state_attr(sched, 'mode') }}",
+          "blk_cool": "{{ state_attr(sched, 'cool_temp') }}",
+          "blk_heat": "{{ state_attr(sched, 'heat_temp') }}"
+         }
+        },
+        {
+         "alias": "Compute the applied-block marker",
+         "variables": {
+          "mark": "{{ season ~ '|' ~ blk ~ '|' ~ blk_mode ~ '|' ~ blk_cool ~ '|' ~ blk_heat }}"
+         }
+        },
+        {
+         "alias": "Skip when zone disabled, already applied, Eco active, or no block data",
+         "condition": "template",
+         "value_template": "{{ is_state(repeat.item.enabled, 'on') and blk is not none and states(repeat.item.climate) not in ['unavailable', 'unknown'] and mark != states(repeat.item.marker) and state_attr(repeat.item.climate, 'preset_mode') != 'eco' }}"
+        },
+        {
+         "alias": "Apply the block (dual range, off, or single target)",
+         "continue_on_error": true,
+         "choose": [
+          {
+           "conditions": [
+            {
+             "condition": "template",
+             "value_template": "{{ blk_mode == 'heat_cool' }}"
+            }
+           ],
+           "sequence": [
+            {
+             "alias": "Apply heat_cool range",
+             "action": "climate.set_temperature",
+             "target": {
+              "entity_id": "{{ repeat.item.climate }}"
+             },
+             "data": {
+              "target_temp_high": "{{ blk_cool }}",
+              "target_temp_low": "{{ blk_heat }}",
+              "hvac_mode": "heat_cool"
+             }
+            }
+           ]
+          },
+          {
+           "conditions": [
+            {
+             "condition": "template",
+             "value_template": "{{ blk_mode == 'off' }}"
+            }
+           ],
+           "sequence": [
+            {
+             "alias": "Turn the zone off",
+             "action": "climate.set_hvac_mode",
+             "target": {
+              "entity_id": "{{ repeat.item.climate }}"
+             },
+             "data": {
+              "hvac_mode": "off"
+             }
+            }
+           ]
+          },
+          {
+           "conditions": [
+            {
+             "condition": "template",
+             "value_template": "{{ blk_cool is not none or blk_heat is not none }}"
+            }
+           ],
+           "sequence": [
+            {
+             "alias": "Set the mode first when the thermostat is not already in it",
+             "if": [
+              {
+               "condition": "template",
+               "value_template": "{{ blk_mode is not none and not is_state(repeat.item.climate, blk_mode) }}"
+              }
+             ],
+             "then": [
+              {
+               "alias": "Switch the mode",
+               "action": "climate.set_hvac_mode",
+               "target": {
+                "entity_id": "{{ repeat.item.climate }}"
+               },
+               "data": {
+                "hvac_mode": "{{ blk_mode }}"
+               }
+              },
+              {
+               "alias": "Wait for the thermostat to report the new mode",
+               "wait_template": "{{ is_state(repeat.item.climate, blk_mode) }}",
+               "timeout": "00:00:15",
+               "continue_on_timeout": true
+              }
+             ]
+            },
+            {
+             "alias": "Apply single target (temperature only)",
+             "action": "climate.set_temperature",
+             "target": {
+              "entity_id": "{{ repeat.item.climate }}"
+             },
+             "data": {
+              "temperature": "{{ blk_heat if blk_mode == 'heat' else (blk_cool if blk_cool is not none else blk_heat) }}"
+             }
+            }
+           ]
+          }
+         ],
+         "default": []
+        },
+        {
+         "alias": "Record the applied block",
+         "action": "input_text.set_value",
+         "target": {
+          "entity_id": "{{ repeat.item.marker }}"
+         },
+         "data": {
+          "value": "{{ mark }}"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "climate_mzcs_watchdog": {
+    "id": "climate_mzcs_watchdog",
+    "alias": "Climate: engine watchdog",
+    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Alerts when the schedule engine automation is off or unavailable for 5 minutes. [mzcs-sig:d6ad29bd]",
+    "mode": "single",
+    "triggers": [
+     {
+      "trigger": "state",
+      "entity_id": "automation.climate_schedule_engine",
+      "to": [
+       "off",
+       "unavailable"
+      ],
+      "for": {
+       "minutes": 5
+      },
+      "alias": "Engine down"
+     }
+    ],
+    "conditions": [],
+    "actions": [
+     {
+      "alias": "Notify all admins via persistent notification",
+      "action": "persistent_notification.create",
+      "data": {
+       "title": "Climate schedule engine is down",
+       "message": "The Climate: schedule engine automation is off or unavailable. Zone schedules are not being applied - your thermostats hold their last setpoints (their own app schedules still work)."
+      }
+     }
+    ]
+   },
+   "climate_mzcs_runtime_learning": {
+    "id": "climate_mzcs_runtime_learning",
+    "alias": "Climate: runtime learning",
+    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Nightly close: scores each zone's runtime against what its own history and today's weather predict, then updates the zone's runtime model. Silent while learning. [mzcs-sig:a4e815c4]",
+    "mode": "single",
+    "triggers": [
+     {
+      "trigger": "time",
+      "at": "23:58:00",
+      "alias": "Nightly close"
+     }
+    ],
+    "conditions": [],
+    "actions": [
+     {
+      "alias": "Read today's outdoor mean and the tuning helpers",
+      "variables": {
+       "t_raw": "{{ states('sensor.climate_outdoor_daily_mean') }}",
+       "lam": "{{ 1 - 2 / ((states('input_number.climate_runtime_learn_days') | float(30)) + 1) }}",
+       "margin": "{{ states('input_number.climate_runtime_alert_margin') | float(20) }}",
+       "today": "{{ now().strftime('%Y-%m-%d') }}"
+      }
+     },
+     {
+      "alias": "Skip the night when the outdoor mean is unavailable",
+      "condition": "template",
+      "value_template": "{{ is_number(t_raw) }}"
+     },
+     {
+      "alias": "Score and update each zone",
+      "repeat": {
+       "for_each": [
+        {
+         "name": "Upstairs",
+         "model": "input_text.climate_upstairs_runtime_model",
+         "runtime": "sensor.climate_upstairs_runtime_today"
+        },
+        {
+         "name": "Downstairs",
+         "model": "input_text.climate_downstairs_runtime_model",
+         "runtime": "sensor.climate_downstairs_runtime_today"
+        },
+        {
+         "name": "Studio",
+         "model": "input_text.climate_studio_runtime_model",
+         "runtime": "sensor.climate_studio_runtime_today"
+        }
+       ],
+       "sequence": [
+        {
+         "alias": "Skip a day already learned, or a runtime that is unknown",
+         "condition": "template",
+         "value_template": "{% set raw = states(repeat.item.model) %}{% set m = (raw | from_json(default={})) if raw[:1] == '{' else {} %}{{ m.get('d', '') != today and (states(repeat.item.runtime) | float(-1)) >= 0 }}"
+        },
+        {
+         "alias": "Score today against last night's fit and write the zone's model (one template; see runtime-model.ts)",
+         "continue_on_error": true,
+         "action": "input_text.set_value",
+         "target": {
+          "entity_id": "{{ repeat.item.model }}"
+         },
+         "data": {
+          "value": "{% set raw = states(repeat.item.model) %}{% set m = (raw | from_json(default={})) if raw[:1] == '{' else {} %}{% set season = states('input_select.climate_season') %}{% set reset = m.get('s', '') != '' and m.get('s', '') != season %}{% set y = states(repeat.item.runtime) | float(-1) %}{% set t = ((t_raw | float) - 75) / 10 %}{% set w = 0 if reset else (m.get('w', 0) | float(0)) %}{% set st = 0 if reset else (m.get('st', 0) | float(0)) %}{% set sy = 0 if reset else (m.get('sy', 0) | float(0)) %}{% set stt = 0 if reset else (m.get('stt', 0) | float(0)) %}{% set sty = 0 if reset else (m.get('sty', 0) | float(0)) %}{% set n = 0 if reset else (m.get('n', 0) | int(0)) %}{% set sc = 0 if reset else (m.get('sc', 0) | float(0)) %}{% set ch = 0 if reset else (m.get('ch', 0) | float(0)) %}{% set cl = 0 if reset else (m.get('cl', 0) | float(0)) %}{% set has_exp = w > 0 %}{% set m1 = (st / w) if w > 0 else 0 %}{% set my = (sy / w) if w > 0 else 0 %}{% set c11 = stt - w * m1 * m1 + 0.25 %}{% set kt = (sty - w * m1 * my) / c11 %}{% set a = my - kt * m1 %}{% set exp = (a + kt * t) if has_exp else 0 %}{% set off = y < 0.25 %}{% set trusted = has_exp and n >= 10 and sc > 0 %}{% set resid = (y - exp) if has_exp else 0 %}{% set h = (1 / w + ((t - m1) ** 2) / c11) if has_exp else 0 %}{% set z = (resid / (sc * ((1 + h) ** 0.5))) if trusted else 0 %}{% set ec = ([ [resid, 3 * sc] | min, -3 * sc ] | max) if trusted else resid %}{% set y_used = (exp + ec) if trusted else y %}{% set sc_new = ([0.25, 0.9 * sc + 0.1 * 1.2533 * (ec | abs)] | max) if trusted else (([0.25, 1.2533 * (resid | abs)] | max) if (has_exp and n <= 1) else (([0.25, 0.9 * sc + 0.1 * 1.2533 * (resid | abs)] | max) if has_exp else sc)) %}{% set in_range = (n < 5) or (not has_exp) or (((t - m1) | abs) <= 2 * ((c11 / w) ** 0.5)) %}{% set ch_new = ([0, ch + z - 0.5] | max) if (trusted and in_range and n >= 21) else ch %}{% set cl_new = ([0, cl - z - 0.5] | max) if (trusted and in_range and n >= 21) else cl %}{% set spike = trusted and in_range and z > 3.5 and y > exp * (1 + margin / 100) %}{% set drift_up = trusted and in_range and n >= 21 and ch_new > 5 %}{% set drift_down = trusted and in_range and n >= 21 and (not ch_new > 5) and cl_new > 5 %}{% set alert = 'spike' if spike else ('drift_up' if drift_up else ('drift_down' if drift_down else '')) %}{{ dict(v=1, w=((w if off else lam * w + 1) | round(4)), st=((st if off else lam * st + t) | round(4)), sy=((sy if off else lam * sy + y_used) | round(4)), stt=((stt if off else lam * stt + t * t) | round(4)), sty=((sty if off else lam * sty + t * y_used) | round(4)), n=(n if off else n + 1), sc=((sc if off else sc_new) | round(4)), ch=((ch if off else (0 if drift_up else ch_new)) | round(4)), cl=((cl if off else (0 if drift_down else cl_new)) | round(4)), d=today, y=(y | round(4)), e=(exp | round(4)), z=((0 if off else z) | round(4)), a=(\"\" if off else alert), s=season) | to_json }}"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "climate_mzcs_runtime_alert": {
+    "id": "climate_mzcs_runtime_alert",
+    "alias": "Climate: runtime anomaly alert",
+    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Reads each zone's nightly verdict and notifies when a zone ran far outside what its own history and the weather predict, or has drifted for days. Silent while learning. [mzcs-sig:0a0eb076]",
+    "mode": "single",
+    "triggers": [
+     {
+      "trigger": "time",
+      "at": "23:59:00",
+      "alias": "After the nightly close"
+     }
+    ],
+    "conditions": [],
+    "actions": [
+     {
+      "alias": "Today's date",
+      "variables": {
+       "today": "{{ now().strftime('%Y-%m-%d') }}"
+      }
+     },
+     {
+      "alias": "Check each zone",
+      "repeat": {
+       "for_each": [
+        {
+         "name": "Upstairs",
+         "slug": "upstairs",
+         "model": "input_text.climate_upstairs_runtime_model"
+        },
+        {
+         "name": "Downstairs",
+         "slug": "downstairs",
+         "model": "input_text.climate_downstairs_runtime_model"
+        },
+        {
+         "name": "Studio",
+         "slug": "studio",
+         "model": "input_text.climate_studio_runtime_model"
+        }
+       ],
+       "sequence": [
+        {
+         "alias": "Read the zone's verdict",
+         "variables": {
+          "verdict": "{% set raw = states(repeat.item.model) %}{% set m = (raw | from_json(default={})) if raw[:1] == '{' else {} %}{{ m.get('a', '') }}",
+          "learned": "{% set raw = states(repeat.item.model) %}{% set m = (raw | from_json(default={})) if raw[:1] == '{' else {} %}{{ m.get('d', '') }}"
+         }
+        },
+        {
+         "alias": "Only tonight, and only when the close raised something",
+         "condition": "template",
+         "value_template": "{{ learned == today and verdict != '' }}"
+        },
+        {
+         "alias": "Notify",
+         "action": "persistent_notification.create",
+         "data": {
+          "notification_id": "climate_runtime_{{ repeat.item.slug }}",
+          "title": "{{ 'HVAC running high' if verdict == 'spike' else ('HVAC runtime drifting up' if verdict == 'drift_up' else 'HVAC runtime dropped') }}",
+          "message": "{% set raw = states(repeat.item.model) %}{% set m = (raw | from_json(default={})) if raw[:1] == '{' else {} %}{% set ran_h = m.get('y', 0) | float(0) %}{% set exp_h = m.get('e', 0) | float(0) %}{% set miss_h = m.get('sc', 0) | float(0) %}{% if verdict == 'spike' %}{{ repeat.item.name }} ran {{ ran_h | round(1) }}h today vs ~{{ exp_h | round(1) }}h expected from its own history and today's weather (a typical miss is {{ miss_h | round(1) }}h). Worth a look (filters, doors, refrigerant).{% elif verdict == 'drift_up' %}{{ repeat.item.name }} has been running above what its history and the weather predict for several days in a row (today {{ ran_h | round(1) }}h vs ~{{ exp_h | round(1) }}h). Check the filter and refrigerant, and whether anything changed.{% else %}{{ repeat.item.name }} has been running well below what its history predicts for several days (today {{ ran_h | round(1) }}h vs ~{{ exp_h | round(1) }}h). If the unit is fine, its running sensor or power feed may have stopped counting.{% endif %}"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "climate_mzcs_fan_timer_upstairs": {
+    "id": "climate_mzcs_fan_timer_upstairs",
+    "alias": "Climate: Upstairs fan timer finished",
+    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Turns the Upstairs fan off when its fan timer ends. [mzcs-sig:8b5cb026]",
+    "mode": "single",
+    "triggers": [
+     {
+      "trigger": "event",
+      "event_type": "timer.finished",
+      "event_data": {
+       "entity_id": "timer.climate_upstairs_fan"
+      },
+      "alias": "Upstairs fan timer finished"
+     }
+    ],
+    "conditions": [],
+    "actions": [
+     {
+      "alias": "Turn the Upstairs fan off",
+      "choose": [
+       {
+        "conditions": [
+         {
+          "condition": "template",
+          "value_template": "{{ 'off' in (state_attr('climate.zone_a', 'fan_modes') or []) }}"
+         }
+        ],
+        "sequence": [
+         {
+          "alias": "Fan mode off",
+          "action": "climate.set_fan_mode",
+          "target": {
+           "entity_id": "climate.zone_a"
+          },
+          "data": {
+           "fan_mode": "off"
+          }
+         }
+        ]
+       },
+       {
+        "conditions": [
+         {
+          "condition": "template",
+          "value_template": "{{ 'auto' in (state_attr('climate.zone_a', 'fan_modes') or []) }}"
+         }
+        ],
+        "sequence": [
+         {
+          "alias": "Fan mode auto (this thermostat has no off)",
+          "action": "climate.set_fan_mode",
+          "target": {
+           "entity_id": "climate.zone_a"
+          },
+          "data": {
+           "fan_mode": "auto"
+          }
+         }
+        ]
+       }
+      ],
+      "default": []
+     }
+    ]
+   },
+   "climate_mzcs_fan_timer_downstairs": {
+    "id": "climate_mzcs_fan_timer_downstairs",
+    "alias": "Climate: Downstairs fan timer finished",
+    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Turns the Downstairs fan off when its fan timer ends. [mzcs-sig:6fdd7bfc]",
+    "mode": "single",
+    "triggers": [
+     {
+      "trigger": "event",
+      "event_type": "timer.finished",
+      "event_data": {
+       "entity_id": "timer.climate_downstairs_fan"
+      },
+      "alias": "Downstairs fan timer finished"
+     }
+    ],
+    "conditions": [],
+    "actions": [
+     {
+      "alias": "Turn the Downstairs fan off",
+      "choose": [
+       {
+        "conditions": [
+         {
+          "condition": "template",
+          "value_template": "{{ 'off' in (state_attr('climate.zone_b', 'fan_modes') or []) }}"
+         }
+        ],
+        "sequence": [
+         {
+          "alias": "Fan mode off",
+          "action": "climate.set_fan_mode",
+          "target": {
+           "entity_id": "climate.zone_b"
+          },
+          "data": {
+           "fan_mode": "off"
+          }
+         }
+        ]
+       },
+       {
+        "conditions": [
+         {
+          "condition": "template",
+          "value_template": "{{ 'auto' in (state_attr('climate.zone_b', 'fan_modes') or []) }}"
+         }
+        ],
+        "sequence": [
+         {
+          "alias": "Fan mode auto (this thermostat has no off)",
+          "action": "climate.set_fan_mode",
+          "target": {
+           "entity_id": "climate.zone_b"
+          },
+          "data": {
+           "fan_mode": "auto"
+          }
+         }
+        ]
+       }
+      ],
+      "default": []
+     }
+    ]
+   },
+   "climate_mzcs_fan_timer_studio": {
+    "id": "climate_mzcs_fan_timer_studio",
+    "alias": "Climate: Studio fan timer finished",
+    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Turns the Studio fan off when its fan timer ends. [mzcs-sig:830abf9c]",
+    "mode": "single",
+    "triggers": [
+     {
+      "trigger": "event",
+      "event_type": "timer.finished",
+      "event_data": {
+       "entity_id": "timer.climate_studio_fan"
+      },
+      "alias": "Studio fan timer finished"
+     }
+    ],
+    "conditions": [],
+    "actions": [
+     {
+      "alias": "Turn the Studio fan off",
+      "choose": [
+       {
+        "conditions": [
+         {
+          "condition": "template",
+          "value_template": "{{ 'off' in (state_attr('climate.zone_c', 'fan_modes') or []) }}"
+         }
+        ],
+        "sequence": [
+         {
+          "alias": "Fan mode off",
+          "action": "climate.set_fan_mode",
+          "target": {
+           "entity_id": "climate.zone_c"
+          },
+          "data": {
+           "fan_mode": "off"
+          }
+         }
+        ]
+       },
+       {
+        "conditions": [
+         {
+          "condition": "template",
+          "value_template": "{{ 'auto' in (state_attr('climate.zone_c', 'fan_modes') or []) }}"
+         }
+        ],
+        "sequence": [
+         {
+          "alias": "Fan mode auto (this thermostat has no off)",
+          "action": "climate.set_fan_mode",
+          "target": {
+           "entity_id": "climate.zone_c"
+          },
+          "data": {
+           "fan_mode": "auto"
+          }
+         }
+        ]
+       }
+      ],
+      "default": []
+     }
+    ]
+   }
+  }
+ }
+}
