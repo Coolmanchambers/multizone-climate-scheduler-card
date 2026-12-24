@@ -922,8 +922,21 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
       const left: string[] = [];
       for (const z of ctx.zones)
         if (z.rooms?.length && (await liveAutomation(hass, `${ctx.prefix}_mzcs_room_${z.slug}`).catch(() => true))) left.push(z.slug);
-      const now = await liveAutomation(hass, engineUid).catch(() => 'unreadable');
+      const now = await liveAutomation(hass, engineUid).catch(() => 'unreadable' as const);
       ctx.log(`snapshot before restore ${engineUid}: ${JSON.stringify(now)}`);
+      // An engine edited by hand is the user's: never written over, also when it cannot
+      // be read now and this run has not read it untouched before.
+      const known = now === 'unreadable' ? (engineBefore ?? engineSeen) : now;
+      const sig = parseSignature(known?.description);
+      if (now !== null && !(known && sig && contentHash(known) === sig)) {
+        const uncovered = ctx.zones.filter((z) => !left.includes(z.slug) && (removedRooms.has(z.slug) || (engineBefore && z.rooms?.length))).map((z) => z.slug);
+        ctx.log(
+          `KEPT ${engineUid}: ${known ? 'it was edited by hand' : 'it could not be read, so it may have been edited by hand'}, and was not replaced. ` +
+            (uncovered.length ? `${uncovered.join(', ')} may have NO scheduled writes until it covers them. ` : '') +
+            (known ? 'Check that it covers every zone, or delete it and run Apply again.' : 'Check it, then run Apply again.'),
+        );
+        return false;
+      }
       const regen = left.length > 0 || roomsRemovedEarly || !engineBefore;
       const body = regen ? automationPayload(engineUid, engineWithout({ ...ctx, steering: false }, left))! : engineBefore!;
       await hass.callApi!('POST', `config/automation/config/${engineUid}`, body);
@@ -958,6 +971,9 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
   // A room automation removed before the main phases: the engine that covers
   // its zone again is the NEW one, so a rollback must not put the old back.
   let roomsRemovedEarly = false;
+  const removedRooms = new Set<string>();
+  // The engine as it was before those removals, for a restore that cannot read it.
+  let engineSeen: Record<string, unknown> | null = null;
   // A customized (or generator-less) engine or room automation was kept: it may
   // still read the objects this plan retires.
   let keptStaleWriter = false;
@@ -1010,8 +1026,12 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
       let cfg: Record<string, unknown> | null | undefined = writers.get(slug);
       const gone = plan.delete.filter((a) => a.id === `automation:${uidOf(slug)}`);
       if (gone.length) {
+        engineSeen ??= await liveAutomation(hass, engineUid).catch(() => null);
         const r = await executePlan(hass, { create: [], adopt: [], update: [], delete: gone, noop: [] }, ctx, true);
-        if (r.deleted) roomsRemovedEarly = true;
+        if (r.deleted) {
+          roomsRemovedEarly = true;
+          removedRooms.add(slug);
+        }
         result.deleted += r.deleted;
         result.skipped += r.skipped;
         result.ok &&= r.ok;

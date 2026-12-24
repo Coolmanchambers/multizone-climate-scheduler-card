@@ -1977,6 +1977,18 @@ describe('room control: the old writers are retired before the new one exists', 
     expect(autos.has(ROOM)).toBe(false);
   });
 
+  it('an engine edited by hand while Apply runs is not put back over the edit', async () => {
+    const { hass, autos } = seeded([], (c) => {
+      if (c.key !== `POST config/automation/config/${ROOM}`) return false;
+      autos.set(ENGINE, { ...autos.get(ENGINE), alias: 'mine' });
+      return true;
+    });
+    const log: string[] = [];
+    expect((await executePlan(hass, migration(), roomCtx(log))).ok).toBe(false);
+    expect(autos.get(ENGINE)?.alias).toBe('mine');
+    expect(log.join('\n')).toContain(`KEPT ${ENGINE}`);
+  });
+
   it('covers only the zones whose room automation is gone when a removal fails', async () => {
     const SECOND = 'climate_mzcs_room_downstairs';
     const { hass, autos } = seeded([], (c) => c.key === `POST config/automation/config/${SECOND}` || c.key === `DELETE config/automation/config/${ROOM}`);
@@ -2173,6 +2185,67 @@ describe('contract v2 delete safety: one Apply creates the mode schedules, updat
     expect(autos.get('climate_mzcs_engine')).not.toEqual(oldBody('climate_mzcs_engine'));
     expect(log.some((l) => l.startsWith('REGENERATED climate_mzcs_engine'))).toBe(true);
     expect(deletes(calls)).toEqual([]);
+  });
+
+  // Room control turned off, then a create fails: the room automation is already gone.
+  const ENGINE = 'climate_mzcs_engine';
+  const roomOffFails = async (engine: Record<string, unknown>, engineReadable: (reads: number) => boolean = () => true) => {
+    let reads = 0;
+    const { hass, calls, autos } = fakeHass(
+      (c) =>
+        c.key === 'POST config/automation/config/climate_mzcs_watchdog' ||
+        (c.key === `GET config/automation/config/${ENGINE}` && !engineReadable(++reads)),
+    );
+    seed(autos);
+    autos.set('climate_mzcs_room_upstairs', oldBody('climate_mzcs_room_upstairs'));
+    autos.set(ENGINE, engine);
+    const p = migration();
+    p.update = [upd(ENGINE)];
+    p.create.push(create('automation:climate_mzcs_watchdog', 'automation'));
+    p.delete.push({ op: 'delete', id: 'automation:climate_mzcs_room_upstairs', kind: 'automation' });
+    const log: string[] = [];
+    const res = await executePlan(hass, p, ctx(log));
+    expect(res.ok).toBe(false);
+    expect(autos.has('climate_mzcs_room_upstairs')).toBe(false);
+    return { autos, reads, log, posted: calls.some((c) => c.key === `POST config/automation/config/${ENGINE}`) };
+  };
+
+  it('a hand-edited engine is not replaced when a failed Apply is undone, and the log names the uncovered zone', async () => {
+    for (const mine of [
+      { id: ENGINE, alias: 'mine', description: 'hand-built' },
+      { ...oldBody(ENGINE), actions: [{ action: 'notify.notify' }] }, // edited, old signature still there
+    ]) {
+      const r = await roomOffFails(mine);
+      expect(r.posted).toBe(false);
+      expect(r.autos.get(ENGINE)).toEqual(mine);
+      expect(r.log.some((l) => l.startsWith('REGENERATED'))).toBe(false);
+      const line = r.log.find((l) => l.startsWith(`KEPT ${ENGINE}`));
+      expect(line).toContain('edited by hand');
+      expect(line).toContain('upstairs may have NO scheduled writes');
+    }
+  });
+
+  it('an engine that stops answering is still regenerated when this run read it untouched before', async () => {
+    const r = await roomOffFails(oldBody(ENGINE), (n) => n === 1);
+    expect(r.reads).toBeGreaterThan(1);
+    expect(r.autos.get(ENGINE)).not.toEqual(oldBody(ENGINE));
+    expect(r.log.some((l) => l.startsWith(`REGENERATED ${ENGINE}`))).toBe(true);
+  });
+
+  it('an engine that stops answering is kept when this run read it as hand-edited before', async () => {
+    const mine = { id: ENGINE, alias: 'mine', description: 'hand-built' };
+    const r = await roomOffFails(mine, (n) => n === 1);
+    expect(r.posted).toBe(false);
+    expect(r.autos.get(ENGINE)).toEqual(mine);
+  });
+
+  it('an engine that never answers is not written, and the log says what to do', async () => {
+    const r = await roomOffFails(oldBody(ENGINE), () => false);
+    expect(r.posted).toBe(false);
+    const line = r.log.find((l) => l.startsWith(`KEPT ${ENGINE}`));
+    expect(line).toContain('could not be read');
+    expect(line).toContain('upstairs may have NO scheduled writes');
+    expect(line).toContain('run Apply again');
   });
 
   it('a created automation that cannot be rolled back keeps the schedules it reads', async () => {
