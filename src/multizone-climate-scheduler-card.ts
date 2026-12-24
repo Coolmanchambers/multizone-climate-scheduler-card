@@ -1648,8 +1648,8 @@ export class MzcsCard extends LitElement {
       <p class="muted" style="font-size:11px;margin:2px 0 6px;">
         ${HOLIDAY_DEFAULT} = the rows of the weekday the holiday falls on, unchanged. Any
         other choice runs those rows on a holiday instead. Either way the rows run exactly as
-        written. ${HOLIDAY_CUSTOM} gives the zone its own holiday rows, edited from the
-        schedule drawer.
+        written. ${HOLIDAY_CUSTOM} gives the zone its own holiday rows, edited on the
+        Schedule page.
       </p>
     `;
   }
@@ -3185,6 +3185,19 @@ export class MzcsCard extends LitElement {
       gap: 8px;
       align-items: flex-start;
     }
+    /* Entity ids and the log's snapshot lines have no spaces to break at. */
+    .setup-sub, .setup-err, .plan-list{
+      overflow-wrap: anywhere;
+    }
+    /* Thumb-sized, not text-sized. */
+    .setup .chip, .setup .cfgtab{
+      min-height: 36px;
+      min-width: 36px;
+      border-radius: 18px;
+    }
+    .setup .managerow input, .setup .managerow select{
+      min-height: 34px;
+    }
     .setup-title{
       margin: 0;
       font-size: 14px;
@@ -3359,6 +3372,7 @@ export class MzcsCard extends LitElement {
       min-width: 0;
     }
     .chart30 button.col{
+      background: var(--mzcs-accent);
       border: 0;
       padding: 0;
       margin: 0;

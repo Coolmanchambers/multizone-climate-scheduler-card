@@ -137,17 +137,17 @@
   .chev { fill: #ffffff14; cursor: pointer; }
   .chev.dis { opacity: 0.35; cursor: default; }
   .n-opline { text-align: center; min-height: 0; }
-  .n-root .n-opchip { margin-top: 6px; padding: 3px 10px; border-radius: 12px; font-size: 12px; background: #ffffff22; color: inherit; border: 1px solid #ffffff55; }
+  .n-root .n-opchip { margin-top: 6px; padding: 3px 12px; min-height: 32px; border-radius: 16px; font-size: 12px; background: #ffffff22; color: inherit; border: 1px solid #ffffff55; }
   .n-root .n-opchip.paused { opacity: 0.75; border-style: dashed; }
   .n-next { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 16px 8px; font-size: 13px; color: #444; }
   .n-next span { flex: 1 1 auto; min-width: 0; }
   .n-root .n-next .n-opchip { margin: 0; background: #e6ebf4; border-color: #c4cbd8; color: #333; }
-  .n-root .n-apply { color: #1a66e8; font-size: 13px; }
+  .n-root .n-apply { color: #1a66e8; font-size: 13px; padding: 8px 4px; }
   .n-root .n-apply:disabled { opacity: 0.4; }
   .n-hhead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 16px 4px; font-size: 13px; }
   .n-hhead > span:first-child { flex: 1 1 auto; }
   .n-range { display: flex; gap: 4px; }
-  .n-root .n-range button { padding: 3px 10px; border-radius: 12px; font-size: 12px; border: 1px solid #c4cbd8; color: inherit; }
+  .n-root .n-range button { padding: 3px 12px; min-height: 32px; border-radius: 16px; font-size: 12px; border: 1px solid #c4cbd8; color: inherit; }
   .n-root .n-range button.on { background: #1a66e8; border-color: #1a66e8; color: #fff; }
   .n-using { font-size: 12.5px; text-align: center; opacity: 0.85; min-height: 18px; margin-top: 4px; }
   .n-zone { position: relative; padding-bottom: 84px; }
@@ -266,7 +266,7 @@
   .n-root .ns { background: #f1f1ef; color: #444; }
   .ns .grid { background: #fff; position: relative; }
   .ns .drow { display: flex; align-items: center; height: 46px; border-bottom: 1px solid #dcdcdc; }
-  .ns .dl { width: 52px; flex: none; padding-left: 10px; box-sizing: border-box; font-size: 13px; color: #666; }
+  .ns .dl { width: 52px; flex: none; padding-left: 6px; box-sizing: border-box; font-size: 13px; color: #666; }
   .ns .trk { flex: 1; height: 100%; position: relative; background: #efefee; margin-right: 14px; }
   .ns .trk.adding { cursor: copy; }
   .ns .drow.today .dl { font-weight: 700; color: #222; }
@@ -281,11 +281,12 @@
   .ns .axis { display: flex; height: 20px; align-items: center; position: relative; font-size: 9.5px; color: #777; font-weight: 600; }
   .ns .axis span { position: absolute; transform: translateX(-50%); }
   .ns .hdl { position: absolute; top: 50%; transform: translate(-50%, -50%); background: #555; color: #fff; border-radius: 10px; padding: 2px 8px; font-size: 11px; font-weight: 600; z-index: 2; white-space: nowrap; }
-  .ns .tools { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 14px 16px; font-size: 15px; }
+  .ns .tools { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 4px 16px; font-size: 15px; }
   .ns .sx { display: flex; align-items: center; gap: 8px; font-size: 14px; color: #333; min-width: 0; }
   .ns .mini { width: 24px; height: 24px; border-radius: 50%; overflow: hidden; flex: none; display: flex; flex-direction: column; font-size: 9.5px; font-weight: 600; color: #fff; text-align: center; line-height: 12px; }
   .ns .mini i:only-child { line-height: 24px; }
-  .ns .acts { display: flex; gap: 18px; margin-left: auto; flex: none; }
+  .ns .acts { display: flex; gap: 10px; margin-left: auto; flex: none; }
+  .n-root .ns .a, .n-root .ns .r, .n-root .ns .all { padding: 10px 4px; }
   .n-root .ns .a { color: #1a66e8; }
   .n-root .ns .a.act { font-weight: 700; text-decoration: underline; }
   .n-root .ns .r { color: #e0526a; }
@@ -631,8 +632,8 @@ Turn card control on?`)}_openSetupApply(){this._openSetup(),this._setSetupTab("s
       <p class="muted" style="font-size:11px;margin:2px 0 6px;">
         ${fe} = the rows of the weekday the holiday falls on, unchanged. Any
         other choice runs those rows on a holiday instead. Either way the rows run exactly as
-        written. ${se} gives the zone its own holiday rows, edited from the
-        schedule drawer.
+        written. ${se} gives the zone its own holiday rows, edited on the
+        Schedule page.
       </p>
     `}_renderTuningTab(){const e=this.hass;if(!e)return y;const t=vs.map(s=>({...s,id:N(s.cls,this._prefix)})).filter(s=>F(e,s.id));if(t.length===0)return p`<p class="setup-sub">Tuning helpers appear here once the card is set up (Set up: preview and apply, on the first page of the gear).</p>`;const n=t.some(s=>s.cls==="run_power_w");return p`
       ${n?p`<p class="muted" style="font-size:11px;margin:0 0 6px;">
@@ -970,6 +971,19 @@ Tap the chip again to resume.`;try{return window.confirm(o)}catch{return true}}_
       gap: 8px;
       align-items: flex-start;
     }
+    /* Entity ids and the log's snapshot lines have no spaces to break at. */
+    .setup-sub, .setup-err, .plan-list{
+      overflow-wrap: anywhere;
+    }
+    /* Thumb-sized, not text-sized. */
+    .setup .chip, .setup .cfgtab{
+      min-height: 36px;
+      min-width: 36px;
+      border-radius: 18px;
+    }
+    .setup .managerow input, .setup .managerow select{
+      min-height: 34px;
+    }
     .setup-title{
       margin: 0;
       font-size: 14px;
@@ -1144,6 +1158,7 @@ Tap the chip again to resume.`;try{return window.confirm(o)}catch{return true}}_
       min-width: 0;
     }
     .chart30 button.col{
+      background: var(--mzcs-accent);
       border: 0;
       padding: 0;
       margin: 0;

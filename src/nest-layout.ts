@@ -391,17 +391,17 @@ export const nestStyles = css`
   .chev { fill: #ffffff14; cursor: pointer; }
   .chev.dis { opacity: 0.35; cursor: default; }
   .n-opline { text-align: center; min-height: 0; }
-  .n-root .n-opchip { margin-top: 6px; padding: 3px 10px; border-radius: 12px; font-size: 12px; background: #ffffff22; color: inherit; border: 1px solid #ffffff55; }
+  .n-root .n-opchip { margin-top: 6px; padding: 3px 12px; min-height: 32px; border-radius: 16px; font-size: 12px; background: #ffffff22; color: inherit; border: 1px solid #ffffff55; }
   .n-root .n-opchip.paused { opacity: 0.75; border-style: dashed; }
   .n-next { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 16px 8px; font-size: 13px; color: #444; }
   .n-next span { flex: 1 1 auto; min-width: 0; }
   .n-root .n-next .n-opchip { margin: 0; background: #e6ebf4; border-color: #c4cbd8; color: #333; }
-  .n-root .n-apply { color: #1a66e8; font-size: 13px; }
+  .n-root .n-apply { color: #1a66e8; font-size: 13px; padding: 8px 4px; }
   .n-root .n-apply:disabled { opacity: 0.4; }
   .n-hhead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 16px 4px; font-size: 13px; }
   .n-hhead > span:first-child { flex: 1 1 auto; }
   .n-range { display: flex; gap: 4px; }
-  .n-root .n-range button { padding: 3px 10px; border-radius: 12px; font-size: 12px; border: 1px solid #c4cbd8; color: inherit; }
+  .n-root .n-range button { padding: 3px 12px; min-height: 32px; border-radius: 16px; font-size: 12px; border: 1px solid #c4cbd8; color: inherit; }
   .n-root .n-range button.on { background: #1a66e8; border-color: #1a66e8; color: #fff; }
   .n-using { font-size: 12.5px; text-align: center; opacity: 0.85; min-height: 18px; margin-top: 4px; }
   .n-zone { position: relative; padding-bottom: 84px; }

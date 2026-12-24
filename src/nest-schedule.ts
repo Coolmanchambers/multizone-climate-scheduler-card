@@ -252,7 +252,7 @@ export const nestScheduleStyles = css`
   .n-root .ns { background: #f1f1ef; color: #444; }
   .ns .grid { background: #fff; position: relative; }
   .ns .drow { display: flex; align-items: center; height: 46px; border-bottom: 1px solid #dcdcdc; }
-  .ns .dl { width: 52px; flex: none; padding-left: 10px; box-sizing: border-box; font-size: 13px; color: #666; }
+  .ns .dl { width: 52px; flex: none; padding-left: 6px; box-sizing: border-box; font-size: 13px; color: #666; }
   .ns .trk { flex: 1; height: 100%; position: relative; background: #efefee; margin-right: 14px; }
   .ns .trk.adding { cursor: copy; }
   .ns .drow.today .dl { font-weight: 700; color: #222; }
@@ -267,11 +267,12 @@ export const nestScheduleStyles = css`
   .ns .axis { display: flex; height: 20px; align-items: center; position: relative; font-size: 9.5px; color: #777; font-weight: 600; }
   .ns .axis span { position: absolute; transform: translateX(-50%); }
   .ns .hdl { position: absolute; top: 50%; transform: translate(-50%, -50%); background: #555; color: #fff; border-radius: 10px; padding: 2px 8px; font-size: 11px; font-weight: 600; z-index: 2; white-space: nowrap; }
-  .ns .tools { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 14px 16px; font-size: 15px; }
+  .ns .tools { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 4px 16px; font-size: 15px; }
   .ns .sx { display: flex; align-items: center; gap: 8px; font-size: 14px; color: #333; min-width: 0; }
   .ns .mini { width: 24px; height: 24px; border-radius: 50%; overflow: hidden; flex: none; display: flex; flex-direction: column; font-size: 9.5px; font-weight: 600; color: #fff; text-align: center; line-height: 12px; }
   .ns .mini i:only-child { line-height: 24px; }
-  .ns .acts { display: flex; gap: 18px; margin-left: auto; flex: none; }
+  .ns .acts { display: flex; gap: 10px; margin-left: auto; flex: none; }
+  .n-root .ns .a, .n-root .ns .r, .n-root .ns .all { padding: 10px 4px; }
   .n-root .ns .a { color: #1a66e8; }
   .n-root .ns .a.act { font-weight: 700; text-decoration: underline; }
   .n-root .ns .r { color: #e0526a; }
