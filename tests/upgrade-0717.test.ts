@@ -4,7 +4,7 @@ import install from './fixtures/install-0717.json';
 import { buildApplySnapshot, type ApplySnapshot } from '../src/apply-snapshot';
 import { executePlan, execContextFor } from '../src/provision-exec';
 import { fetchExisting } from '../src/registry-read';
-import { withModeSeeds } from '../src/lib/mode-migration';
+import { withModeSeeds, zonesLeftOff } from '../src/lib/mode-migration';
 import { buildDesired, provisionInputFromConfig, plan, actionable, type Plan } from '../src/lib/provisioning';
 import { defaultSchedules } from '../src/lib/default-schedules';
 import { slugify } from '../src/lib/naming';
@@ -131,3 +131,24 @@ async function restore(ha: FakeHa, file: ApplySnapshot): Promise<void> {
     await h.callWS!({ type: 'config/entity_registry/update', entity_id: o.id, labels: ['mzcs'] });
   }
 }
+
+describe('upgrade warning: left off by an old off block', () => {
+  it('names a thermostat an old off block turned off, and only then', async () => {
+    const ha = new FakeHa(start, new Date(2026, 6, 15, 10, 0));
+    const zones = cfg.zones.map((z) => ({ slug: slugify(z.name), name: z.name, entity: z.entity }));
+    const p = (await preview(ha)).plan;
+    const warned = (deletes = p.delete) => zonesLeftOff(ha.hass().states, 'climate', zones, input.seasons, deletes);
+    const marker = 'input_text.climate_downstairs_applied_block';
+    expect(warned()).toEqual([]);
+    ha.set('climate.zone_b', 'off');
+    // Off by hand during a normal block, even one named "off": not our doing.
+    ha.set(marker, 'Summer|off|cool|78|None');
+    expect(warned()).toEqual([]);
+    ha.set(marker, 'Summer|Siesta|off|None|None');
+    expect(warned()).toEqual(['Downstairs']);
+    // Already turned back on, or nothing left to upgrade: no warning.
+    expect(warned([])).toEqual([]);
+    ha.set('climate.zone_b', 'cool');
+    expect(warned()).toEqual([]);
+  });
+});

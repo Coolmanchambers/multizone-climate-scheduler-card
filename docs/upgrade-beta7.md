@@ -71,7 +71,7 @@ schedules, and the card writes its temperature in any of those modes while its C
   block's temperatures once, within 15 minutes. If the zone was on schedule, that is the same temperature.
 - **A temperature you set by hand is replaced then,** instead of holding until the next block.
 - **A thermostat turned off by an `off` block stays off.** The old release turned it back on at the next
-  block; 0.8.0 never changes the mode. Apply at a time when no `off` block is running, or turn the
+  block; 0.8.0 never changes the mode. The preview names any such zone above the Apply button. Apply at a time when no `off` block is running, or turn the
   thermostat back on yourself afterwards.
 - **`off` blocks no longer turn anything off,** and a new season no longer switches heat to cool. If you
   relied on either, change the mode yourself or with an automation of your own.

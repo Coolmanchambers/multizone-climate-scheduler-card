@@ -13,7 +13,7 @@
 //    Nest did. Every drop is noted.
 // 4. The holiday twin seeds from the SAME season's twin by the same rule, so a
 //    Custom twin survives.
-import { MODE_LABELS, zoneHolidayScheduleId, zoneModes, zoneScheduleId, type ScheduleMode } from './naming';
+import { MODE_LABELS, zoneEntityId, zoneHolidayScheduleId, zoneModes, zoneScheduleId, type ScheduleMode } from './naming';
 import type { DayKey, TimeRange } from './schedule-ranges';
 
 export type SeedWeek = Partial<Record<DayKey, TimeRange[]>>;
@@ -138,6 +138,30 @@ export function modeSeeds(
     }
   }
   return { seedWeeks, notes };
+}
+
+/**
+ * Zones the old engine turned off with an `off` row, whose thermostat is still
+ * off. The old engine turned them back on at the next block; the new one never
+ * writes a mode, so they stay off after the Apply that deletes their season
+ * schedules. The old marker (`season|block|mode|cool|heat`) says what was last applied.
+ */
+export function zonesLeftOff(
+  states: Record<string, { state: string } | undefined>,
+  prefix: string,
+  zones: Array<{ slug: string; name: string; entity: string }>,
+  seasons: Array<{ key: string }>,
+  deletes: ReadonlyArray<{ id: string }>,
+): string[] {
+  const gone = new Set(deletes.map((d) => d.id));
+  return zones
+    .filter(
+      (z) =>
+        seasons.some((s) => gone.has(zoneScheduleId(prefix, z.slug, String(s.key)))) &&
+        states[z.entity]?.state === 'off' &&
+        /\|off\|[^|]*\|[^|]*(\|op[^|]*)?$/.test(states[zoneEntityId('applied_block_marker', prefix, z.slug)]?.state ?? ''),
+    )
+    .map((z) => z.name);
 }
 
 /**

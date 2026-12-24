@@ -18,6 +18,7 @@ Two things behave differently straight away: an `off` block no longer turns a th
 - **A Schedule page you edit by touch.** One row of temperature bubbles per day: tap one to change its time or temperature, add, remove, or copy a day to every day. Edits save on their own. Off periods show and can be edited.
 - **Room control** (`features.steering`, optional): pick a room, by hand or by time of day, and the schedule's temperatures apply to that room. Works in heat, cool and heat-cool. It replaces cool-only comfort steering.
 - **A snapshot before every Apply that updates or deletes anything.** Apply refuses to run without it.
+- **The upgrade preview warns about a thermostat an old `off` block has turned off**: it stays off after Apply until you turn it on.
 - `zones[].modes`: which modes a zone has schedules for.
 
 ### Changed

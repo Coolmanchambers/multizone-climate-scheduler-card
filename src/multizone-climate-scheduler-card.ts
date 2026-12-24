@@ -216,7 +216,7 @@ import {
   type ProvisionInput,
 } from './lib/provisioning';
 import { defaultSchedules } from './lib/default-schedules';
-import { withModeSeeds } from './lib/mode-migration';
+import { withModeSeeds, zonesLeftOff } from './lib/mode-migration';
 import { buildApplySnapshot, snapshotFileName } from './apply-snapshot';
 
 /** Save a JSON file through the browser's download. */
@@ -1050,11 +1050,26 @@ export class MzcsCard extends LitElement {
                   `,
                 )}
               </div>
+              ${this._renderLeftOff(p)}
               ${this._renderApply(p)}
             `
           : nothing}
       </div>
     `;
+  }
+
+  /** Upgrade only: a thermostat an old `off` block turned off stays off after Apply. */
+  private _renderLeftOff(p: Plan) {
+    const zones = (this._config?.zones ?? []).map((z) => ({ slug: slugify(z.name), name: z.name, entity: z.entity }));
+    const off = zonesLeftOff(this.hass?.states ?? {}, this._prefix, zones, this._config?.seasons ?? [], p.delete);
+    if (!off.length) return nothing;
+    const one = off.length === 1;
+    return html`<p class="setup-err">
+      <b>${off.join(', ')}: ${one ? 'this thermostat' : 'these thermostats'} will stay off after Apply.</b>
+      An "off" block in the old schedule turned ${one ? 'it' : 'them'} off, and the new schedules never
+      change the mode. Turn ${one ? 'it' : 'them'} back on yourself after Apply, or wait and Apply once
+      that block has ended.
+    </p>`;
   }
 
   /** One conflict row: who writes, what they call, and how they reach the zone. */

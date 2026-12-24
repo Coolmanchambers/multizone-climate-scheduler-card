@@ -197,7 +197,7 @@ const card = document.createElement('multizone-climate-scheduler-card') as HTMLE
 const fresh = new URLSearchParams(location.hash.slice(1)).get('new');
 const [freshUnits, freshStep] = (fresh ?? '').split('-');
 // Upgrade walk-through (0.8.0): `#up=<step>` starts from the install v0.7.17 itself provisioned.
-// Steps: before | preview, then, after Apply through the card's buttons: applied | second | schedule | zones | objects.
+// Steps: before | preview | off (preview inside an old `off` row), then, after Apply through the card's buttons: applied | second | schedule | zones | objects.
 const up = new URLSearchParams(location.hash.slice(1)).get('up');
 if (up) {
   card.setConfig(install0717.card_config as unknown as MzcsCardConfig);
@@ -210,6 +210,12 @@ if (up) {
 if (up) {
   const at = new Date();
   const ha = new FakeHa(install0717.ha as unknown as HaDump, at);
+  if (up === 'off') {
+    // Downstairs sits in its old `off` row, as v0.7.17's engine leaves it.
+    const row = 'Summer|Siesta|off|None|None';
+    ha.set('climate.zone_b', 'off');
+    ha.set('input_text.climate_downstairs_applied_block', row);
+  }
   card.hass = ha.hass();
   ha.onChange(() => (card.hass = ha.hass()));
 } else {
@@ -363,7 +369,7 @@ if (up) {
     c._openSetup();
     c._setSetupTab('setup');
     await c._runDryRun();
-    if (up === 'preview') return;
+    if (up === 'preview' || up === 'off') return;
     await wait(100);
     button('Apply')!.click();
     await wait(100);
