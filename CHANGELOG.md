@@ -4,7 +4,7 @@ All notable changes to the Multi-Zone Climate Scheduler Card are documented here
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [0.8.0-beta.8] - not yet released
+## [0.8.0-beta.8] - 2026-12-24
 
 Beta. One layout (the round dial), a first setup a new user can finish, and room-control hold fixes.
 
