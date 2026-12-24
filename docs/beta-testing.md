@@ -83,6 +83,11 @@ Home Assistant, not in the card, so downgrading the card does not lose a schedul
 setpoint.
 
 > [!WARNING]
+> **Going back from 0.8.0 to 0.7.17 or earlier is different.** Once 0.8.0 has been applied, the
+> season schedules that release needs are gone. Follow
+> [How to go back](upgrade-beta7.md#how-to-go-back) instead.
+
+> [!WARNING]
 > **One exception, and it is the reason to roll back promptly.** If a beta added a new
 > configuration option and you saved it in the card's config, an older bundle may not understand
 > that option and can fail to render. If the card comes back blank after a downgrade, remove the
@@ -123,7 +128,7 @@ and include:
   preview**). A healthy install settles to *Unchanged* for every object after one apply, with or
   without a `weather_entity` configured; if yours
   doesn't, that list is the single most useful thing you can send.
-- **For a zone with a `power_entity`** — the Runtime row's readout (`running · 320 W`,
+- **For a zone with a `power_entity`** — the readout on its History page (`running · 320 W`,
   `running · cooling, room falling`, `power feed stale`) alongside what the equipment was really
   doing. The detection was measured on one brand of mini-split; yours is the cross-check.
 - **Any browser console errors**, copied as text.

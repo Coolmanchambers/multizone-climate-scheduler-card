@@ -1,79 +1,109 @@
-# Upgrading to 0.8.0-beta.7: schedules per thermostat mode
+# Upgrading to 0.8.0
 
-Beta.7 replaces seasons with one schedule per thermostat mode. Read this page before the first
-Apply on an install that ran an earlier release. A fresh install can skip it.
+For anyone coming from 0.7.17, another release with seasons, or beta.1 to beta.6. Read it before the
+first Apply. A fresh install can skip it, and so can beta.7 and beta.8: they already did this.
+
+## In short
+
+1. Update the card in HACS and hard-refresh the browser. Nothing in Home Assistant changes yet, and
+   the old schedule automation keeps running your schedules. No card config edits are needed.
+2. Read the list below, then open the gear > **Set up: preview and apply** > **Run dry-run preview**.
+3. Apply when no `off` block is running (see point 5). Keep the snapshot file it downloads.
+4. Run the preview again. Everything should be Unchanged.
+5. Open each zone's **SCHEDULE** page and check every mode.
+
+Until you Apply, the Schedule page says the mode has no schedule yet. Your old rows are still there.
 
 ## What changes
 
-| Before (beta.6 and earlier) | After (beta.7) |
+| 0.7.17 | 0.8.0 |
 |---|---|
 | One schedule per zone per season | One schedule per zone per mode: Heat, Cool, Heat Cool |
-| You pick the season in the card | The thermostat's own mode picks the schedule |
-| Season selector, season settings | Gone |
-| Next-block sensor | Gone |
+| You or the weather pick the season | The thermostat's own mode picks the schedule |
+| A block can switch the thermostat's mode, or turn it off | The card never changes the mode |
+| Tabbed layout | Round dial, the only layout. A saved `layout:` is ignored |
+| Comfort steering (`features.steering`) | Room control, same key, new automations |
+| Next-block sensor, season helpers | Gone |
 
-The card never changes the thermostat's mode. Change it on the thermostat, in its app or from
-Home Assistant, and the card follows within a minute. While the thermostat is off, or in a mode
-with no schedule (auto, dry, fan), the card writes nothing to that zone.
+Change the mode on the thermostat, in its app or from Home Assistant, and the card follows at once.
+While the thermostat is off, or in a mode with no schedule (auto, dry, fan), the card writes nothing
+to that zone.
 
 ## Read these before you Apply
 
-**1. The first Apply deletes things.** Every season schedule, its holiday copy, the season
-selector, the season mode selector, the two season day settings and the next-block sensor are
-deleted once the new schedules exist and have been read back. The dry-run lists each one under
-Delete. Anything outside the card that uses them (a dashboard card, an automation, a template)
-stops working. Search Home Assistant for `_season` and `next_block` first.
+**1. The first Apply deletes things.** Every season schedule, its holiday copy, the season selector,
+the season mode selector, the two season day settings and the next-block sensor are deleted once the
+new schedules exist and have been read back. The preview lists each one under Delete. Anything
+outside the card that uses them (a dashboard card, an automation, a template) stops working. Search
+Home Assistant for `_season`, `next_block` and your old season names first.
 
-**2. A snapshot downloads first, and Apply refuses without it.** Before it changes anything,
-Apply downloads `mzcs-snapshot-<prefix>-<date>-<time>.json` with every object the card manages,
-exactly as Home Assistant holds it. If the browser cannot build or save it, nothing is changed.
-Keep the file until a dry-run shows everything Unchanged. The format is in
-[apply-snapshot.md](apply-snapshot.md).
+**2. A snapshot downloads first, and Apply refuses without it.** Before it changes anything, Apply
+downloads `mzcs-snapshot-<prefix>-<date>-<time>.json` with every object the card manages, exactly as
+Home Assistant holds it. If the browser cannot build or save it, nothing is changed. Keep the file
+until a preview shows everything Unchanged. The format is in [apply-snapshot.md](apply-snapshot.md).
 
-**3. Check what each new schedule was seeded from.** Each mode schedule starts from the old
-season that ran most in that mode:
+**3. Rows you edited by hand are carried over.** Each mode schedule starts from the old season that
+ran most in that mode, with its times, temperatures and block names. Holiday rows go the same way.
 
-| New schedule | Seeded from |
+| New schedule | Starts from |
 |---|---|
 | Cool | the season with most cooling time; failing that, the cool temperatures of the heat-cool season |
 | Heat Cool | the season with most heat-cool time |
 | Heat | the season with most heating time; failing that, the heat temperatures of the heat-cool season |
 
-**No matching season means the default.** A mode no old season ran (a cooling-only house gets
-Heat and Heat Cool schedules too), or one whose rows were all dropped, starts from the default:
-one Day block all week from 06:00, Heat 68, Cool 78, Heat Cool 66 to 84 (these numbers are not
-converted on a Celsius install: edit them). It runs whenever the thermostat is in that mode. Restrict the zone's modes (`modes:`) before
-Apply if it never runs them, or edit the schedule afterwards. The Apply log names each one.
+- **Two seasons in the same mode:** only the one that ran most in it is used. The other one's rows are
+  not merged.
+- **Rows that do not fit are left out.** A row with no temperature for the mode is dropped from that
+  mode's schedule, and an `off` row is dropped everywhere. That leaves a gap, shown as an **Off** bubble:
+  the card writes nothing then and the thermostat keeps its last setting. You can fill it on the
+  Schedule page.
+- **A mode no old season ran** gets the default: one all-day block, Heat 68, Cool 78, Heat Cool 66 to 84
+  (20, 26 and 19 to 29 on a card set to Celsius). It runs whenever the thermostat is in that mode.
+- The Apply log says where each schedule came from and how many rows it dropped.
 
-**Mixed-mode seasons lose rows.** If one old season mixed modes (cool in the day, heat at night,
-an `off` block), each new schedule keeps only the rows it has temperatures for. An `off` row is
-dropped everywhere; a cool-only row does not appear in the Heat schedule. A dropped row leaves
-a gap: during it the card writes nothing and the thermostat keeps its last setting. A schedule
-with gaps shows read-only in the card; fill the gaps in Home Assistant's own schedule editor
-(Settings > Devices & services > Helpers) to edit it in the card again. The Apply log says where
-each schedule came from and how many rows it dropped. Open each new schedule afterwards and
-check it.
+**4. Zones that should not be scheduled.** Untick all three under **Schedules for** in the card editor
+(`modes: []`) before Apply, or only the modes a zone never runs. Otherwise the zone gets three
+schedules, and the card writes its temperature in any of those modes while its Card control is on.
 
-**4. Zones that should not be scheduled.** Give such a zone `modes: []` in the card config
-before Apply. Otherwise it gets three new schedules, and the card writes its temperature
-whenever it is in one of those modes and its Card control is on.
+**5. What the thermostats do meanwhile.** A zone with Card control off is not touched. With it on:
 
-**5. Room control, learning and alerts.** Room control and runtime learning follow the live mode
-too. Learning keeps what it learned under a season; it restarts only when the thermostat moves
-between heating, cooling and heat-cool.
+- The old automation keeps its schedules until it is replaced. The new one then sends the current
+  block's temperatures once, within 15 minutes. If the zone was on schedule, that is the same temperature.
+- **A temperature you set by hand is replaced then,** instead of holding until the next block.
+- **A thermostat turned off by an `off` block stays off.** The old release turned it back on at the next
+  block; 0.8.0 never changes the mode. Apply at a time when no `off` block is running, or turn the
+  thermostat back on yourself afterwards.
+- **`off` blocks no longer turn anything off,** and a new season no longer switches heat to cool. If you
+  relied on either, change the mode yourself or with an automation of your own.
 
-## How to go back to beta.6
+**6. Room control replaces comfort steering.** Only with `features.steering: true`. The old steering
+automation, override timers and steering settings are deleted, and each zone with room sensors gets its
+own automation. If you edited the engine or the steering automation by hand, Apply refuses and says
+why, so two automations never write one thermostat.
 
-Beta.6 needs the season objects the first beta.7 Apply deletes, so going back is a restore, not
-just a downgrade.
+**7. Runtime learning** keeps what it learned. It restarts only when the thermostat moves between
+heating, cooling and heat-cool.
 
-1. Turn each zone's **Card control** off so nothing writes the thermostats.
-2. Restore the season objects from the snapshot by hand, as
-   [apply-snapshot.md](apply-snapshot.md#restoring-by-hand) describes. A full Home Assistant
-   backup from before the Apply also works.
-3. In HACS, download beta.6 and hard-refresh the browser. Check the version in the card settings.
-4. Run beta.6's dry-run. It plans Updates for its own engine and room automations, and leaves the
-   mode schedules alone (they mean nothing to it; delete them by hand if you want them gone).
-5. Apply, then run the dry-run again: it should show everything Unchanged.
+## How to go back
 
-Edits you made to the mode schedules under beta.7 do not flow back to the season schedules.
+An older release needs the season objects the first Apply deleted, so redownloading it is not enough.
+Before that Apply, it is: redownload the old version in HACS and hard-refresh.
+
+A full Home Assistant backup from before the Apply is the simplest way back, together with the old
+version in HACS. Without one:
+
+1. Turn each zone's **Card control** off, so nothing writes the thermostats.
+2. With room control on: in Settings > Automations, delete "<prefix>: <zone> room control" for every zone
+   that has one, so two automations never write one thermostat.
+3. Get the season schedules back, one of two ways:
+   - **Exact:** restore the season objects from the snapshot, as
+     [apply-snapshot.md](apply-snapshot.md#restoring-by-hand) describes. It needs a websocket client.
+   - **By retyping:** skip this step. The older release creates its season schedules again in step 5,
+     with default rows. Retype yours in the card, reading them from the snapshot file.
+4. In HACS, redownload the older version (for example v0.7.17) and hard-refresh the browser.
+5. Run its preview, then Apply, then the preview again: it should show everything Unchanged. It puts back
+   its own automations and next-block sensor and leaves the mode schedules alone. Delete those by hand if
+   you want them gone.
+6. Check the season and the schedules, then turn **Card control** back on.
+
+Edits you made to the mode schedules in 0.8.0 do not flow back to the season schedules.

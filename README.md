@@ -49,8 +49,8 @@ you end up juggling apps, and none of it is visible to Home Assistant.
 
 This card replaces that. It gives you:
 
-- **One card for every zone** — a clean, app-style view with tabs, so all your thermostats are
-  in one place regardless of brand.
+- **One card for every zone** — a home screen with one round tile per zone and a dial behind each,
+  so all your thermostats are in one place regardless of brand.
 - **Schedules that actually live in Home Assistant** — stored as native `schedule` helpers and
   executed by Home Assistant automations, so they keep running whether or not any dashboard is
   open, and you can see and edit them anywhere in HA.
@@ -163,9 +163,9 @@ transition was ever missed. The card never changes the thermostat's mode: you ch
 thermostat, its app or Home Assistant, and the engine follows at once. While a thermostat is in
 `off`, `auto`, `dry`, `fan_only` or unavailable, the card writes nothing to that zone.
 
-Upgrading from a release with seasons (v0.7.17 or earlier, or beta.6)? See [Upgrading to 0.8.0-beta.7](docs/upgrade-beta7.md); it applies to beta.8 unchanged,
-for what the first Apply deletes, the pre-Apply snapshot download, seasons that mixed modes, and
-going back to beta.6.
+Upgrading from 0.7.17 or any other release with seasons? Read [Upgrading to 0.8.0](docs/upgrade-beta7.md)
+before the first Apply. It covers what that Apply deletes, the snapshot it downloads first, what
+happens to the thermostats meanwhile, and how to go back.
 
 ---
 
@@ -289,8 +289,8 @@ The editor has one tab per mode the zone has. It opens on the thermostat's live 
 with a green "now" dot; while the thermostat is off (or in another mode) it opens on the first tab
 and says "Not in use while the thermostat is Off". Each block shows only the temperatures its
 mode uses. A zone with no modes shows "No schedule
-for this zone". A fresh install seeds each mode with one
-"Day" block at 06:00: Heat 68, Cool 78, Heat Cool 66/84 (°F), or 20, 26 and 19/29 on a °C card.
+for this zone". A fresh install gives each mode one
+all-day "Day" block, every day of the week: Heat 68, Cool 78, Heat Cool 66/84 (°F), or 20, 26 and 19/29 on a °C card.
 
 Do this for **every zone and every mode it has**.
 
@@ -376,7 +376,7 @@ name for it —
 the engine leaves that zone completely alone. This is handy for away modes, and confusing if
 you forgot the preset was on. If your thermostat uses a different name for the same idea
 (`away`, `sleep`, ...), set it in the editor under **Features → Standby preset name**; the
-card's Eco chip follows the same setting. Check your thermostat's preset list in Home
+card's Eco button follows the same setting. Check your thermostat's preset list in Home
 Assistant for the exact name it reports.
 
 You can also switch the stand-down off entirely so Home Assistant owns standby — but
@@ -385,10 +385,6 @@ thermostat is in its Eco/away mode, **overriding and likely fighting the device'
 app's own standby behavior**. Only disable it if you've turned those features off on the
 device itself. The editor shows this warning when you untick it.
 
-<p align="center">
-  <img src="docs/controls.png" alt="The mode sheet: Set thermostat to Heat, Cool, Heat Cool or Off" width="400">
-</p>
-
 ### Off-peak holidays
 
 On days that cost less to run - typically weekends, plus utility holidays - the house is
@@ -396,8 +392,8 @@ usually occupied like a weekend, and a holiday Monday should not run your Monday
 `features.off_peak_entity` (editor: **Off-peak day entity**) at a switch or binary sensor that
 is **ON when today is off-peak**. While it is on, each zone runs the rows its own **On
 off-peak holidays, follow** setting names (see [Which rows a holiday follows](#which-rows-a-holiday-follows)),
-exactly as written. Each zone shows an **Off-peak · <its setting>** chip under the next-block
-line, so you can see at a glance which rows that zone is on. If the flag is wrong for a day (a
+exactly as written. Each zone shows an **Off-peak · <its setting>** chip under its dial and on its
+Schedule page, so you can see at a glance which rows that zone is on. If the flag is wrong for a day (a
 holiday your utility does not observe), tap the chip to **treat today as a normal day** - it
 resumes by itself at midnight.
 
@@ -485,8 +481,8 @@ an OR of two measured heuristics, each of which fails on its own:
   A rate of 0 counts any room that is not moving the wrong way (flat included).
 
 All three thresholds are live helpers under **Limits** (gear → **Advanced**) (created with the first
-power zone), and `zones[].running` overrides them per zone at creation. The Runtime row of a
-power zone says which branch is holding the sensor on (`running · 320 W`, or
+power zone), and `zones[].running` overrides them per zone at creation. The top line of a
+power zone's History page says which branch is holding the sensor on (`running · 320 W`, or
 `running · cooling, room falling`) and shows **power feed stale** when the power entity has been
 silent for longer than the trend window while the unit is on. When both branches fail together
 the sensor under-counts, never over-counts - the fail-safe direction. Other hardware than the
@@ -500,7 +496,7 @@ about is a different room, enable `features.steering` and tap that room on the c
 schedule's targets then apply to **that room**: the card sets the thermostat to
 `target + thermostat reading - room reading`, at most 5 °F (3 °C) away from the target. The
 rest of the zone may overshoot while the room catches up; that is the point, not a bug. Tap
-**Thermostat** to go back.
+the zone's own row, first in the list, to go back.
 
 Worth knowing:
 
@@ -561,7 +557,7 @@ card keeps a minimum gap between them: 3 °F (1.5 °C).
 Each zone learns its own daily runtime model from its own history: a baseline number of hours
 plus how much the outdoor temperature moves it. There is no fixed base temperature, so a home
 that runs its air conditioning into the 60s learns that instead of being told it should not.
-Expect the chip to read "learning" for the first five nights, and the alert to stay silent for
+Expect the History page to read "learning" for the first five nights, and the alert to stay silent for
 the first ten. Days the unit never ran are skipped, not learned from.
 
 The nightly close scores each day against what the model predicted. A single day far outside
@@ -640,7 +636,7 @@ reading with the set temperature under it, and a heating (orange) or cooling (bl
 | Run the fan for a bit | Tap the zone → **FAN** → pick a time. It shuts off automatically. |
 | Switch from heating to cooling | Change the thermostat's mode (on the thermostat, its app or Home Assistant). The card follows. |
 | Stop all automation immediately | Gear icon → switch **Card control** for the zone (or all zones) **Off**. |
-| See how much the system ran | Tap the **Runtime ·** row; tap a day for its individual runs. Switch to **30 days** for the long-term view (from the day the runtime mirror sensor was created). |
+| See how much the system ran | Tap the zone → **HISTORY**; tap a day for its individual runs. Switch to **30 days** for the long-term view (from the day the runtime mirror sensor was created). |
 | See every card-editor setting and its current value | Gear icon → **Advanced** → **Card configuration** (read-only; it tells you where to edit). |
 | Change the look | Gear icon → **Appearance**. |
 | See everything the card manages | Gear icon → **Advanced** → **Objects and diagnostics**. |
@@ -674,7 +670,7 @@ have read the warning above. Old config shapes keep working: see
 [config compatibility](docs/config-compatibility.md). `seasons:` and `season_switch:` are
 upgrade-only: an upgraded config keeps them so the first Apply can find the old season
 schedules, seed the new mode schedules from them, then delete them. A fresh install leaves them
-out. See [Upgrading to 0.8.0-beta.7](docs/upgrade-beta7.md).
+out. See [Upgrading to 0.8.0](docs/upgrade-beta7.md).
 
 ```yaml
 type: custom:multizone-climate-scheduler-card
@@ -697,7 +693,7 @@ zones:
         last_seen: sensor.zb_landing_temp_sensor_last_seen  # optional, see below
 weather_entity: weather.home          # optional, enables runtime learning
 features:
-  fan_timer: [15, 30, 60]             # minutes; use [] to hide the fan chips
+  fan_timer: [15, 30, 60]             # minutes; use [] to hide the fan choices
   anomaly_alerts: true
   fan_guard: input_boolean.help_fan   # optional: fan-off automations stand
                                       # down while this helper is on
@@ -708,8 +704,6 @@ features:
                                       # setting names (gear settings)
   steering: false                     # optional: room control
 display:                              # optional, presentation only
-  last_seen: always                   # always | ageing | off
-  ageing_minutes: 45
   stale_hours: 3
 ```
 
@@ -724,12 +718,12 @@ display:                              # optional, presentation only
 | `zones[].running` | object | — | Optional per-zone overrides of the running-detection thresholds, `{ power_w, delta_deg, trend_rate }`, baked into that zone's running sensor when it is created (power zones only). Leave out to use the live helpers under Limits. `trend_rate: 0` counts a flat room too (close to the pre-0.7.10 behaviour). |
 | `features.run_trend_minutes` | number | `15` | Minutes of thermostat readings the provisioned room-trend helper looks back over (power zones only; applies when the helper is created, 1-240). |
 | `zones[].modes` | list | all three | Which mode schedules the zone has: any of `heat`, `cool`, `heat_cool`. Leave out for all three; `[]` means no schedules at all, and the card never sets that zone's temperature. The editor's per-zone **Schedules for** checkboxes write it. |
-| `seasons[].key` | string | — | Upgrade only (beta.7): names the old season objects to migrate and delete; nothing else reads it. |
-| `seasons[].name` | string | — | Upgrade only (beta.7): names the old season objects to migrate and delete; nothing else reads it. |
-| `seasons[].default_mode` | enum | — | Upgrade only (beta.7): names the old season objects to migrate and delete; nothing else reads it. |
-| `season_switch` | enum | `manual` | Upgrade only (beta.7): names the old season objects to migrate and delete; nothing else reads it. |
+| `seasons[].key` | string | — | Upgrade only: names the old season objects to migrate and delete; nothing else reads it. |
+| `seasons[].name` | string | — | Upgrade only: names the old season objects to migrate and delete; nothing else reads it. |
+| `seasons[].default_mode` | enum | — | Upgrade only: names the old season objects to migrate and delete; nothing else reads it. |
+| `season_switch` | enum | `manual` | Upgrade only: names the old season objects to migrate and delete; nothing else reads it. |
 | `weather_entity` | string | — | Enables outdoor tracking, runtime learning, and alerts. |
-| `features.fan_timer` | list | `[15,30,60]` | Fan timer presets, in minutes. Omitting the key keeps the defaults; set it to `[]` to hide the chips and skip the fan timers and their automations. |
+| `features.fan_timer` | list | `[15,30,60]` | Fan timer presets, in minutes. Omitting the key keeps the defaults; set it to `[]` to hide them and skip the fan timers and their automations. |
 | `features.anomaly_alerts` | bool | `true` | Creates the nightly runtime alert automation (it reads the verdict the nightly close writes). |
 | `features.fan_guard` | string | — | A helper that suppresses fan-off while it is on. |
 | `features.eco_preset` | string \| `false` | `eco` | Standby preset the engine stands down for; `false` disables the gate. |
@@ -737,8 +731,8 @@ display:                              # optional, presentation only
 | `zones[].guard_entity` | string | — | Optional `input_boolean` or `binary_sensor`. While it is **on** the engine stands down for this zone and leaves the thermostat as it is; it resumes at its next trigger once the guard is off. For external writers that are not a thermostat preset - a demand-response bump, a presence flag. |
 | `features.off_peak_entity` | string | — | A `binary_sensor` or `input_boolean` that is **ON when today is off-peak**. While on, each zone runs the rows its holiday setting names, as written. Omit to keep the feature off. See [Off-peak holidays](#off-peak-holidays). (`features.off_peak_offset`, the 0.7.5-0.7.11 comfort-offset seed, is ignored since 0.7.12 and can be deleted from the config.) |
 | `features.steering` | bool | `false` | Room control: tap a room and the scheduled targets apply to it, plus an optional room-by-time-of-day schedule. Adds per-zone helpers and one automation per zone with room sensors on the next Apply. See [Room control](#room-control). |
-| `layout` | any | — | Retired in 0.8.0-beta.8: the round dial is the only layout. A saved value is kept and ignored. |
-| `display.last_seen`, `display.ageing_minutes` | — | — | Retired in 0.8.0-beta.8 with the old layout; a saved value is kept and ignored. The dial shows report ages on its own. |
+| `layout` | any | — | Retired in 0.8.0: the round dial is the only layout. A saved value is kept and ignored. |
+| `display.last_seen`, `display.ageing_minutes` | — | — | Retired in 0.8.0 with the old layout; a saved value is kept and ignored. The dial shows report ages on its own. |
 | `display.stale_hours` | number | `3` | Hours without a report before a reading is greyed out and marked stale. |
 
 ---
@@ -761,8 +755,8 @@ display:                              # optional, presentation only
    delete button stays disabled until it matches exactly — and the list is re-checked against
    Home Assistant at that moment, so if anything changed since the preview you're asked to
    review it and confirm again.
-5. Confirm. The card switches all zones **off first** (so your thermostats hand back to their own
-   apps immediately), then removes the automations, sensors, schedules, and helpers in dependency
+5. Confirm. The card switches all zones **off first** (the card stops writing at once and the thermostats
+   hold their last setting), then removes the automations, sensors, schedules, and helpers in dependency
    order, writing contents to the log as it goes.
 6. Delete the card from your dashboard.
 7. Uninstall from HACS if you're done with it.
@@ -792,15 +786,15 @@ automation goes missing or off for five minutes.
 **Setpoints change at times I didn't schedule.** Almost always the vendor app's own schedule is
 still active — see [the warning above](#turn-off-your-thermostats-own-schedule-first).
 
-**Runtime says "learning" forever, or "no weather entity".** The chip needs a weather entity
+**Runtime says "learning" forever, or "no weather entity".** The verdict needs a weather entity
 and five learned nights. Nights are learned only when the outdoor mean is available and the
 unit ran at all that day; there is no warm-day rule any more. If you removed the weather
-entity later, the outdoor sensors stay but read unknown, and the chip says "no weather entity".
+entity later, the outdoor sensors stay but read unknown, and the History page says "no weather entity".
 
-**A power zone's Runtime row says "power feed stale".** The power sensor has not reported for
+**A power zone's History page says "power feed stale".** The power sensor has not reported for
 longer than the trend window while the unit is on - some cloud integrations go quiet for hours.
 The running sensor is relying on the temperature branch meanwhile (room past setpoint and
-moving toward it), which under-counts at setpoint hold; the chip is there so you know why.
+moving toward it), which under-counts at setpoint hold; the note is there so you know why.
 
 **I set `power_entity` on a zone and its running sensor did not change.** The power heuristic
 is applied when the running sensor is *created*; an existing sensor keeps whatever detection it
@@ -809,7 +803,7 @@ helper in Home Assistant (Settings → Devices & services → Helpers), then run
 **two** creates for the zone, not one: Home Assistant removes the `runtime_today` helper along
 with the running sensor it reads from. Apply recreates both under their original entity ids, so
 the runtime history carries on with a gap of a few minutes. Between the delete and the Apply the
-card hides that zone's Runtime row, because the sensor it reads does not exist yet; it returns
+card hides that zone's **HISTORY** button, because the sensor it reads does not exist yet; it returns
 with the Apply.
 
 **Apply says an automation was "kept".** That automation was hand-edited, so the card left it

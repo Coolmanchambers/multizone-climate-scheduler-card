@@ -4,6 +4,36 @@ All notable changes to the Multi-Zone Climate Scheduler Card are documented here
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.8.0] - unreleased
+
+Everything since 0.7.17. The beta entries below have the detail.
+
+### Upgrading
+**Read [docs/upgrade-beta7.md](docs/upgrade-beta7.md) before the first Apply.** No config edits are needed. The first Apply creates a schedule per zone and mode, filled from your season schedules (hand-edited rows included), updates the schedule engine and runtime learning, and deletes the season objects. It downloads a snapshot of everything first. A second preview should be all Unchanged. From beta.8: nothing to Apply.
+
+Two things behave differently straight away: an `off` block no longer turns a thermostat off (nor does the next block turn it back on), and the card no longer changes the thermostat's mode when the season changes.
+
+### Added
+- **A round-dial screen for every zone**, and it is the only layout: a home screen of zone tiles, a dial with the setpoint, room sensors with the age of their last report, and Mode, Eco, Fan, Schedule and History under it. A saved `layout:` is ignored.
+- **A Schedule page you edit by touch.** One row of temperature bubbles per day: tap one to change its time or temperature, add, remove, or copy a day to every day. Edits save on their own. Off periods show and can be edited.
+- **Room control** (`features.steering`, optional): pick a room, by hand or by time of day, and the schedule's temperatures apply to that room. Works in heat, cool and heat-cool. It replaces cool-only comfort steering.
+- **A snapshot before every Apply that updates or deletes anything.** Apply refuses to run without it.
+- `zones[].modes`: which modes a zone has schedules for.
+
+### Changed
+- **One schedule per thermostat mode; seasons are gone.** Each zone has a Heat, a Cool and a Heat Cool schedule, and the thermostat's own mode picks the one in force. The card never changes the mode.
+- **Settings are one short list**: card control per zone, the holiday choice, Appearance and Advanced, with **Set up: preview and apply** at the top.
+- **First setup is easier**: new cards take Home Assistant's temperature unit, picking a thermostat names the zone, and turning card control on reminds you to switch off the thermostat's own schedule.
+- The off-peak entity can be a calendar, a switch or a binary sensor.
+- If a create or update fails during Apply, the changes are rolled back. If a delete fails, Apply stops and keeps everything it created.
+
+### Removed
+- The season selector and its settings, the next-block sensor, comfort steering's timer and target, and the tabbed layout.
+
+### Fixed
+- +/- taps were lost on cloud thermostats that report back slowly.
+- Since beta.8: the 30-day history chart drew no bars; the Apply log could push the setup page wider than a phone screen; several buttons were too small to tap comfortably.
+
 ## [0.8.0-beta.8] - 2026-12-24
 
 Beta. One layout (the round dial), a first setup a new user can finish, and room-control hold fixes.

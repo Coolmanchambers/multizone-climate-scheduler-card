@@ -1,12 +1,12 @@
 # The pre-Apply snapshot
 
-Since 0.8.0-beta.7, an Apply that updates or deletes anything first reads every object the card
+Since 0.8.0, an Apply that updates or deletes anything first reads every object the card
 manages (label `mzcs`) and downloads it as one JSON file:
 `mzcs-snapshot-<prefix>-<YYYYMMDD-HHMMSS>.json`. If any object cannot be read, Apply refuses and
 changes nothing. Keep the file until a dry-run is all Unchanged.
 
 It is a restore point for the objects Apply overwrites or removes, for example the season
-schedules, their holiday twins and the season selector that beta.7 replaces with one schedule
+schedules, their holiday twins and the season selector that 0.8.0 replaces with one schedule
 per thermostat mode. A full Home Assistant backup made before Apply is still the last resort.
 
 ## Format (version 1)
@@ -16,7 +16,7 @@ per thermostat mode. A full Home Assistant backup made before Apply is still the
   "format": "mzcs-apply-snapshot",
   "version": 1,
   "created": "2026-12-18T17:00:00.000Z",
-  "card_version": "0.8.0-beta.7",
+  "card_version": "0.8.0",
   "prefix": "climate",
   "card_config": { "type": "custom:multizone-climate-scheduler-card", "zones": [] },
   "objects": [
@@ -71,7 +71,7 @@ meanwhile.
 1. **A schedule** (`kind: schedule`): Settings > Devices & services > Helpers > Create helper >
    Schedule, named exactly as `config.name`, so its id becomes the one in `id`. Then copy each
    day's rows from `config.monday` ... `config.sunday`. HA's schedule editor does not show block
-   data, so the simplest exact restore is the websocket command `schedule/create` with the whole
+   data, so rows typed there come back without their temperatures. The exact restore is the websocket command `schedule/create` with the whole
    `config` object minus `id` (Developer tools cannot send it; any websocket client can).
 2. **A select, number, text, boolean or timer** (`kind: helper`): create the helper of that type
    with `config.name` and the options, range or duration in `config`, then set its state to
