@@ -214,6 +214,7 @@ if (up) {
     // Downstairs sits in its old `off` row, as v0.7.17's engine leaves it.
     const row = 'Summer|Siesta|off|None|None';
     ha.set('climate.zone_b', 'off');
+    ha.set('input_boolean.climate_downstairs_enabled', 'on');
     ha.set('input_text.climate_downstairs_applied_block', row);
   }
   card.hass = ha.hass();

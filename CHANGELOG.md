@@ -33,6 +33,7 @@ Two things behave differently straight away: an `off` block no longer turns a th
 
 ### Fixed
 - +/- taps were lost on cloud thermostats that report back slowly.
+- When deleting old objects fails, Apply no longer says the new ones were rolled back. They are kept.
 - Since beta.8: the 30-day history chart drew no bars; the Apply log could push the setup page wider than a phone screen; several buttons were too small to tap comfortably.
 
 ## [0.8.0-beta.8] - 2026-12-24

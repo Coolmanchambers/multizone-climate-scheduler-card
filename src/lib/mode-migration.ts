@@ -144,7 +144,9 @@ export function modeSeeds(
  * Zones the old engine turned off with an `off` row, whose thermostat is still
  * off. The old engine turned them back on at the next block; the new one never
  * writes a mode, so they stay off after the Apply that deletes their season
- * schedules. The old marker (`season|block|mode|cool|heat`) says what was last applied.
+ * schedules. The old marker (`season|block|mode|cool|heat`) names the row in force,
+ * season or holiday copy alike. Card control off: the old engine would not have
+ * turned it on either, so nothing changes and nothing is said.
  */
 export function zonesLeftOff(
   states: Record<string, { state: string } | undefined>,
@@ -158,6 +160,7 @@ export function zonesLeftOff(
     .filter(
       (z) =>
         seasons.some((s) => gone.has(zoneScheduleId(prefix, z.slug, String(s.key)))) &&
+        states[zoneEntityId('zone_enabled', prefix, z.slug)]?.state === 'on' &&
         states[z.entity]?.state === 'off' &&
         /\|off\|[^|]*\|[^|]*(\|op[^|]*)?$/.test(states[zoneEntityId('applied_block_marker', prefix, z.slug)]?.state ?? ''),
     )

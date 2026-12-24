@@ -852,6 +852,16 @@ export interface ExecResult {
   ok: boolean;
 }
 
+/** The one-line summary of a failed Apply, from its own log: only one kind of failure rolls anything back. */
+export function applyFailureText(log: readonly string[]): string {
+  const has = (re: RegExp) => log.some((l) => re.test(l));
+  if (has(/^ERROR during (create|adopt|update):/))
+    return 'Apply failed, and this run was rolled back. The log above lists anything that could not be undone.';
+  if (!has(/^REFUSED:/) && has(/^ERROR during delete:/))
+    return 'Apply stopped while deleting old objects. Everything it created and updated is kept. Run the dry-run preview again to retry the deletes.';
+  return 'Apply did not finish. The log above says what was changed, what was kept and why.';
+}
+
 /** A live automation config; null only on a real "not found". */
 async function liveAutomation(hass: HassLike, uid: string): Promise<Record<string, unknown> | null> {
   try {

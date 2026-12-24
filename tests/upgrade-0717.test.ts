@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { FakeHa, COLLECTIONS, type HaDump } from './fixtures/fake-ha';
 import install from './fixtures/install-0717.json';
 import { buildApplySnapshot, type ApplySnapshot } from '../src/apply-snapshot';
-import { executePlan, execContextFor } from '../src/provision-exec';
+import { applyFailureText, executePlan, execContextFor } from '../src/provision-exec';
 import { fetchExisting } from '../src/registry-read';
 import { withModeSeeds, zonesLeftOff } from '../src/lib/mode-migration';
 import { buildDesired, provisionInputFromConfig, plan, actionable, type Plan } from '../src/lib/provisioning';
@@ -141,14 +141,60 @@ describe('upgrade warning: left off by an old off block', () => {
     const marker = 'input_text.climate_downstairs_applied_block';
     expect(warned()).toEqual([]);
     ha.set('climate.zone_b', 'off');
+    ha.set('input_boolean.climate_downstairs_enabled', 'on');
     // Off by hand during a normal block, even one named "off": not our doing.
     ha.set(marker, 'Summer|off|cool|78|None');
     expect(warned()).toEqual([]);
     ha.set(marker, 'Summer|Siesta|off|None|None');
     expect(warned()).toEqual(['Downstairs']);
+    // A holiday copy's row leaves the same record; a name with "off" in it does not confuse it.
+    ha.set(marker, 'Winter|Holiday off|off|None|None');
+    expect(warned()).toEqual(['Downstairs']);
+    // Card control off: the old engine would not have turned it back on either.
+    ha.set('input_boolean.climate_downstairs_enabled', 'off');
+    expect(warned()).toEqual([]);
+    ha.set('input_boolean.climate_downstairs_enabled', 'on');
     // Already turned back on, or nothing left to upgrade: no warning.
     expect(warned([])).toEqual([]);
     ha.set('climate.zone_b', 'cool');
     expect(warned()).toEqual([]);
+  });
+});
+
+describe('the summary line of a failed Apply is true', () => {
+  /** Apply the upgrade with one websocket command failing from its nth call on. */
+  async function failing(type: string) {
+    const ha = new FakeHa(start, new Date(2026, 6, 15, 10, 0));
+    const { plan: p } = await preview(ha);
+    const hass = ha.hass();
+    const inner = hass.callWS!;
+    let n = 0;
+    hass.callWS = async (msg) => {
+      if (msg.type === type && ++n > 1) throw new Error('boom');
+      return inner(msg);
+    };
+    const log: string[] = [];
+    const result = await executePlan(hass, p, execContextFor(input, (l) => log.push(l)));
+    expect(result.ok).toBe(false);
+    const made = p.create.filter((a) => a.id in ha.dump().states).length;
+    return { made, planned: p.create.length, text: applyFailureText(log) };
+  }
+
+  it('delete phase: says the new objects are kept, and they are', async () => {
+    const r = await failing('schedule/delete');
+    expect(r.made).toBe(r.planned);
+    expect(r.text).toContain('is kept');
+    expect(r.text).not.toContain('rolled back');
+  });
+
+  it('create phase: says it was rolled back, and it was', async () => {
+    const r = await failing('schedule/create');
+    expect(r.made).toBe(0);
+    expect(r.text).toContain('rolled back');
+  });
+
+  it('a refusal claims neither', () => {
+    const t = applyFailureText(['ERROR during delete: boom', 'REFUSED: the old steering automation could not be removed']);
+    expect(t).not.toMatch(/rolled back|is kept/);
   });
 });

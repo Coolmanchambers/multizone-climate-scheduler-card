@@ -235,7 +235,7 @@ import { roomEligible, roomLimits, ROOM_HOLD_MAX_S } from './lib/room-control';
 import { NEST_STALE_MIN } from './lib/nest-view';
 import { configSummary, type SummaryGroup } from './lib/config-summary';
 import { fetchExisting } from './registry-read';
-import { executePlan, type ExecResult } from './provision-exec';
+import { applyFailureText, executePlan, type ExecResult } from './provision-exec';
 
 const MODE_LABELS: Record<string, string> = {
   heat: 'Heat',
@@ -1066,9 +1066,8 @@ export class MzcsCard extends LitElement {
     const one = off.length === 1;
     return html`<p class="setup-err">
       <b>${off.join(', ')}: ${one ? 'this thermostat' : 'these thermostats'} will stay off after Apply.</b>
-      An "off" block in the old schedule turned ${one ? 'it' : 'them'} off, and the new schedules never
-      change the mode. Turn ${one ? 'it' : 'them'} back on yourself after Apply, or wait and Apply once
-      that block has ended.
+      An "off" block in the old schedule turned ${one ? 'it' : 'them'} off, and 0.8.0 will not turn
+      ${one ? 'it' : 'them'} back on. Check ${one ? 'it' : 'them'} after Apply, or wait and Apply once that block has ended.
     </p>`;
   }
 
@@ -1503,7 +1502,7 @@ export class MzcsCard extends LitElement {
         ? html`<p class="setup-sub ${done.ok ? '' : 'setup-err'}">
             ${done.ok
               ? `Done - ${done.created} created, ${done.adopted} adopted, ${done.updated} updated, ${done.deleted} deleted${done.skipped ? `, ${done.skipped} kept as-is` : ''}. The plan above has been re-verified against the live registry.`
-              : 'Apply failed - created objects from this run were rolled back. See the log above.'}
+              : applyFailureText(this._execLog)}
           </p>`
         : nothing}
     `;
@@ -2603,8 +2602,8 @@ export class MzcsCard extends LitElement {
     const dayName = new Date().toLocaleDateString(undefined, { weekday: 'long' });
     const active = !!this._offPeakState()?.active;
     if (active && this._holidayInUse(zone)) {
-      return html`Today is an off-peak holiday, so this zone is running its <b>${source}</b>
-        below, as written - not the rows for ${dayName}.`;
+      return html`Today is an off-peak holiday, so this zone is running
+        <b>${MzcsCard._describeSource(source)}</b> instead of its normal ${dayName} rows.`;
     }
     if (active && holidayRowsInUse(source)) {
       return html`Today is an off-peak holiday. This zone is set to <b>${source}</b>, but that
@@ -2614,7 +2613,7 @@ export class MzcsCard extends LitElement {
       return html`Today is an off-peak holiday. This zone is on <b>${source}</b>, so it runs its
         normal ${dayName} rows below, as written - working as intended.`;
     }
-    if (holidayRowsInUse(source)) return html`On off-peak holidays this zone follows its ${source}, as written.`;
+    if (holidayRowsInUse(source)) return html`On off-peak holidays this zone runs ${MzcsCard._describeSource(source)}.`;
     return html`On off-peak holidays this zone runs the rows of the weekday it falls on (${source}), as written.`;
   }
 
