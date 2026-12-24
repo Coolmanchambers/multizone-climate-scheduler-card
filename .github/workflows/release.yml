@@ -29,7 +29,7 @@ jobs:
       # hides pre-releases from anyone who has not enabled the repository's
       # "Pre-release" switch, so this is what keeps the beta channel opt-in
       # and stable users untouched. See docs/beta-testing.md.
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           files: dist/multizone-climate-scheduler-card.js
           generate_release_notes: true
