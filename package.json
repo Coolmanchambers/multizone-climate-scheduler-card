@@ -1,6 +1,6 @@
 {
   "name": "multizone-climate-scheduler-card",
-  "version": "0.8.0-beta.8",
+  "version": "0.8.0-beta.9",
   "description": "Home Assistant dashboard card (Lovelace): multi-zone climate view for 1-4 zones with per-mode schedules, room control, fan timers, and runtime history.",
   "license": "MIT",
   "type": "module",

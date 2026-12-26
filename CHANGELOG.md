@@ -44,6 +44,19 @@ Two things behave differently straight away: an `off` block no longer turns a th
 - When deleting old objects fails, Apply no longer says the new ones were rolled back. They are kept.
 - Since beta.8: the 30-day history chart drew no bars; the Apply log could push the setup page wider than a phone screen; several buttons were too small to tap comfortably.
 
+## [0.8.0-beta.9] - 2026-12-26
+
+Beta. Fixes from a full review before 0.8.0. The complete list is under **Fixed** in 0.8.0 above.
+
+### Upgrading
+From beta.8: no config edits. The preview plans one Update for the schedule engine, plus one per zone with a room control automation. Nothing is created or deleted, and a second preview is all Unchanged. From v0.7.17 or another release with seasons: read [docs/upgrade-beta7.md](docs/upgrade-beta7.md) first. Home Assistant 2024.10 or newer.
+
+### Please test
+- Change a temperature by hand late in the evening: it should last past midnight, until the next block.
+- An Off period between two equal blocks: the second one should apply.
+- Several quick +/- taps in a row, with and without room control.
+- Editing schedules on a phone, including Add on an empty day.
+
 ## [0.8.0-beta.8] - 2026-12-24
 
 Beta. One layout (the round dial), a first setup a new user can finish, and room-control hold fixes.
