@@ -61,6 +61,8 @@ export interface RoomState {
   n?: number;
   /** the other setpoint that is ours: what showed when c was sent, or a given-up command */
   l?: number[];
+  /** what the thermostat shows for `c` when it rounded it to its own step */
+  r?: number[];
   /** reason shown by the card */
   x?: string;
 }
@@ -83,6 +85,8 @@ export interface RoomInput {
   action: string | null;
   dmin: number;
   dmax: number;
+  /** the thermostat's own setpoint step (target_temp_step) */
+  step: number;
   /** the schedule block in force */
   blk_mode: string | null;
   blk_h: number | null;
@@ -116,7 +120,7 @@ export function roomEligible(temp: number | null, ageMs: number | undefined, uni
 
 export function decideRoom(i: RoomInput, units: TemperatureUnits = 'F'): RoomDecision {
   const lim = roomLimits(units);
-  const s = i.st;
+  let s = i.st;
   const running = i.action === 'heating' || i.action === 'cooling';
   const run = running ? s.run || i.now : 0;
   const samePick = s.s === i.sel;
@@ -140,7 +144,7 @@ export function decideRoom(i: RoomInput, units: TemperatureUnits = 'F'): RoomDec
       else ctrl = true;
     }
   }
-  const base: RoomState = { ...s, p: i.period, s: i.sel, run, seen: i.sel >= 0 ? seen : 0, fb };
+  let base: RoomState = { ...s, p: i.period, s: i.sel, run, seen: i.sel >= 0 ? seen : 0, fb };
   const none = (st: RoomState): RoomDecision => ({ write: false, cmd: [], hand: null, st });
 
   // A new block ends the hold (the automation also clears the helper first).
@@ -168,30 +172,50 @@ export function decideRoom(i: RoomInput, units: TemperatureUnits = 'F'): RoomDec
   // Stored numbers keep 1 decimal: converted units give long floats.
   const tidy = (v: number): number => Math.floor(v * 10 + 0.5) / 10;
   const t = (targets as number[]).map(tidy);
-  // A short unreadable reading keeps the last command standing - unless the
-  // target moved, which is written plain.
-  if (x === 'blip' && !i.new && (s.k ?? '').startsWith(`${m}|${t.join('|')}|`)) return none({ ...base, x });
-
   const now = live as number[];
   const round = (v: number): number => Math.floor(v / lim.step + 0.5) * lim.step;
   const differs = (a: number[], b: number[]): boolean => a.some((v, n) => Math.abs(v - b[n]!) >= lim.step / 2);
   const key = `${m}|${t.join('|')}|${ctrl ? i.sel : -1}`;
   const changed = i.new || s.k !== key;
+  const sameTarget = !i.new && (s.k ?? '').startsWith(`${m}|${t.join('|')}|`);
   const prev = s.c ?? [];
   const same = (a: number[]): boolean => a.length === now.length && !differs(now, a);
   const acked = same(prev);
   // A command sent for another mode is dropped: the answer is computed fresh.
-  const unacked = !s.ok && prev.length > 0 && !acked && (!s.k || s.k.startsWith(`${m}|`));
-  // Neither the last command nor `l`: someone's hand, pending or not.
-  const foreign = prev.length === now.length && !acked && !same(s.l ?? []);
-  if (foreign && (unacked ? !!s.k && !!s.l?.length : s.ok && !changed)) {
+  let unacked = !s.ok && prev.length > 0 && !acked && (!s.k || s.k.startsWith(`${m}|`));
+  // A thermostat that rounds reports the command less than one of its own steps
+  // off. While the command is pending that is its confirmation, unless it is just
+  // what showed before; then only once the retry has had its time too.
+  const tol = Math.max(lim.step / 2, Math.min(i.step, 2) - 0.001);
+  const near = (v: number, n: number): boolean => Math.abs(v - prev[n]!) < tol;
+  const last = s.l ?? [];
+  const rounded =
+    unacked && !!s.k && prev.length === now.length && now.every(near) &&
+    (!same(last) || ((s.n ?? 0) >= ROOM_RETRIES && i.now - (s.at ?? 0) >= ROOM_PACE_S));
+  if (rounded) {
+    s = { ...s, ok: 1, l: [], r: now.map(tidy) };
+    base = { ...base, ok: 1, l: [], r: s.r };
+    unacked = false;
+  }
+  const settled = !!s.ok && same(s.r ?? []);
+  // Heat-Cool reported one end at a time: each end is the command or what showed before.
+  const halfway =
+    unacked && last.length === now.length && prev.length === now.length &&
+    now.every((v, n) => near(v, n) || Math.abs(v - last[n]!) < lim.step / 2);
+  // Neither the last command nor `l`: someone's hand, pending or not. A room that
+  // went quiet meanwhile does not hide it; a new target or pick does.
+  const foreign = prev.length === now.length && !acked && !settled && !halfway && !same(s.l ?? []);
+  if (foreign && (unacked ? !!s.k && !!s.l?.length : s.ok && sameTarget && samePick)) {
     return {
       write: false,
       cmd: [],
       hand: { h: m === 'cool' ? null : now[0]!, c: m === 'heat' ? null : now[now.length - 1]!, until: 0 },
-      st: { ...base, k: key, c: now.map(tidy), ok: 1, x: 'hand', l: [] },
+      st: { ...base, k: key, c: now.map(tidy), ok: 1, x: 'hand', l: [], r: [] },
     };
   }
+  // A short unreadable reading keeps the last command standing - unless the
+  // target moved, which is written plain.
+  if (x === 'blip' && sameTarget) return none({ ...base, x });
   if (unacked) {
     if (i.now - (s.at ?? 0) < ROOM_PACE_S) return none({ ...base, x });
     // A command the thermostat's bounds no longer allow is computed again instead.
@@ -223,12 +247,14 @@ export function decideRoom(i: RoomInput, units: TemperatureUnits = 'F'): RoomDec
   let at = s.at ?? 0;
   let ok = 0;
   let write = false;
+  // The rounded report still stands for this very command: nothing to send.
+  const keep = settled && cmd.length === prev.length && !differs(cmd, prev);
   if (ctrl && Math.abs(raw) > cap) x = 'capped';
   // Given up on: the same values in the same mode are not sent again, block or no block.
   if (unacked && n >= ROOM_RETRIES && cmd.length === prev.length && !differs(cmd, prev)) x = 'error';
   else {
     n = 0;
-    if (!differs(now, cmd)) ok = 1;
+    if (!differs(now, cmd) || keep) ok = 1;
     else {
       write = true;
       at = i.now;
@@ -237,5 +263,5 @@ export function decideRoom(i: RoomInput, units: TemperatureUnits = 'F'): RoomDec
   let l = s.ok || x === 'error' ? (s.l ?? []) : [];
   if (write) l = now.map(tidy);
   else if (unacked && x !== 'error') l = prev;
-  return { write, cmd, hand: null, st: { ...base, k: key, b, c: cmd, ok, at, n, x, l } };
+  return { write, cmd, hand: null, st: { ...base, k: key, b, c: cmd, ok, at, n, x, l, r: keep ? s.r : [] } };
 }

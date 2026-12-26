@@ -1,7 +1,8 @@
 # Upgrading to 0.8.0
 
 For anyone coming from 0.7.17, another release with seasons, or beta.1 to beta.6. Read it before the
-first Apply. A fresh install can skip it, and so can beta.7 and beta.8: they already did this.
+first Apply. A fresh install can skip it, and so can beta.7 and beta.8: they already did this. They need
+one Apply, which only updates the schedule engine and each room-control automation.
 
 ## In short
 

@@ -1128,7 +1128,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Hvac: schedule engine",
-      "sig": "02e44794"
+      "sig": "e82ac175"
     }
   },
   {

@@ -18,6 +18,7 @@ export const BASE: RoomInput = {
   action: 'idle',
   dmin: 50,
   dmax: 90,
+  step: 1,
   blk_mode: 'heat_cool',
   blk_h: 68,
   blk_c: 78,
@@ -139,5 +140,19 @@ export const SCENARIOS: Scenario[] = [
   { name: 'a value no command carried is still a hand change', in: { lo: 66, hi: 76, st: st({ b: 0, c: [68, 78], l: [69, 79] }) }, write: false, x: 'hand', hand: { h: 66, c: 76 }, st: { l: [] } },
   // Review 3: a float target must not read as a new one (Jinja wrote 70.0 where the key holds 70).
   { name: 'a float target still sees a hand change', floats: true, in: { ...HEAT, sel: -1, blk_h: 70, sp: 71, st: st({ s: -1, k: 'heat|70|-1', b: 0, c: [70] }) }, write: false, x: 'hand', hand: { h: 71, c: null } },
+  // 0.8.0 review: a thermostat that rounds to its own step (the command 70 / 80 shows as 70.6 / 80.6).
+  { name: 'a rounded report confirms the pending command', in: { lo: 70.6, hi: 80.6, st: st({ ok: 0, at: ago(1), l: [66, 76] }) }, write: false, x: '', st: { ok: 1, r: [70.6, 80.6], l: [] } },
+  { name: 'once confirmed, the rounded value stays confirmed', in: { ...HEAT, sp: 70.5, st: st({ k: 'heat|68|0', c: [70], r: [70.5] }) }, write: false, x: '', st: { ok: 1, r: [70.5] } },
+  { name: 'one step away from the confirmed value is a hand change', in: { ...HEAT, sp: 71.5, st: st({ k: 'heat|68|0', c: [70], r: [70.5] }) }, write: false, x: 'hand', hand: { h: 71.5, c: null }, st: { r: [] } },
+  { name: 'one whole step off the pending command is a hand change', in: { ...HEAT, sp: 71, st: st({ k: 'heat|68|0', c: [70], ok: 0, at: ago(1), l: [66] }) }, write: false, x: 'hand', hand: { h: 71, c: null } },
+  { name: 'a setpoint from before the send, near the command, is not a confirmation yet', in: { ...HEAT, sp: 70.5, st: st({ k: 'heat|68|0', c: [70], ok: 0, at: ago(1), l: [70.5] }) }, write: false, x: '', st: { ok: 0 } },
+  { name: 'after the retry it is one, so nothing is sent for ever', in: { ...HEAT, sp: 70.5, st: st({ k: 'heat|68|0', c: [70], ok: 0, at: ago(6), n: 1, l: [70.5] }) }, write: false, x: '', st: { ok: 1, r: [70.5] } },
+  { name: 'a new target after a rounded report is written', in: { ...HEAT, blk_h: 66, sp: 70.5, st: st({ k: 'heat|68|0', c: [70], r: [70.5] }) }, write: true, cmd: [68], st: { r: [] } },
+  { name: 'Heat-Cool reported one end at a time is not a hand change', in: { lo: 70, hi: 76, st: st({ ok: 0, at: ago(1), l: [66, 76] }) }, write: false, x: '', st: { ok: 0 } },
+  { name: 'Heat-Cool: an end that is neither the command nor what showed before is a hand change', in: { lo: 70, hi: 84, st: st({ ok: 0, at: ago(1), l: [66, 76] }) }, write: false, x: 'hand', hand: { h: 70, c: 84 } },
+  // 0.8.0 review: the room sensor's outage does not hide a hand change.
+  { name: 'a hand change while the room has no reading is a hold', in: { r: null, lo: 66, hi: 76 }, write: false, x: 'hand', hand: { h: 66, c: 76 } },
+  { name: 'a hand change while the room is silent is a hold', in: { seen: ago(66), lo: 66, hi: 76 }, write: false, x: 'hand', hand: { h: 66, c: 76 } },
+  { name: 'a room picked meanwhile is written, not read as a hand change', in: { sel: -1, lo: 66, hi: 76 }, write: true, cmd: [68, 78], x: '' },
   { name: 'unreadable room on a new block: the plain target is written', in: { r: null, new: true }, write: true, cmd: [68, 78], x: 'blip' },
 ];

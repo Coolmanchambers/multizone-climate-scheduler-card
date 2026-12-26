@@ -263,6 +263,8 @@ describe('item 38: every service call sends EXACTLY its expected data, in order'
 
     it(`${r.name}: the engine's writes`, () => {
       expect(callsOf(`${p}_mzcs_engine`)).toEqual([
+        // An Off period forgets the applied block; nothing is sent to the thermostat.
+        { action: 'input_text.set_value', target: { entity_id: '{{ repeat.item.marker }}' }, data: { value: '' } },
         // Contract v2: the block's own values for the LIVE mode, temperatures
         // only - the mode is never written (M1, item 62).
         {

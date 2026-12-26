@@ -36,6 +36,10 @@ describe('room control decision', () => {
   it('stored state fits an input_text helper', () => {
     const out = decideRoom({ ...BASE, period: '1800000000|12', new: true, action: 'heating', blk_h: 68.5, blk_c: 78.5 });
     expect(JSON.stringify(out.st).length).toBeLessThan(230);
+    // The longest each field gets; `l` and `r` are never both filled.
+    const t = 1_800_000_000;
+    const worst = { p: `${t}|10`, s: 10, run: t, seen: t, fb: t, k: 'heat_cool|68.5|78.5|10', b: -2.5, c: [70.5, 80.5], ok: 0, at: t, n: 1, x: 'capped', l: [68.5, 78.5], r: [] };
+    expect(JSON.stringify(worst).length).toBeLessThan(255);
   });
 
   it('picker eligibility: range and report age', () => {
@@ -63,8 +67,35 @@ describe('beta.8: a hold ends with its block, not by the clock', () => {
       "{% set hold = inp.hold if inp.hold.get('until', 0) > inp.now and not inp.new else {} %}",
     );
   });
-  it('an `off` row ends the hold too, so it does not return with the block after it', () => {
-    expect(text).toContain(`"alias":"An off block ends the hold","if":[{"condition":"template","value_template":"{{ sm != '' and blk_mode == 'off' and states(repeat.item.hold) != '' }}"}]`);
+  it('an Off period ends the hold and the block, so neither returns after it; an unreadable schedule does not', () => {
+    const steps = JSON.parse(text.slice(text.indexOf('{"alias":"An Off period ends the block and the hold"')).split(',{"alias":"Remember why')[0]!);
+    expect(steps.if).toEqual([
+      {
+        condition: 'template',
+        value_template:
+          "{{ sm != '' and (blk_mode == 'off' or is_state('schedule.climate_' ~ repeat.item.zone ~ '_' ~ sm, 'off')) and (states(repeat.item.hold) not in ['', 'unknown', 'unavailable'] or states(repeat.item.marker) not in ['', 'unknown', 'unavailable']) }}",
+      },
+    ]);
+    expect(steps.then).toEqual(
+      ['hold', 'marker'].map((h) => ({ action: 'input_text.set_value', target: { entity_id: `{{ repeat.item.${h} }}` }, data: { value: '' } })),
+    );
+  });
+  it('a stretch over midnight keeps its room pick; a new stretch, or a row for the whole day, picks its room', () => {
+    const at = room as any;
+    const steps = at.actions[0].repeat.sequence.at(-1).else as any[];
+    const period = steps.find((x) => x.alias === 'Read the sensor period').variables;
+    expect(period.period).toBe(
+      "{{ st.get('p', 'none') if states(repeat.item.periods) in ['unknown', 'unavailable'] else (((as_timestamp(state_attr(repeat.item.periods, 'next_event')) | int) ~ '|' ~ dp_idx) if state_attr(repeat.item.periods, 'next_event') is not none else 'none') }}",
+    );
+    expect(period.carry).toBe(
+      "{% set was = (st.get('p') or 'none') ~ '' %}{% set a = was.split('|') %}{% set b = (period ~ '').split('|') %}{{ a | length == 2 and b | length == 2 and a[1] == b[1] and (a[0] | int(0)) | timestamp_custom('%H:%M') == '00:00' and 0 < (b[0] | int(0)) - (a[0] | int(0)) < 82800 }}",
+    );
+    expect(steps.find((x) => String(x.alias).startsWith('A new sensor period')).if[0].value_template).toBe(
+      "{{ (period != 'none' and period != st.get('p') and not carry) or (period == 'none' and new_block) }}",
+    );
+  });
+  it("passes the thermostat's own step to the decision, 1 when it reports none", () => {
+    expect(text).toContain("step=state_attr(repeat.item.climate, 'target_temp_step') | float(1), ");
   });
   it('+/- on the card stores the same fallback', () => {
 

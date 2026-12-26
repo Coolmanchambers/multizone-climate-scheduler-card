@@ -101,7 +101,8 @@ describe('0.7.12 - an off-peak install applies the resolved block AS WRITTEN', (
     expect(live).toBe(0);
     expect(resolve).toBe(1);
     expect(read).toBe(resolve + 1);
-    expect(mark).toBe(read + 1);
+    expect(aliases[read + 1]).toContain('An Off period ends the block');
+    expect(mark).toBe(read + 2);
     expect(gate).toBe(mark + 1);
   });
 
@@ -130,7 +131,7 @@ describe('0.7.12 - an off-peak install applies the resolved block AS WRITTEN', (
     const strip = (p: Node) =>
       zoneSeq(p)
         .filter((s) => !String(s.alias).startsWith("Resolve today's schedule"))
-        .map((s) => JSON.stringify(s).replace(/state_attr\(sched, /g, "state_attr('schedule.climate_' ~ repeat.item.zone ~ '_' ~ sm, "));
+        .map((s) => JSON.stringify(s).replace(/(state_attr|is_state)\(sched, /g, "$1('schedule.climate_' ~ repeat.item.zone ~ '_' ~ sm, "));
     expect(strip(eng)).toEqual(strip(base));
   });
 

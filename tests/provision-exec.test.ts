@@ -253,7 +253,7 @@ const create = (id: string, kind: PlanAction['kind'], spec: Record<string, unkno
 
 describe('configurable eco/standby preset (initial release)', () => {
   const cond = (a: Record<string, unknown>): string =>
-    (JSON.stringify(a).match(/is_state.repeat.item.enabled[^"]*/) ?? [''])[0]!;
+    (JSON.stringify(a).match(/is_state.repeat.item.enabled, 'on'\) and blk is not none[^"]*/) ?? [''])[0]!;
 
   it('default output is BYTE-IDENTICAL to the original generator (no drift on upgrade)', () => {
     const def = engineAutomation('climate', ZONES);

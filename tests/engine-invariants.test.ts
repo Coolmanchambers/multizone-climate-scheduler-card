@@ -230,7 +230,7 @@ describe('engine: ordering and triggers (invariants 6, 8, 9)', () => {
     // block boundary.
     const seq = zoneSequence(engine());
     const applyAt = seq.findIndex((s) => String(s.alias).startsWith("Apply the block's temperatures"));
-    const markAt = seq.findIndex((s) => actionOf(s) === 'input_text.set_value');
+    const markAt = seq.findIndex((s) => actionOf(s) === 'input_text.set_value'); // the Off-period step only clears it, inside its own `if`
     expect(applyAt).toBeGreaterThanOrEqual(0);
     expect(markAt).toBeGreaterThan(applyAt);
   });
@@ -322,6 +322,7 @@ describe('every generated automation (invariants 10, 12, 13)', () => {
     // swapped passed every test - and Home Assistant executes both, last write
     // wins. An exhaustive ordered list has no "first match" to hide behind.
     expect(callsOf(payloads['climate_mzcs_engine'] as Node)).toEqual([
+      'input_text.set_value -> {{ repeat.item.marker }}', // cleared in an Off period
       'climate.set_temperature -> {{ repeat.item.climate }}',
       'climate.set_temperature -> {{ repeat.item.climate }}',
       'climate.set_temperature -> {{ repeat.item.climate }}',
@@ -668,10 +669,25 @@ describe('item 38: exact gate + ordered calls across the WHOLE matrix', () => {
       expect(gate!.value_template).toBe(gateFor(eco, offPeak, input.features.steering, guard));
     });
 
+    it(`${v.name}: only a schedule that is exactly off clears the applied marker, and only on an enabled zone`, () => {
+      const sched = offPeak ? 'sched' : `'schedule.${pfx}_' ~ repeat.item.zone ~ '_' ~ sm`;
+      expect(zoneStep(payloads[`${pfx}_mzcs_engine`] as Node, 'An Off period ends the block')).toEqual({
+        alias: 'An Off period ends the block, so an equal one after it applies again',
+        if: [
+          {
+            condition: 'template',
+            value_template: `{{ is_state(repeat.item.enabled, 'on') and sm != '' and (blk_mode == 'off' or is_state(${sched}, 'off')) and states(repeat.item.marker) not in ['', 'unknown', 'unavailable'] }}`,
+          },
+        ],
+        then: [{ action: 'input_text.set_value', target: { entity_id: '{{ repeat.item.marker }}' }, data: { value: '' } }],
+      });
+    });
+
     it(`${v.name}: every automation performs EXACTLY its expected calls, in order`, () => {
       const expected: Record<string, string[]> = {
         // Contract v2: one temperature-only write per live mode, never the mode.
         [`${pfx}_mzcs_engine`]: [
+          'input_text.set_value -> {{ repeat.item.marker }}', // cleared in an Off period
           'climate.set_temperature -> {{ repeat.item.climate }}',
           'climate.set_temperature -> {{ repeat.item.climate }}',
           'climate.set_temperature -> {{ repeat.item.climate }}',
@@ -684,13 +700,14 @@ describe('item 38: exact gate + ordered calls across the WHOLE matrix', () => {
         expected[`${pfx}_mzcs_runtime_alert`] = ['persistent_notification.create -> (none)'];
       }
       if (input.features.steering) {
-        // Document order: forget on switch-off; an off block ends the hold; remember a stand-down;
+        // Document order: forget on switch-off; an Off period ends the hold and the block; remember a stand-down;
         // a block change (hold, marker); the sensor period's room; a hand change (hold, thermostat);
         // the state; then the write (range or single) and its confirmation.
         for (const z of input.zones.filter((z) => z.rooms?.length)) {
           expected[`${pfx}_mzcs_room_${z.slug}`] = [
             'input_text.set_value -> {{ repeat.item.state }}',
             'input_text.set_value -> {{ repeat.item.hold }}',
+            'input_text.set_value -> {{ repeat.item.marker }}',
             'input_text.set_value -> {{ repeat.item.state }}',
             'input_text.set_value -> {{ repeat.item.hold }}',
             'input_text.set_value -> {{ repeat.item.marker }}',

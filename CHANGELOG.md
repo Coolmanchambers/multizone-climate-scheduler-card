@@ -9,7 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 Everything since 0.7.17. The beta entries below have the detail.
 
 ### Upgrading
-**Read [docs/upgrade-beta7.md](docs/upgrade-beta7.md) before the first Apply.** No config edits are needed. The first Apply creates a schedule per zone and mode, filled from your season schedules (hand-edited rows included), updates the schedule engine and runtime learning, and deletes the season objects. It downloads a snapshot of everything first. A second preview should be all Unchanged. From beta.8: nothing to Apply.
+**Read [docs/upgrade-beta7.md](docs/upgrade-beta7.md) before the first Apply.** No config edits are needed. The first Apply creates a schedule per zone and mode, filled from your season schedules (hand-edited rows included), updates the schedule engine and runtime learning, and deletes the season objects. It downloads a snapshot of everything first. A second preview should be all Unchanged. From beta.8: one Apply, which updates the schedule engine and each room-control automation. Nothing is created or deleted.
 
 Two things behave differently straight away: an `off` block no longer turns a thermostat off (nor does the next block turn it back on), and the card no longer changes the thermostat's mode when the season changes.
 
@@ -36,6 +36,8 @@ Two things behave differently straight away: an `off` block no longer turns a th
 - **Apply:** an automation that lost its `mzcs` label is updated together with everything else. Switching room control off is refused, with nothing changed, while the schedule engine is edited by hand, and otherwise applies the schedule's own temperature again. A removed or renamed zone with room control leaves nothing behind. Zone names with accented letters work. A thermostat used by two zones gets a warning.
 - **Upgrade:** the rows of a season you removed from the config, or gave another key, still fill the new schedules.
 - **Schedule page:** a save never puts other days back to old values; if the stored schedule cannot be read, your edit stays on screen with Try again. Add works on an empty day. Temperatures are no longer cut to limits a thermostat reports in the wrong unit. The page opens on the thermostat's mode each time.
+- **After an Off period the next block always applies**, also when it has the same temperatures as the one before. A hand change made before the Off period no longer comes back after it.
+- **Room control:** a thermostat that rounds the temperature, or reports Heat and Cool one after the other, is no longer taken for a hand change. A hand change made while the room sensor is out is kept. Midnight inside an overnight stretch no longer undoes the room you picked.
 - A room sensor that stopped reporting is greyed out with its age. Today's bar in the history keeps up. A command Home Assistant refuses now says so.
 - Nest-only hints show only for Nest thermostats. Home Assistant 2024.10 is the oldest version that works.
 - Undoing a failed Apply no longer replaces a schedule engine you edited by hand. The log says which zones to check.

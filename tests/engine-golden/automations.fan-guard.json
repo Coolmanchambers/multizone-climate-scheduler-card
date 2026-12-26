@@ -2,7 +2,7 @@
   "climate_mzcs_engine": {
     "id": "climate_mzcs_engine",
     "alias": "Climate: schedule engine",
-    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Applies each ENABLED zone's schedule for the mode its thermostat is in (heat, cool or heat_cool) at block transitions and mode changes. It never changes the mode: another mode, or off, writes nothing. Per-zone applied-block markers mean manual changes and external raises HOLD until the next block; the 15-minute tick only recovers missed transitions. Zones stand down while their Eco preset is active. [mzcs-sig:8dc3f9e9]",
+    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Applies each ENABLED zone's schedule for the mode its thermostat is in (heat, cool or heat_cool) at block transitions and mode changes. It never changes the mode: another mode, or off, writes nothing. Per-zone applied-block markers mean manual changes and external raises HOLD until the next block; the 15-minute tick only recovers missed transitions. Zones stand down while their Eco preset is active. [mzcs-sig:9c8a2e27]",
     "mode": "queued",
     "max": 5,
     "triggers": [
@@ -107,6 +107,26 @@
                 "blk_cool": "{{ state_attr('schedule.climate_' ~ repeat.item.zone ~ '_' ~ sm, 'cool_temp') }}",
                 "blk_heat": "{{ state_attr('schedule.climate_' ~ repeat.item.zone ~ '_' ~ sm, 'heat_temp') }}"
               }
+            },
+            {
+              "alias": "An Off period ends the block, so an equal one after it applies again",
+              "if": [
+                {
+                  "condition": "template",
+                  "value_template": "{{ is_state(repeat.item.enabled, 'on') and sm != '' and (blk_mode == 'off' or is_state('schedule.climate_' ~ repeat.item.zone ~ '_' ~ sm, 'off')) and states(repeat.item.marker) not in ['', 'unknown', 'unavailable'] }}"
+                }
+              ],
+              "then": [
+                {
+                  "action": "input_text.set_value",
+                  "target": {
+                    "entity_id": "{{ repeat.item.marker }}"
+                  },
+                  "data": {
+                    "value": ""
+                  }
+                }
+              ]
             },
             {
               "alias": "Compute the applied-block marker",

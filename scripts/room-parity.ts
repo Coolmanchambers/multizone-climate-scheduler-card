@@ -17,7 +17,7 @@ const cases = SCENARIOS.map((s) => {
   const fresh = Object.keys(inp.st).length === 0;
   const { st, ...over } = diff(inp, BASE) as { st?: unknown };
   void st;
-  const exp = [o.write, o.cmd, o.st.x ?? '', o.st.b ?? null, o.st.c ?? null, o.st.ok ?? null, o.st.n ?? null, o.st.fb ?? null, o.st.l ?? null, o.hand ? [o.hand.h, o.hand.c] : null];
+  const exp = [o.write, o.cmd, o.st.x ?? '', o.st.b ?? null, o.st.c ?? null, o.st.ok ?? null, o.st.n ?? null, o.st.fb ?? null, o.st.l ?? null, o.st.r ?? null, o.hand ? [o.hand.h, o.hand.c] : null];
   const floats = s.floats ? ['blk_h', 'blk_c', 'lo', 'hi', 'sp'] : [];
   return [over, fresh ? 0 : diff(inp.st, BASE.st), exp, floats];
 });
@@ -31,7 +31,7 @@ console.log(
     '{% for k in fl %}{% if inp[k] is not none %}{% set inp = dict(inp, **{k: inp[k] | float}) %}{% endif %}{% endfor %}' +
     body +
     "{% set h = [out.hand.h, out.hand.c] if out.hand is not none else none %}" +
-    "{% set got = [out.write, out.cmd, out.st.get('x') or '', out.st.get('b'), out.st.get('c'), out.st.get('ok'), out.st.get('n'), out.st.get('fb'), out.st.get('l'), h] %}" +
+    "{% set got = [out.write, out.cmd, out.st.get('x') or '', out.st.get('b'), out.st.get('c'), out.st.get('ok'), out.st.get('n'), out.st.get('fb'), out.st.get('l'), out.st.get('r'), h] %}" +
     '{% if got != e %}{% set bad.v = bad.v + [[loop.index0, got, e]] %}{% endif %}' +
     '{% endfor %}checked {{ cases | length }} mismatches: {{ bad.v if bad.v else "" }}',
 );
