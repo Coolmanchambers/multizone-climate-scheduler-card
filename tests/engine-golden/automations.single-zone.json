@@ -2,7 +2,7 @@
   "climate_mzcs_engine": {
     "id": "climate_mzcs_engine",
     "alias": "Climate: schedule engine",
-    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Applies each ENABLED zone's schedule for the mode its thermostat is in (heat, cool or heat_cool) at block transitions and mode changes. It never changes the mode: another mode, or off, writes nothing. Per-zone applied-block markers mean manual changes and external raises HOLD until the next block; the 15-minute tick only recovers missed transitions. Zones stand down while their Eco preset is active. [mzcs-sig:86592df7]",
+    "description": "Managed by Multi-Zone Climate Scheduler Card (mzcs). Applies each ENABLED zone's schedule for the mode its thermostat is in (heat, cool or heat_cool) at block transitions and mode changes. It never changes the mode: another mode, or off, writes nothing. Per-zone applied-block markers mean manual changes and external raises HOLD until the next block; the 15-minute tick only recovers missed transitions. Zones stand down while their Eco preset is active. [mzcs-sig:02b33cf3]",
     "mode": "queued",
     "max": 5,
     "triggers": [
@@ -81,7 +81,7 @@
               "if": [
                 {
                   "condition": "template",
-                  "value_template": "{{ is_state(repeat.item.enabled, 'on') and sm != '' and (blk_mode == 'off' or is_state('schedule.climate_' ~ repeat.item.zone ~ '_' ~ sm, 'off')) and states(repeat.item.marker) not in ['', 'unknown', 'unavailable'] }}"
+                  "value_template": "{{ is_state(repeat.item.enabled, 'on') and sm != '' and (blk_mode == 'off' or is_state('schedule.climate_' ~ repeat.item.zone ~ '_' ~ sm, 'off')) and (state_attr('schedule.climate_' ~ repeat.item.zone ~ '_' ~ sm, 'next_event') is none or as_timestamp(state_attr('schedule.climate_' ~ repeat.item.zone ~ '_' ~ sm, 'next_event')) - as_timestamp(now()) > 300) and states(repeat.item.marker) not in ['', 'unknown', 'unavailable'] }}"
                 }
               ],
               "then": [

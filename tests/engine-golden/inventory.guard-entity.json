@@ -1128,7 +1128,7 @@
     "kind": "automation",
     "spec": {
       "alias": "Climate: schedule engine",
-      "sig": "a992d2eb"
+      "sig": "9c73be87"
     }
   },
   {

@@ -168,9 +168,11 @@ function blockReadStep(sched: string): Record<string, unknown> {
 /**
  * True while the schedule the zone follows is in an Off period: the schedule entity
  * is exactly `off` (never unavailable or missing), or its row's mode is `off`. The
- * applied marker is then forgotten, so an equal block after it applies again.
+ * applied marker is then forgotten, so an equal block after it applies again. Not in
+ * its last 5 minutes, so a gap of a few minutes (rows that end at 23:59) ends nothing.
  */
-const offPeriod = (sched: string): string => `sm != '' and (blk_mode == 'off' or is_state(${sched}, 'off'))`;
+const offPeriod = (sched: string): string =>
+  `sm != '' and (blk_mode == 'off' or is_state(${sched}, 'off')) and (state_attr(${sched}, 'next_event') is none or as_timestamp(state_attr(${sched}, 'next_event')) - as_timestamp(now()) > 300)`;
 
 /** Cleaned entity id for a Jinja string literal (same rule as the eco preset). */
 function cleanEntity(id: string | null): string {
@@ -511,9 +513,10 @@ export function roomDecisionTemplate(units: TemperatureUnits = 'F'): string {
     `{% set seenat = namespace(v=[]) %}{% for v in live %}{% set seenat.v = seenat.v + [${tidy('v')}] %}{% endfor %}`,
     // Reported less than one device step off the pending command: the thermostat rounded it.
     `{% set tol = [${half}, ([inp.step, 2] | min) - 0.001] | max %}`,
-    '{% set near = namespace(v=prev | length == live | length, half=unacked and prev | length == live | length and last | length == live | length) %}',
+    '{% set near = namespace(v=prev | length == live | length, half=unacked and prev | length == live | length and last | length == live | length, stale=false) %}',
+    `{% if near.v and last | length == live | length %}{% for v in live %}{% if (v - last[loop.index0]) | abs < ${half} and (v - prev[loop.index0]) | abs >= ${half} %}{% set near.stale = true %}{% endif %}{% endfor %}{% endif %}`,
     `{% if near.v %}{% for v in live %}{% if (v - prev[loop.index0]) | abs >= tol %}{% set near.v = false %}{% if near.half and (v - last[loop.index0]) | abs >= ${half} %}{% set near.half = false %}{% endif %}{% endif %}{% endfor %}{% endif %}`,
-    `{% if unacked and s.get('k') and near.v and (not late.v or (s.get('n', 0) >= ${ROOM_RETRIES} and inp.now - s.get('at', 0) >= ${ROOM_PACE_S})) %}`,
+    `{% if unacked and s.get('k') and near.v and (not near.stale or (s.get('n', 0) >= ${ROOM_RETRIES} and inp.now - s.get('at', 0) >= ${ROOM_PACE_S})) %}`,
     '{% set s = dict(s, ok=1, l=[], r=seenat.v) %}{% set base = dict(base, ok=1, l=[], r=seenat.v) %}{% set unacked = false %}{% set last = [] %}{% endif %}',
     "{% set rr = s.get('r', []) %}{% set settled = namespace(v=s.get('ok') and rr | length == live | length) %}",
     `{% if settled.v %}{% for v in live %}{% if (v - rr[loop.index0]) | abs >= ${half} %}{% set settled.v = false %}{% endif %}{% endfor %}{% endif %}`,
@@ -521,7 +524,7 @@ export function roomDecisionTemplate(units: TemperatureUnits = 'F'): string {
     "{% if foreign and ((s.get('k') and last) if unacked else (s.get('ok') and aim and same)) %}",
     "{{ dict(write=false, cmd=[], hand=dict(h=(none if m == 'cool' else live[0]), c=(none if m == 'heat' else live[-1])), st=dict(base, k=key, c=seenat.v, ok=1, x='hand', l=[], r=[])) }}",
     // A short unreadable reading keeps the last command standing - unless the target moved.
-    "{% elif x == 'blip' and aim %}{{ dict(write=false, cmd=[], hand=none, st=dict(base, x=x)) }}",
+    "{% elif x == 'blip' and aim %}{{ dict(write=false, cmd=[], hand=none, st=dict(dict(base, ok=1, l=[]) if acked.v and not s.get('ok') else base, x=x)) }}",
     // One command at a time: nothing else is sent until it is reported or given up.
     `{% elif unacked and inp.now - s.get('at', 0) < ${ROOM_PACE_S} %}{{ dict(write=false, cmd=[], hand=none, st=dict(base, x=x)) }}`,
     `{% elif unacked and s.get('n', 0) < ${ROOM_RETRIES} and s.get('k') and prev | min >= inp.dmin and prev | max <= inp.dmax %}{{ dict(write=true, cmd=prev, hand=none, st=dict(base, at=inp.now, n=s.get('n', 0) + 1, x=x)) }}`,
@@ -733,9 +736,10 @@ export function roomAutomation(
                     // Not state_attr(): `sensor` exists only inside a slot, and Spook flags a named read of it.
                     dp_entity: "{{ states[repeat.item.periods].attributes.get('sensor') if states[repeat.item.periods] is not none else none }}",
                     dp_idx: '{{ repeat.item.rooms.index(dp_entity) if dp_entity in repeat.item.rooms else -1 }}',
-                    // While the schedule is unreadable (a restart) the last period stands.
+                    // While the schedule is unreadable (a restart) the last period stands; not when it is gone.
+                    // An unmapped gap is not the same period as a row that says Thermostat.
                     period:
-                      "{{ st.get('p', 'none') if states(repeat.item.periods) in ['unknown', 'unavailable'] else (((as_timestamp(state_attr(repeat.item.periods, 'next_event')) | int) ~ '|' ~ dp_idx) if state_attr(repeat.item.periods, 'next_event') is not none else 'none') }}",
+                      "{{ st.get('p', 'none') if states[repeat.item.periods] is not none and states(repeat.item.periods) in ['unknown', 'unavailable'] else (((as_timestamp(state_attr(repeat.item.periods, 'next_event')) | int) ~ '|' ~ ('off' if is_state(repeat.item.periods, 'off') else dp_idx)) if state_attr(repeat.item.periods, 'next_event') is not none else 'none') }}",
                     // An overnight stretch is stored as two rows: the second one, from midnight to the
                     // morning with the same room, is not a new period. A row for the whole day (23 h or more) is.
                     carry:
@@ -781,7 +785,7 @@ export function roomAutomation(
                       '{{ dict(now=as_timestamp(now()) | int, ' +
                       `live_mode=states(${climate}), sp=${attr('temperature')}, lo=${attr('target_temp_low')}, hi=${attr('target_temp_high')}, ` +
                       `t=${attr('current_temperature')}, action=${attr('hvac_action')}, ` +
-                      `dmin=${attr('min_temp')} | float(${lim.lo}), dmax=${attr('max_temp')} | float(${lim.hi}), step=${attr('target_temp_step')} | float(1), ` +
+                      `dmin=${attr('min_temp')} | float(${lim.lo}), dmax=${attr('max_temp')} | float(${lim.hi}), step=${attr('target_temp_step')} | float(${lim.step}), ` +
                       // No borrowing: a missing temperature stays missing, so nothing is written (never invented).
                       'blk_mode=blk_mode, blk_h=blk_heat, blk_c=blk_cool, new=new_block, ' +
                       `hold=(states(repeat.item.hold) | from_json(default={})) if states(repeat.item.hold)[:1] == '{' else {}, ` +

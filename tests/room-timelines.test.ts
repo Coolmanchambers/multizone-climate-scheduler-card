@@ -130,6 +130,21 @@ describe('a thermostat that rounds, or answers late', () => {
     expect(z.run(1)).toEqual([18]);
   });
 
+  it('whole degrees Celsius in Heat-Cool, one end reported after the other, is no hand change', () => {
+    const z = new Zone('heat_cool', { sp: null, lo: 21, hi: 24, t: 22 }, 'C');
+    z.answer = () => ({});
+    z.sched = { name: 'Day', h: 21.5, c: 24.5 };
+    expect(z.run()).toEqual([21.5, 24.5]);
+    z.a.lo = 22;
+    expect(z.run(1)).toBeNull();
+    z.a.hi = 25;
+    for (let i = 0; i < 20; i++) expect(z.run(1)).toBeNull();
+    expect(z.hold).toEqual({});
+    z.a.hi = 26;
+    z.run(1);
+    expect(z.hold.c).toBe(26);
+  });
+
   it('a one-step hand change while the command is still pending is kept', () => {
     const z = new Zone('heat', { sp: 60 });
     z.answer = () => ({});
@@ -192,6 +207,19 @@ describe('a hand change while the room sensor is out', () => {
     z.a.sp = 75;
     expect(z.run(70)).toBeNull();
     expect(z.hold.h).toBe(75);
+  });
+  it('is kept when it goes back to the value from before a command that was confirmed late', () => {
+    const z = new Zone('heat', { sp: 68, t: 70 });
+    z.answer = () => ({});
+    Object.assign(z, { sched: { name: 'Day', h: 68 }, period: 'on|0', periodRoom: 0, room: 66 });
+    expect(z.run()).toEqual([72]);
+    z.room = null;
+    z.a.sp = 72;
+    z.run(1);
+    z.a.sp = 68;
+    z.run(1);
+    expect(z.hold.h).toBe(68);
+    expect(z.run(66)).toBeNull();
   });
   it('without one, the zone falls back to the plain target', () => {
     const z = steering();

@@ -511,7 +511,7 @@ Worth knowing:
   changes: its name, mode or temperatures, or the thermostat's mode. Midnight in the middle of a
   night block does not end a hold, nor does a following block with the same name and
   temperatures. A hold never lasts longer than 24 hours, also when the next change is further away
-  (the same block from Saturday to Monday, for example).
+  (the same block from Saturday to Monday, for example). An Off period of more than 5 minutes ends it too.
   While the zone is paused (guard, Eco, `off` block, thermostat off), + and - do nothing and the
   card says why.
 - **A silent sensor is not used.** After 15 minutes of a heating or cooling run, or 65 minutes

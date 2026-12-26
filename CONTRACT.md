@@ -7,8 +7,8 @@ this file. Changes after freeze require a version bump + migration note.
 `schedule.{prefix}_{zone}_{mode}` for `heat`, `cool` and `heat_cool` (`zones[].modes` narrows
 the list; `[]` = none), plus `_holiday` twins on off-peak installs. The engine and room control
 follow the thermostat's LIVE mode: in a listed mode they read that mode's schedule; in any other
-mode (off, auto, dry, fan) they write nothing. Neither ever sets the mode. While that schedule is `off` (an Off period; never
-unavailable or missing) both clear the marker, and room control its hold, so an equal block after it applies again. Marker
+mode (off, auto, dry, fan) they write nothing. Neither ever sets the mode. While that schedule is `off` (an Off period with more than
+5 minutes left; never unavailable or missing) both clear the marker, and room control its hold, so an equal block after it applies again. Marker
 `<mode>|<block>|<mode>|<cool>|<heat>`. Runtime learning keys its reset on the live mode (a
 switch between heat, cool and heat_cool restarts it; off/dry/fan keep the recorded mode; a model
 learned under an old season name keeps its history). Retired and deleted on the first Apply:

@@ -676,7 +676,7 @@ describe('item 38: exact gate + ordered calls across the WHOLE matrix', () => {
         if: [
           {
             condition: 'template',
-            value_template: `{{ is_state(repeat.item.enabled, 'on') and sm != '' and (blk_mode == 'off' or is_state(${sched}, 'off')) and states(repeat.item.marker) not in ['', 'unknown', 'unavailable'] }}`,
+            value_template: `{{ is_state(repeat.item.enabled, 'on') and sm != '' and (blk_mode == 'off' or is_state(${sched}, 'off')) and (state_attr(${sched}, 'next_event') is none or as_timestamp(state_attr(${sched}, 'next_event')) - as_timestamp(now()) > 300) and states(repeat.item.marker) not in ['', 'unknown', 'unavailable'] }}`,
           },
         ],
         then: [{ action: 'input_text.set_value', target: { entity_id: '{{ repeat.item.marker }}' }, data: { value: '' } }],

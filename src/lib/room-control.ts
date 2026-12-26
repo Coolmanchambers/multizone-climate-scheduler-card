@@ -184,14 +184,16 @@ export function decideRoom(i: RoomInput, units: TemperatureUnits = 'F'): RoomDec
   // A command sent for another mode is dropped: the answer is computed fresh.
   let unacked = !s.ok && prev.length > 0 && !acked && (!s.k || s.k.startsWith(`${m}|`));
   // A thermostat that rounds reports the command less than one of its own steps
-  // off. While the command is pending that is its confirmation, unless it is just
-  // what showed before; then only once the retry has had its time too.
+  // off. While the command is pending that is its confirmation, unless an end is just
+  // what showed before (it may not have been reported yet); then only once the retry
+  // has had its time too.
   const tol = Math.max(lim.step / 2, Math.min(i.step, 2) - 0.001);
   const near = (v: number, n: number): boolean => Math.abs(v - prev[n]!) < tol;
   const last = s.l ?? [];
+  const stale = last.length === now.length && now.some((v, n) => Math.abs(v - last[n]!) < lim.step / 2 && Math.abs(v - prev[n]!) >= lim.step / 2);
   const rounded =
     unacked && !!s.k && prev.length === now.length && now.every(near) &&
-    (!same(last) || ((s.n ?? 0) >= ROOM_RETRIES && i.now - (s.at ?? 0) >= ROOM_PACE_S));
+    (!stale || ((s.n ?? 0) >= ROOM_RETRIES && i.now - (s.at ?? 0) >= ROOM_PACE_S));
   if (rounded) {
     s = { ...s, ok: 1, l: [], r: now.map(tidy) };
     base = { ...base, ok: 1, l: [], r: s.r };
@@ -215,7 +217,8 @@ export function decideRoom(i: RoomInput, units: TemperatureUnits = 'F'): RoomDec
   }
   // A short unreadable reading keeps the last command standing - unless the
   // target moved, which is written plain.
-  if (x === 'blip' && sameTarget) return none({ ...base, x });
+  // An exact report is recorded first: what showed before it is someone's hand again.
+  if (x === 'blip' && sameTarget) return none({ ...base, ...(acked && !s.ok ? { ok: 1, l: [] } : {}), x });
   if (unacked) {
     if (i.now - (s.at ?? 0) < ROOM_PACE_S) return none({ ...base, x });
     // A command the thermostat's bounds no longer allow is computed again instead.

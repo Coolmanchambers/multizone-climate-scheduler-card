@@ -73,7 +73,7 @@ describe('beta.8: a hold ends with its block, not by the clock', () => {
       {
         condition: 'template',
         value_template:
-          "{{ sm != '' and (blk_mode == 'off' or is_state('schedule.climate_' ~ repeat.item.zone ~ '_' ~ sm, 'off')) and (states(repeat.item.hold) not in ['', 'unknown', 'unavailable'] or states(repeat.item.marker) not in ['', 'unknown', 'unavailable']) }}",
+          "{{ sm != '' and (blk_mode == 'off' or is_state('schedule.climate_' ~ repeat.item.zone ~ '_' ~ sm, 'off')) and (state_attr('schedule.climate_' ~ repeat.item.zone ~ '_' ~ sm, 'next_event') is none or as_timestamp(state_attr('schedule.climate_' ~ repeat.item.zone ~ '_' ~ sm, 'next_event')) - as_timestamp(now()) > 300) and (states(repeat.item.hold) not in ['', 'unknown', 'unavailable'] or states(repeat.item.marker) not in ['', 'unknown', 'unavailable']) }}",
       },
     ]);
     expect(steps.then).toEqual(
@@ -85,7 +85,7 @@ describe('beta.8: a hold ends with its block, not by the clock', () => {
     const steps = at.actions[0].repeat.sequence.at(-1).else as any[];
     const period = steps.find((x) => x.alias === 'Read the sensor period').variables;
     expect(period.period).toBe(
-      "{{ st.get('p', 'none') if states(repeat.item.periods) in ['unknown', 'unavailable'] else (((as_timestamp(state_attr(repeat.item.periods, 'next_event')) | int) ~ '|' ~ dp_idx) if state_attr(repeat.item.periods, 'next_event') is not none else 'none') }}",
+      "{{ st.get('p', 'none') if states[repeat.item.periods] is not none and states(repeat.item.periods) in ['unknown', 'unavailable'] else (((as_timestamp(state_attr(repeat.item.periods, 'next_event')) | int) ~ '|' ~ ('off' if is_state(repeat.item.periods, 'off') else dp_idx)) if state_attr(repeat.item.periods, 'next_event') is not none else 'none') }}",
     );
     expect(period.carry).toBe(
       "{% set was = (st.get('p') or 'none') ~ '' %}{% set a = was.split('|') %}{% set b = (period ~ '').split('|') %}{{ a | length == 2 and b | length == 2 and a[1] == b[1] and (a[0] | int(0)) | timestamp_custom('%H:%M') == '00:00' and 0 < (b[0] | int(0)) - (a[0] | int(0)) < 82800 }}",
@@ -94,8 +94,9 @@ describe('beta.8: a hold ends with its block, not by the clock', () => {
       "{{ (period != 'none' and period != st.get('p') and not carry) or (period == 'none' and new_block) }}",
     );
   });
-  it("passes the thermostat's own step to the decision, 1 when it reports none", () => {
+  it("passes the thermostat's own step to the decision, the card's step when it reports none", () => {
     expect(text).toContain("step=state_attr(repeat.item.climate, 'target_temp_step') | float(1), ");
+    expect(JSON.stringify(roomAutomation('climate', { slug: 'up', name: 'Up', climate: 'climate.up', rooms: [{ entity: 'sensor.a', label: 'A' }] } as unknown as ZoneRef, 'eco', null, 'C'))).toContain("'target_temp_step') | float(0.5), ");
   });
   it('+/- on the card stores the same fallback', () => {
 

@@ -150,6 +150,11 @@ export const SCENARIOS: Scenario[] = [
   { name: 'a new target after a rounded report is written', in: { ...HEAT, blk_h: 66, sp: 70.5, st: st({ k: 'heat|68|0', c: [70], r: [70.5] }) }, write: true, cmd: [68], st: { r: [] } },
   { name: 'Heat-Cool reported one end at a time is not a hand change', in: { lo: 70, hi: 76, st: st({ ok: 0, at: ago(1), l: [66, 76] }) }, write: false, x: '', st: { ok: 0 } },
   { name: 'Heat-Cool: an end that is neither the command nor what showed before is a hand change', in: { lo: 70, hi: 84, st: st({ ok: 0, at: ago(1), l: [66, 76] }) }, write: false, x: 'hand', hand: { h: 70, c: 84 } },
+  { name: 'Heat-Cool rounded: an end that still shows its old value is not confirmed yet', in: { lo: 70.6, hi: 79.4, st: st({ ok: 0, at: ago(1), l: [66, 79.4] }) }, write: false, x: '', st: { ok: 0 } },
+  { name: 'Heat-Cool rounded: with both ends reported it is', in: { lo: 70.6, hi: 80.6, st: st({ ok: 0, at: ago(1), l: [66, 79.4] }) }, write: false, x: '', st: { ok: 1, r: [70.6, 80.6] } },
+  { name: 'Heat-Cool rounded: after the retry the old value is accepted, so nothing is sent for ever', in: { lo: 70.6, hi: 79.4, st: st({ ok: 0, at: ago(6), n: 1, l: [66, 79.4] }) }, write: false, x: '', st: { ok: 1, r: [70.6, 79.4] } },
+  { name: 'a command confirmed while the room has no reading is recorded', in: { r: null, st: st({ ok: 0, at: ago(1), l: [68, 78] }) }, write: false, x: 'blip', st: { ok: 1, l: [] } },
+  { name: 'so a hand change back to the old value in that outage is a hold', in: { r: null, lo: 68, hi: 78, st: st({ ok: 1, l: [] }) }, write: false, x: 'hand', hand: { h: 68, c: 78 } },
   // 0.8.0 review: the room sensor's outage does not hide a hand change.
   { name: 'a hand change while the room has no reading is a hold', in: { r: null, lo: 66, hi: 76 }, write: false, x: 'hand', hand: { h: 66, c: 76 } },
   { name: 'a hand change while the room is silent is a hold', in: { seen: ago(66), lo: 66, hi: 76 }, write: false, x: 'hand', hand: { h: 66, c: 76 } },
