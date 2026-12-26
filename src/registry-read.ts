@@ -2,7 +2,7 @@
 // Runs in the browser with the user's session - same websocket commands the
 // core helpers UI uses. NEVER writes.
 import type { HassLike } from './ha-types';
-import { parseEntityId, MODE_KEYS, type ZoneClass, type GlobalClass } from './lib/naming';
+import { parseEntityId, zoneScheduleId, zoneHolidayScheduleId, MODE_KEYS, type ZoneClass, type GlobalClass } from './lib/naming';
 import { parseSignature, contentHash } from './lib/automation-payloads';
 import type { ExistingObject, ObjectKind } from './lib/provisioning';
 import { MZCS_LABEL } from './lib/provisioning';
@@ -158,8 +158,18 @@ interface EngineMemory {
   read: boolean;
   /** zone slugs of its per-zone for_each rows */
   zones: string[];
-  /** every `schedule.<prefix>_<zone>_<season or mode>` its state trigger watches */
-  schedules: Map<string, { zone: string; key: string }>;
+  /** every `schedule.<prefix>_<zone>_<season or mode>` its state trigger watches; null = a mode's, else the old season */
+  schedules: Map<string, { zone: string; key: string } | null>;
+}
+
+/** A stored automation; null when there is none. An unreadable one fails the snapshot, like a failed list. */
+async function automationConfig(hass: HassLike, uid: string): Promise<unknown> {
+  try {
+    return await hass.callApi!('GET', `config/automation/config/${uid}`);
+  } catch (e) {
+    if ((e as { status_code?: number } | null)?.status_code === 404) return null;
+    throw new Error(`Could not read the automation ${uid} from Home Assistant, so a removed zone cannot be cleaned up safely. Run the dry-run preview again.`);
+  }
 }
 
 async function previouslyProvisioned(hass: HassLike, prefix: string): Promise<EngineMemory> {
@@ -170,7 +180,7 @@ async function previouslyProvisioned(hass: HassLike, prefix: string): Promise<En
     const zones = new Set<string>();
     const seasonKeys = new Set<string>();
     // Contract v2: each row names the modes its zone is scheduled in.
-    const own = new Map<string, { zone: string; key: string }>();
+    const own = new Map<string, { zone: string; key: string } | null>();
     const watched = new Set<string>();
     const visit = (n: unknown): void => {
       if (Array.isArray(n)) {
@@ -190,8 +200,8 @@ async function previouslyProvisioned(hass: HassLike, prefix: string): Promise<En
               for (const m of modes) {
                 // Only the generator's own keys: a hand-edited row must not make another instance's schedule claimable.
                 if (!(MODE_KEYS as readonly unknown[]).includes(m)) continue;
-                own.set(`schedule.${prefix}_${z}_${m}`, { zone: z, key: m as string });
-                own.set(`schedule.${prefix}_${z}_${m}_holiday`, { zone: z, key: m as string });
+                own.set(`schedule.${prefix}_${z}_${m}`, null);
+                own.set(`schedule.${prefix}_${z}_${m}_holiday`, null);
               }
             }
           }
@@ -295,10 +305,20 @@ export async function fetchExisting(
     .filter((id) => roomLabels.get(id)?.labels.includes(MZCS_LABEL))
     .map((id) => String(hass.states[id]!.attributes.id).slice(roomUid.length));
   const orphanZones = [...new Set([...memory.zones, ...roomZones])].filter((z) => z && !zones.includes(z));
+  // Schedules are claimed only when a generated automation names them: with a zone
+  // `house`, `climate_house_heat_cool` can also be another card's (prefix `climate_house`).
+  for (const z of roomZones.filter((z) => orphanZones.includes(z))) {
+    const text = JSON.stringify((await automationConfig(hass, `${roomUid}${z}`)) ?? {});
+    for (const m of MODE_KEYS) {
+      for (const id of [zoneScheduleId(prefix, z, m), zoneHolidayScheduleId(prefix, z, m)]) {
+        if (hass.states[id] && text.includes(`"${id}"`)) claim(id, 'schedule');
+      }
+    }
+  }
   if (orphanZones.length) {
     for (const entityId in hass.states) {
       const parsed = parseEntityId(entityId, prefix, orphanZones, seasons);
-      if (parsed?.zone) claim(entityId, KIND_BY_CLASS[parsed.cls]);
+      if (parsed?.zone && !parsed.season) claim(entityId, KIND_BY_CLASS[parsed.cls]);
     }
   }
 
@@ -366,7 +386,7 @@ export async function fetchExisting(
       spec,
       managed: (registry.get(c.id)?.labels ?? []).includes(MZCS_LABEL),
       ...(week ? { week } : {}),
-      ...(week && memory.schedules.has(c.id) ? { season: memory.schedules.get(c.id)! } : {}),
+      ...(week && memory.schedules.get(c.id) ? { season: memory.schedules.get(c.id)! } : {}),
     });
   }
 

@@ -180,8 +180,9 @@ export interface ExistingObject {
    */
   week?: Partial<Record<DayKey, TimeRange[]>>;
   /**
-   * Schedules only: the zone and old season the live engine says this schedule
-   * is for, also when the config no longer names that season. Reporting only.
+   * Schedules only: the zone and old season a season-based engine says this
+   * schedule is for, also when the config no longer names that season (never set
+   * from a per-mode engine). Reporting only.
    */
   season?: { zone: string; key: string };
 }

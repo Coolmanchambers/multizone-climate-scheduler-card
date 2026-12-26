@@ -452,7 +452,9 @@ Invariants the wizard and engine MUST uphold:
    earlier came back ON. Creation only; no later code path writes it.
 3. **Reconfiguration never flips toggles.** The differ's zone_enabled spec carries config only
    (name) - never state - so no wizard apply, rename, or granularity change can silently
-   enable or disable scheduling. (Guarded by a unit test.)
+   enable or disable scheduling. (Guarded by a unit test.) One exception: a room-controlled zone
+   that LEAVES the config (removed or renamed) is switched off first. Its room automation is the
+   only record of the zone, so it is deleted last, after the zone's other objects.
 4. **Engine gates per zone** on the boolean at every trigger; the enable edge is itself an
    engine trigger for instant resume.
 5. **Resume order:** enabling clears the zone's applied-block marker BEFORE the boolean flips

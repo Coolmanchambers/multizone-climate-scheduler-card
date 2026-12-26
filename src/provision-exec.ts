@@ -92,15 +92,15 @@ const DELETABLE_ENTRY_DOMAINS = new Set(['template', 'history_stats', 'statistic
 
 /**
  * Storage id of a UI-created helper or schedule: the registry unique_id (for
- * collection helpers it IS the storage id), falling back to the entity's
- * object_id when the registry has no unique_id for it (YAML helpers). A registry
- * that does not answer throws: guessing could rewrite or delete another item. Addressing storage by object_id alone rewrote or deleted
+ * collection helpers it IS the storage id),
+ * null when the registry has none for it: it was renamed or removed since the
+ * preview, or is a YAML helper. A registry that does not answer throws. The
+ * object id is never used instead: it can name another item. Addressing storage by object_id alone rewrote or deleted
  * the WRONG item once an entity had been renamed: fixed for schedule renames
  * in S13 (A1/F2), and for every other helper update/delete/snapshot in the
  * 0.7.7 review (E3), through this one resolver.
  */
-async function storageIdFor(hass: HassLike, entityId: string): Promise<{ id: string; labels?: string[] }> {
-  const { objectId } = splitId(entityId);
+async function storageIdFor(hass: HassLike, entityId: string): Promise<{ id: string; labels?: string[] } | null> {
   let entries: Record<string, { unique_id?: string; labels?: string[] } | null>;
   try {
     entries = (await hass.callWS!({ type: 'config/entity_registry/get_entries', entity_ids: [entityId] })) as typeof entries;
@@ -108,7 +108,7 @@ async function storageIdFor(hass: HassLike, entityId: string): Promise<{ id: str
     throw new Error(`the entity registry did not answer for ${entityId} (${errText(e)})`);
   }
   const entry = entries?.[entityId];
-  return { id: typeof entry?.unique_id === 'string' && entry.unique_id ? entry.unique_id : objectId, labels: entry?.labels };
+  return typeof entry?.unique_id === 'string' && entry.unique_id ? { id: entry.unique_id, labels: entry.labels } : null;
 }
 
 /** The label was taken off after the preview: the object is no longer the card's to delete. */
@@ -186,6 +186,17 @@ async function entityStillExists(hass: HassLike, entityId: string): Promise<bool
     return true;
   } catch (e) {
     return !isEntityMissing(e);
+  }
+}
+
+/** Live state of a switch; one that does not exist is not on. Throws when it cannot be read. */
+async function switchedOn(hass: HassLike, entityId: string): Promise<boolean> {
+  try {
+    const s = (await hass.callApi!('GET', `states/${entityId}`)) as { state?: unknown } | null;
+    return s?.state !== 'off';
+  } catch (e) {
+    if (isEntityMissing(e)) return false;
+    throw e;
   }
 }
 
@@ -708,14 +719,19 @@ async function createOne(
     // was ON before a manual delete came back ON. Creation, and only
     // creation, switches it off explicitly; no later code path writes it.
     // If that fails the zone could start on by itself: undo this Apply.
+    // Removed here, not by the rollback: that keeps this run's creates once a room automation is gone.
     if (domain === 'input_boolean') {
-      register({ kind: 'collection', domain, itemId, registered: true });
       try {
         await hass.callService('input_boolean', 'turn_off', { entity_id: a.id });
       } catch (e) {
+        try {
+          await hass.callWS!({ type: `${domain}/delete`, [`${domain}_id`]: itemId });
+        } catch {
+          register({ kind: 'collection', domain, itemId, registered: true });
+          ctx.log(`WARN: could not remove ${a.id}; make sure it is OFF before the next Apply`);
+        }
         throw new Error(`${a.id} was created but could not be switched off (${errText(e)})`);
       }
-      return { kind: 'collection', domain, itemId, registered: true };
     }
     if (domain === 'schedule') {
       // Contract v2 delete safety: the old season schedules are deleted later
@@ -993,6 +1009,8 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
   // the create or update phase fails (contract v2 delete safety).
   const updatedBodies: Array<{ uid: string; body: Record<string, unknown>; counted?: boolean; fromCreate?: boolean }> = [];
   let deleting = 0;
+  // Managed objects this run meant to delete and did not.
+  const kept: string[] = [];
   // A room automation removed before the main phases: the engine that covers
   // its zone again is the NEW one, so a rollback must not put the old back.
   let roomsRemovedEarly = false;
@@ -1068,11 +1086,36 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
       return { ...result, ok: false };
     }
   }
+  // A room-controlled zone that LEAVES the config: its automation is the only record
+  // of it, so it goes last, after the zone's other objects. Until then its switch is
+  // off: the automation writes nothing, and the zone is off if it is added back.
+  const leaving: string[] = [];
+  for (const a of roomDelete ? [] : plan.delete.filter(isRoom)) {
+    const uid = a.id.slice('automation:'.length);
+    const slug = uid.slice(uidOf('').length);
+    if (ctx.zones.some((z) => z.slug === slug)) continue;
+    const sw = zoneEntityId('zone_enabled', ctx.prefix, slug);
+    try {
+      const cfg = await liveAutomation(hass, uid);
+      const sig = parseSignature(cfg?.description);
+      // Edited by hand it may not obey the switch: the checks below keep it and what it reads.
+      if (!(cfg && sig && contentHash(cfg) === sig)) continue;
+      if (await switchedOn(hass, sw)) {
+        await hass.callService('input_boolean', 'turn_off', { entity_id: sw });
+        if (await switchedOn(hass, sw)) throw new Error('it is still on');
+        ctx.log(`Switched off ${sw}: this zone is being removed`);
+      }
+      leaving.push(slug);
+    } catch (e) {
+      ctx.log(`REFUSED: ${sw} could not be switched off (${errText(e)}), so ${slug} cannot be removed safely. Nothing was deleted; run Apply again.`);
+      return { ...result, ok: false };
+    }
+  }
   // The same rule in reverse: a room automation goes first. Until it is confirmed
   // gone it keeps its zone (the engine stays off it) and its helpers.
   if (handsOver) {
     const slugs = new Set([
-      ...plan.delete.filter(isRoom).map((a) => a.id.slice(`automation:${uidOf('')}`.length)),
+      ...plan.delete.filter(isRoom).map((a) => a.id.slice(`automation:${uidOf('')}`.length)).filter((slug) => !leaving.includes(slug)),
       // Also the unlisted and unregistered ones preflight found.
       ...[...writers.keys()].filter((slug) => !(ctx.steering && ctx.zones.find((z) => z.slug === slug)?.rooms?.length)),
     ]);
@@ -1105,10 +1148,11 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
       // A surviving room automation may build schedule ids at run time.
       keptStaleWriter = true;
       // Every helper and schedule a survivor reads stays; all of them if one cannot be read.
-      const kept = plan.delete.filter((a) => !a.id.startsWith('automation:') && (blind || new RegExp(`${a.id}(?![a-z0-9_])`).test(reads)));
-      for (const a of kept) ctx.log(`KEEP ${a.id} - its room automation still exists`);
-      result.skipped += kept.length;
-      plan = { ...plan, delete: plan.delete.filter((a) => !kept.includes(a)) };
+      const read = plan.delete.filter((a) => !a.id.startsWith('automation:') && (blind || new RegExp(`${a.id}(?![a-z0-9_])`).test(reads)));
+      for (const a of read) ctx.log(`KEEP ${a.id} - its room automation still exists`);
+      kept.push(...read.map((a) => a.id));
+      result.skipped += read.length;
+      plan = { ...plan, delete: plan.delete.filter((a) => !read.includes(a)) };
       ctx.log(
         roomSide || writesEngine
           ? `LEFTOVER ROOM AUTOMATIONS for ${left.join(', ')}: the engine does NOT schedule those zones. Delete them, then run Apply again.`
@@ -1209,7 +1253,8 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
         const { unit, ...rest } = a.spec;
         const payload = { ...rest, ...(unit ? { unit_of_measurement: unit } : {}) };
         try {
-          const storageId = (await storageIdFor(hass, a.id)).id;
+          const storageId = (await storageIdFor(hass, a.id))?.id;
+          if (!storageId) throw new Error('not in the registry');
           await hass.callWS!({ type: `${domain}/update`, [`${domain}_id`]: storageId, ...payload });
           result.updated++;
           ctx.log(`Updated ${a.id}`);
@@ -1290,7 +1335,8 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
         // (scan S13-A1/F2). Fallback to object_id when the registry is silent.
         const { objectId } = splitId(a.id);
         try {
-          const storageId = (await storageIdFor(hass, a.id)).id;
+          const storageId = (await storageIdFor(hass, a.id))?.id;
+          if (!storageId) throw new Error('not in the registry');
           const items = (await hass.callWS({ type: 'schedule/list' })) as Array<Record<string, unknown>>;
           const item = items.find((i) => i.id === storageId);
           if (!item) throw new Error(`no storage item "${storageId}"`);
@@ -1313,12 +1359,21 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
     // Automations first: whether a customized writer survives is known before
     // any helper or schedule it may read is touched.
     const isAuto = (a: PlanAction) => a.id.startsWith('automation:');
-    plan = { ...plan, delete: [...plan.delete.filter(isAuto), ...plan.delete.filter((a) => !isAuto(a))] };
+    const isLeaving = (a: PlanAction) => isRoom(a) && leaving.includes(a.id.slice(`automation:${uidOf('')}`.length));
+    plan = {
+      ...plan,
+      delete: [
+        ...plan.delete.filter((a) => isAuto(a) && !isLeaving(a)),
+        ...plan.delete.filter((a) => !isAuto(a)),
+        ...plan.delete.filter(isLeaving),
+      ],
+    };
     for (const a of plan.delete) {
       deleting++;
       if (keptStaleWriter && !isAuto(a)) {
         // The kept writer may read it (the old engine builds schedule ids at
         // run time, so a text search cannot tell): keep it.
+        kept.push(a.id);
         result.skipped++;
         result.ok = false;
         ctx.log(`KEEP ${a.id} - a customized schedule automation was kept and may still read it`);
@@ -1326,6 +1381,16 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
       }
       if (a.id.startsWith('automation:')) {
         const uid = a.id.slice('automation:'.length);
+        if (isLeaving(a)) {
+          const slug = uid.slice(uidOf('').length);
+          const slugs = [...ctx.zones.map((z) => z.slug), ...leaving];
+          const rest = kept.filter((id) => parseEntityId(id, ctx.prefix, slugs, [...MODE_KEYS])?.zone === slug);
+          if (rest.length) {
+            result.skipped++;
+            ctx.log(`KEEP ${a.id} - it still marks ${slug} as this card's, so the next preview finds what was kept: ${rest.join(', ')}`);
+            continue;
+          }
+        }
         // Deleting is a stronger act than overwriting: only signature-pristine
         // (machine-generated, untouched) automations may be removed (QA-R B2-2).
         let cfg: Record<string, unknown> | null = null;
@@ -1344,6 +1409,13 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
           result.skipped++;
           if (uid === engineUid || isRoom(a)) keptStaleWriter = true;
           ctx.log(`KEEP ${a.id} - customized or unsigned; delete it manually if intended`);
+          continue;
+        }
+        const entity = automationEntityId(hass, uid);
+        if (entity && unlabelled((await storageIdFor(hass, entity))?.labels)) {
+          result.skipped++;
+          if (uid === engineUid || isRoom(a)) keptStaleWriter = true;
+          ctx.log(`KEEP ${a.id} - its mzcs label was removed since the preview`);
           continue;
         }
         ctx.log(`snapshot ${uid}: ${JSON.stringify(cfg)}`);
@@ -1387,6 +1459,7 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
             continue;
           }
           result.skipped++;
+          kept.push(a.id);
           ctx.log(`SKIP delete ${a.id} - no owning config entry found; remove it manually`);
           continue;
         }
@@ -1396,6 +1469,7 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
         const entryDomain = await configEntryDomain(hass, entryId);
         if (!entryDomain || !DELETABLE_ENTRY_DOMAINS.has(entryDomain)) {
           result.skipped++;
+          kept.push(a.id);
           ctx.log(
             `KEEP ${a.id} - its config entry ${entryId} belongs to "${entryDomain ?? 'an unreadable integration'}", ` +
               `not to a template/history_stats/statistics helper; remove it manually if intended`,
@@ -1421,7 +1495,19 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
         const { domain } = splitId(a.id);
         // Storage id via the registry (0.7.7 review E3): after an entity
         // rename the object_id can name a DIFFERENT user's item.
-        const { id: objectId, labels } = await storageIdFor(hass, a.id);
+        const item = await storageIdFor(hass, a.id);
+        if (!item) {
+          if (!(await entityStillExists(hass, a.id))) {
+            result.deleted++;
+            ctx.log(`Already removed ${a.id}`);
+            continue;
+          }
+          result.skipped++;
+          kept.push(a.id);
+          ctx.log(`KEEP ${a.id} - it has no entry in the entity registry, so it is unknown which item it is; remove it manually if intended`);
+          continue;
+        }
+        const { id: objectId, labels } = item;
         if (unlabelled(labels)) {
           result.skipped++;
           ctx.log(`KEEP ${a.id} - its mzcs label was removed since the preview`);

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { FakeHa, type HaDump } from './fixtures/fake-ha';
 import install from './fixtures/install-0717.json';
 import { applyFailureText, executePlan, execContextFor } from '../src/provision-exec';
@@ -37,12 +37,12 @@ async function apply(ha: FakeHa, raw: Cfg, wrap: (h: HassLike) => HassLike = sam
   const result = await executePlan(wrap(ha.hass()), p.plan, execContextFor(p.input, (l) => log.push(l)));
   return { ...p, log, result };
 }
-async function teardown(ha: FakeHa, raw: Cfg) {
+async function teardown(ha: FakeHa, raw: Cfg, wrap: (h: HassLike) => HassLike = same) {
   const { input, existing } = await preview(ha, raw);
   const rank: Record<string, number> = { automation: 0, template_sensor: 1, stats_sensor: 1, schedule: 2, helper: 3 };
   const p = plan([], existing);
   p.delete.sort((a, b) => rank[a.kind]! - rank[b.kind]!);
-  return executePlan(ha.hass(), p, execContextFor(input, () => {}));
+  return executePlan(wrap(ha.hass()), p, execContextFor(input, () => {}));
 }
 const rooms = (steering: boolean, over: Cfg = {}): Cfg => ({
   type: 'x',
@@ -162,6 +162,35 @@ describe('a room-controlled zone leaves the config', () => {
     expect(left(ha, 'climate_')).toEqual([]);
   });
 
+  it("never claims another card's schedules whose ids merely look like its own", async () => {
+    // Prefix `climate` with a zone House, and a second card with prefix `climate_house` and a zone Heat.
+    for (const steering of [true, false]) {
+      const house = { entity: 'climate.a', name: 'House', modes: ['heat'], room_sensors: ['sensor.bed'] };
+      const studio = rooms(true).zones[1];
+      const ha = await installed(rooms(steering, { zones: [house, studio] }));
+      const theirs = { type: 'x', prefix: 'climate_house', zones: [{ entity: 'climate.c', name: 'Heat', modes: ['cool'] }] };
+      expect((await apply(ha, theirs)).result.ok).toBe(true);
+      const before = left(ha, 'climate_house_heat_');
+      expect(before).toContain('schedule.climate_house_heat_cool');
+      expect((await apply(ha, rooms(steering, { zones: [studio] }))).result.ok).toBe(true);
+      expect(left(ha, 'climate_house_heat_')).toEqual(before);
+      expect(left(ha, 'schedule.climate_house_heat')).not.toContain('schedule.climate_house_heat');
+      expect(actionable((await preview(ha, theirs)).plan)).toEqual([]);
+    }
+  });
+
+  it('refuses, with nothing changed, when its switch cannot be switched off', async () => {
+    const ha = await on();
+    const before = ha.dump();
+    const r = await apply(ha, rooms(true, { zones: [rooms(true).zones[1]] }), (h) => ({
+      ...h,
+      callService: (d, s, data) => (d === 'input_boolean' ? Promise.reject(new Error('boom')) : h.callService(d, s, data)),
+    }));
+    expect(r.result).toMatchObject({ ok: false, deleted: 0, updated: 0 });
+    expect(r.log.join('\n')).toMatch(/REFUSED: .*climate_upstairs_enabled/);
+    expect(ha.dump().states).toEqual(before.states);
+  });
+
   it('an automation without the label makes no zone claimable', async () => {
     const ha = await installed(rooms(false));
     ha.set('automation.mine', 'on', { id: 'climate_mzcs_room_attic' });
@@ -188,6 +217,16 @@ describe('upgrade when a season is no longer in the config', () => {
       expect(temps(heat.monday)).toEqual(temps(winter.monday));
       expect(r.notes.join('\n')).not.toContain('Upstairs Heat: starts from the default');
     });
+
+  it('a season keyed like a mode is still an old season when it left the config', async () => {
+    const swap = (s: string) => s.replaceAll('_winter', '_heat_cool').replaceAll("'winter'", "'heat_cool'");
+    const dump = JSON.parse(swap(JSON.stringify(old.ha))) as HaDump;
+    // Its engine was signed by 0.7.17 for that key; here only what it says matters.
+    const zones = old.cfg.zones.map((z: Cfg) => ({ ...z, modes: ['heat', 'cool'] }));
+    const p = await preview(new FakeHa(dump, NOW), { ...old.cfg, zones, seasons: [season('summer')] });
+    const heat = p.plan.create.find((a) => a.id === 'schedule.climate_upstairs_heat') as any;
+    expect(temps(heat.meta.week.monday)).toEqual(temps(winter.monday));
+  });
 
   it('a season still in the config wins over one that left it', async () => {
     const ha = new FakeHa(old.ha, NOW);
@@ -245,6 +284,94 @@ describe('deletes only what it can identify', () => {
     expect(left(ha, 'schedule.climate_studio_heat')).toContain('schedule.climate_studio_heat');
     expect(log.join('\n')).toContain('KEEP schedule.climate_studio_heat');
   });
+
+  it('keeps an automation whose label was removed after the preview', async () => {
+    const ha = await installed(rooms(false));
+    const less = rooms(false, { zones: [rooms(false).zones[0]] });
+    const p = await preview(ha, less);
+    const fan = Object.entries(ha.dump().states).find(([, s]) => s.attributes.id === 'climate_mzcs_fan_timer_studio')![0];
+    await ha.hass().callWS!({ type: 'config/entity_registry/update', entity_id: fan, labels: [] });
+    const log: string[] = [];
+    await executePlan(ha.hass(), p.plan, execContextFor(p.input, (l) => log.push(l)));
+    expect(ha.dump().automations).toHaveProperty('climate_mzcs_fan_timer_studio');
+    expect(log.join('\n')).toContain('KEEP automation:climate_mzcs_fan_timer_studio');
+  });
+
+  it('keeps everything when the entity was renamed after the preview, so its id now names nothing or something else', async () => {
+    const ha = await installed(rooms(false));
+    const less = rooms(false, { zones: [rooms(false).zones[0], { ...rooms(false).zones[1], modes: ['cool'] }] });
+    const p = await preview(ha, less);
+    // The user's own schedule holds the storage id; the managed one that had the entity id is renamed away.
+    const d = ha.dump();
+    d.registry['schedule.personal'] = { ...d.registry['schedule.climate_studio_heat']!, labels: [] };
+    d.states['schedule.personal'] = d.states['schedule.climate_studio_heat']!;
+    delete d.registry['schedule.climate_studio_heat'];
+    const moved = new FakeHa(d, NOW);
+    const log: string[] = [];
+    await executePlan(moved.hass(), p.plan, execContextFor(p.input, (l) => log.push(l)));
+    expect(moved.dump().collections.schedule!.map((s) => s.id)).toContain('climate_studio_heat');
+    expect(log.join('\n')).toContain('schedule.climate_studio_heat');
+  });
+});
+
+describe('an Apply that fails at any one call', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const z = rooms(true).zones;
+  const cases: Array<[string, Cfg, Cfg | null]> = [
+    ['a room-controlled zone removed', rooms(true), rooms(true, { zones: [z[1]] })],
+    ['a room-controlled zone renamed', rooms(true), rooms(true, { zones: [{ ...z[0], name: 'Upper' }, z[1]] })],
+    ['room control switched off', rooms(true), rooms(false)],
+    ['one zone removed, another handed back to the engine', rooms(true, { zones: [z[0], { ...z[1], room_sensors: ['sensor.bed'] }] }), rooms(true, { zones: [z[1]] })],
+    ['teardown after the zone left the config', rooms(true), null],
+  ];
+  for (const [what, from, to] of cases)
+    it(`${what}: never two writers for a thermostat, and the next Apply finishes the job`, async () => {
+      const wait = globalThis.setTimeout;
+      vi.stubGlobal('setTimeout', (fn: () => void) => wait(fn, 0));
+      const start = (await installed(from)).dump();
+      for (const id of Object.keys(start.states)) if (id.endsWith('_enabled')) start.states[id]!.state = 'on';
+      const cfg = to ?? rooms(true, { zones: [z[1]] });
+      const go = async (ha: FakeHa, wrap: (h: HassLike) => HassLike = same) => (to ? (await apply(ha, cfg, wrap)).result.ok : (await teardown(ha, cfg, wrap)).ok);
+      /** Thermostats that two switched-on writers would set. */
+      const doubled = (ha: FakeHa): string[] => {
+        const d = ha.dump();
+        const seen: string[] = [];
+        const visit = (n: any): void => {
+          if (!n || typeof n !== 'object') return;
+          if (Array.isArray(n.for_each)) for (const row of n.for_each) if (row.climate && d.states[row.enabled]?.state === 'on') seen.push(row.climate);
+          Object.values(n).forEach(visit);
+        };
+        for (const [uid, a] of Object.entries(d.automations)) if (/_(engine|room_\w+)$/.test(uid)) visit(a);
+        return seen.filter((c, i) => seen.indexOf(c) !== i);
+      };
+      let calls = 0;
+      for (let n = 0; n <= calls; n++) {
+        for (const lands of [false, true]) {
+          const ha = new FakeHa(start, NOW);
+          const bad: string[] = [];
+          ha.onWrite = (w) => bad.push(...doubled(ha).map((c) => `${c} after ${w}`));
+          let i = 0;
+          const gate = async (run: () => Promise<any>) => {
+            if (++i !== n) return run();
+            if (lands) await run().catch(() => {});
+            throw new Error('injected');
+          };
+          await go(ha, (h) => ({
+            ...h,
+            callWS: (m) => gate(() => h.callWS!(m)),
+            callApi: (m, p, d) => gate(() => h.callApi!(m, p, d)),
+            callService: (d, s, data) => gate(() => h.callService(d, s, data)),
+          }));
+          calls = Math.max(calls, i);
+          for (let again = 0; again < 3; again++) await go(ha);
+          expect(bad, `call ${n}`).toEqual([]);
+          expect(left(ha, 'climate_upstairs').filter((id) => !inputOf(cfg).zones.some((q) => q.slug === 'upstairs')), `call ${n} lands=${lands}`).toEqual([]);
+          if (to) expect(actionable((await preview(ha, cfg)).plan), `call ${n}`).toEqual([]);
+          else expect(Object.keys(ha.dump().automations)).toEqual([]);
+        }
+      }
+      expect(calls).toBeGreaterThan(20);
+    }, 60_000);
 });
 
 describe('first Apply', () => {
@@ -258,6 +385,17 @@ describe('first Apply', () => {
     expect(r.result.ok).toBe(false);
     expect(left(ha, 'input_boolean.')).toEqual([]);
     expect(ha.dump().automations).toEqual({});
+  });
+
+  it('a new zone switch that cannot be switched off is gone, also when room control was switched off in the same Apply', async () => {
+    const ha = await installed(rooms(true));
+    const zones = [...rooms(true).zones, { entity: 'climate.d', name: 'Den' }];
+    const r = await apply(ha, rooms(false, { zones }), (h) => ({
+      ...h,
+      callService: (d, s, data) => (d === 'input_boolean' ? Promise.reject(new Error('boom')) : h.callService(d, s, data)),
+    }));
+    expect(r.result.ok).toBe(false);
+    expect(left(ha, 'input_boolean.climate_den')).toEqual([]);
   });
 
   for (const name of ['Küche', 'Étage'])

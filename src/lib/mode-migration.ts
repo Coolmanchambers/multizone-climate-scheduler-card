@@ -13,7 +13,7 @@
 //    Nest did. Every drop is noted.
 // 4. The holiday twin seeds from the SAME season's twin by the same rule, so a
 //    Custom twin survives.
-import { MODE_KEYS, MODE_LABELS, zoneEntityId, zoneHolidayScheduleId, zoneModes, zoneScheduleId, type ScheduleMode } from './naming';
+import { MODE_LABELS, zoneEntityId, zoneHolidayScheduleId, zoneModes, zoneScheduleId, type ScheduleMode } from './naming';
 import { defaultSeasons } from './provisioning';
 import type { DayKey, TimeRange } from './schedule-ranges';
 
@@ -188,8 +188,7 @@ export function withModeSeeds<T extends { prefix: string; zones: Array<{ slug: s
 ): T & { seedWeeks: ModeSeeds['seedWeeks']; seedNotes: string[] } {
   const live = new Map<string, SeedWeek>();
   for (const e of existing) if (e.week) live.set(e.id, e.week);
-  // A current engine watches its own mode schedules: those are not old seasons.
-  const named = new Set<string>([...MODE_KEYS, ...input.seasons.map((s) => String(s.key))]);
+  const named = new Set(input.seasons.map((s) => String(s.key)));
   const gone = new Map<string, Set<string>>();
   for (const { season } of existing)
     if (season && !named.has(season.key)) gone.set(season.zone, (gone.get(season.zone) ?? new Set()).add(season.key));

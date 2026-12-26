@@ -133,7 +133,9 @@ function fakeHass(failOn?: (c: Call) => boolean): {
                 ? { unique_id: autoEnt.get(id), labels: [] }
                 : helperUniq.has(id)
                   ? { unique_id: helperUniq.get(id), labels: ['mzcs'] }
-                  : null,
+                  : /^(timer|input_\w+|schedule)\./.test(id)
+                    ? { unique_id: id.split('.')[1], labels: ['mzcs'] } // HA registers every UI-made helper
+                    : null,
           ]),
         );
       }
