@@ -269,6 +269,14 @@ console.info(`%c ${CARD_NAME} %c v${CARD_VERSION}`, 'background:var(--mzcs-accen
 /** The stored schedule could not be read, so nothing was written and the edit can be tried again. */
 class UnreadSchedule extends Error {}
 
+interface NsDraft {
+  schedId: string;
+  days: Map<DayKey, ScheduleBlock[]>;
+  /** days whose last save failed; the error stays until each is saved */
+  failed: Set<DayKey>;
+  error?: string;
+}
+
 const storedDays = (item: Record<string, unknown>): string => JSON.stringify(ALL_DAYS.map((d) => item[d] ?? []));
 const daysDiffer = (item: Record<string, unknown>): boolean => ALL_DAYS.some((d) => JSON.stringify(item[d] ?? []) !== JSON.stringify(item.monday ?? []));
 
@@ -435,17 +443,17 @@ export class MzcsCard extends LitElement {
 
   private _roomControl(zone: ZoneConfig): RoomControl | null {
     if (!this.hass) return null;
-    const p = this._holdPending;
-    const live =
-      p?.holdId === zoneEntityId('room_hold', this._prefix, slugify(zone.name)) &&
-      this.hass.states[p.holdId]?.state !== p.json &&
-      p.block === this._blockKey(zone) &&
-      Date.now() - p.at < PENDING_MS;
-    return roomControl(this.hass, this._prefix, zone, undefined, live ? p.json : undefined);
+    let p = this._holdPending;
+    if (p?.holdId !== zoneEntityId('room_hold', this._prefix, slugify(zone.name))) p = undefined;
+    // Reported, or replaced by someone else's: done for good. Before that Home Assistant
+    // shows the hold from before the taps, or one of the earlier taps.
+    if (p && !p.before.includes(this.hass.states[p.holdId]?.state)) p = this._holdPending = undefined;
+    const live = p && p.block === this._blockKey(zone) && Date.now() - p.at < PENDING_MS;
+    return roomControl(this.hass, this._prefix, zone, undefined, live ? p!.json : undefined);
   }
 
   /** The hold the last +/- tap wrote, until Home Assistant reports it: the next tap counts from it. */
-  private _holdPending?: { holdId: string; json: string; block: string; at: number };
+  private _holdPending?: { holdId: string; json: string; before: Array<string | undefined>; block: string; at: number };
 
   /** What the zone's schedule says right now; changes at every block change. */
   private _blockKey(zone: ZoneConfig): string {
@@ -525,7 +533,9 @@ export class MzcsCard extends LitElement {
   private _hold(zone: ZoneConfig, rc: RoomControl, end: 'h' | 'c', value: number): void {
     const json = holdValue(rc, end, value, Math.floor(Date.now() / 1000) + ROOM_HOLD_MAX_S, this._units());
     if (json === null) return;
-    const mine = { holdId: rc.holdId, json, block: this._blockKey(zone), at: Date.now() };
+    const was = this._holdPending?.holdId === rc.holdId ? this._holdPending : undefined;
+    const before = was ? [...was.before, was.json] : [this.hass!.states[rc.holdId]?.state];
+    const mine = { holdId: rc.holdId, json, before, block: this._blockKey(zone), at: Date.now() };
     this._holdPending = mine;
     this.requestUpdate();
     void this._run(this.hass!.callService('input_text', 'set_value', { entity_id: rc.holdId, value: json })).then(() => {
@@ -544,8 +554,8 @@ export class MzcsCard extends LitElement {
     }
   }
 
-  private _pickRoom(rc: RoomControl, option: string): void {
-    void this.hass?.callService('input_select', 'select_option', { entity_id: rc.selectId, option });
+  private _pickRoom(rc: RoomControl, option: string): Promise<void> {
+    return this._run(this.hass!.callService('input_select', 'select_option', { entity_id: rc.selectId, option }));
   }
 
   /** A room can be picked while it reads plausibly and is still reporting. */
@@ -2181,6 +2191,7 @@ export class MzcsCard extends LitElement {
       rangesToDayBlocksWithGaps((this._schedWeek?.[d] ?? []) as TimeRange[]);
     const holiday = this._holidayEditable(zone);
     const source = this._holidaySource(zone);
+    const unsaved = [...this._nsDrafts.values()].filter((x) => x.schedId !== schedId && x.days.size && x.error).map((x) => String(hass.states[x.schedId]?.attributes.friendly_name ?? x.schedId));
     const target = (t: 'rows' | 'holiday', text: string) => html`<button
       class=${this._schedTarget === t ? 'on' : ''}
       @click=${() => {
@@ -2196,8 +2207,10 @@ export class MzcsCard extends LitElement {
       ${weekHasGaps(week) ? html`<p class="n-swarn">Off: no schedule in force (set in Home Assistant's own editor), so the card writes nothing then. Off periods stay off when you edit a day.</p>` : nothing}
       ${holiday ? html`<div class="n-starget">${target('rows', 'Schedule rows')}${target('holiday', 'Off-peak holiday rows')}</div>` : nothing}
       ${source && (holiday || this._offPeakState()?.active) ? html`<p class="n-swarn">${this._holidayExplain(zone, source)}</p>` : nothing}
-      ${this._schedError
-        ? html`<p class="n-swarn err">Not saved: ${this._schedError}
+      ${unsaved.length ? html`<p class="n-swarn err">Not saved yet: ${unsaved.join(', ')}. Open it to try again.</p>` : nothing}
+      ${this._schedError && !this._draftError() ? html`<p class="n-swarn err">${this._schedError}</p>` : nothing}
+      ${this._draftError()
+        ? html`<p class="n-swarn err">Not saved: ${this._draftError()}
             ${this._nsPending?.schedId === schedId && this._nsPending.days.size
               ? html`<button class="n-apply" @click=${() => this._nsFlush()}>Try again</button>`
               : nothing}</p>`
@@ -2299,9 +2312,10 @@ export class MzcsCard extends LitElement {
   private _nsEdit(day: DayKey, blocks: ScheduleBlock[], now = false): void {
     const schedId = this._schedLoadedFor;
     if (!schedId) return;
-    if (this._nsPending?.schedId !== schedId) this._nsPending = { schedId, days: new Map() };
-    this._nsPending.days.set(day, blocks);
-    this._schedError = undefined;
+    if (!this._nsPending) this._nsDrafts.set(schedId, { schedId, days: new Map(), failed: new Set() });
+    const draft = this._nsPending!;
+    draft.days.set(day, blocks);
+    draft.error = undefined;
     this.requestUpdate();
     clearTimeout(this._nsTimer);
     if (now) this._nsFlush();
@@ -2312,7 +2326,7 @@ export class MzcsCard extends LitElement {
   private _nsFlush(): void {
     clearTimeout(this._nsTimer);
     const pending = this._nsPending;
-    if (!pending || pending.days.size === 0 || this._schedLoadedFor !== pending.schedId) return;
+    if (!pending || pending.days.size === 0) return;
     const { schedId, days } = pending;
     const batch = [...days];
     const name = this._schedName;
@@ -2324,15 +2338,15 @@ export class MzcsCard extends LitElement {
         for (const [d, blocks] of live) if (days.get(d) === blocks) days.delete(d);
       };
       const failed = (e: unknown) => {
-        for (const [d] of live) this._nsFailed.add(d);
-        this._schedError = errorText(e);
+        for (const [d] of live) pending.failed.add(d);
+        pending.error = errorText(e);
       };
       try {
         const week = await this._commitSchedule(schedId, live.map(([d, blocks]) => [[d], blocks]), name);
         if (this._schedLoadedFor === schedId) this._schedWeek = week;
         done();
-        for (const [d] of live) this._nsFailed.delete(d);
-        if (this._nsFailed.size === 0) this._schedError = undefined;
+        for (const [d] of live) pending.failed.delete(d);
+        if (pending.failed.size === 0) pending.error = undefined;
         await this._syncHolidayFor(schedId);
       } catch (e) {
         // Unreadable: nothing was sent, so the edit stays on screen. Refused: show what is really stored.
@@ -2799,7 +2813,7 @@ export class MzcsCard extends LitElement {
         this._schedWeek = cfg.week as Week;
         this._schedName = cfg.name ?? '';
       }
-      if (this._nsFailed.size === 0) this._schedError = this._schedWeek ? undefined : 'Could not load schedule config.';
+      this._schedError = this._schedWeek ? undefined : 'Could not load schedule config.';
       // Item 63: the holiday twin, for the next-block line on a holiday. Only
       // when it exists (off-peak installs after Apply) and the drawer is on
       // the mode's rows - editing the holiday rows loads them as the week.
@@ -2823,7 +2837,8 @@ export class MzcsCard extends LitElement {
     // A refusal notice refers to edits that no longer exist (QA 2026-09-05).
     this._schedNotice = undefined;
     this._schedError = undefined;
-    this._nsFailed.clear();
+    // Nothing left to try again: a refused save is not mentioned on the next visit.
+    if (this._nsPending?.days.size === 0) this._nsDrafts.delete(this._nsPending.schedId);
   }
 
   /**
@@ -2898,9 +2913,15 @@ export class MzcsCard extends LitElement {
 
   @state() private _ns: NestSchedState = NEW_NEST_SCHED;
   /** Unsaved bubble edits, pinned to the schedule they were made on. */
-  private _nsPending?: { schedId: string; days: Map<DayKey, ScheduleBlock[]> };
-  /** days whose last save failed; the error line stays until each is saved */
-  private _nsFailed = new Set<DayKey>();
+  private _nsDrafts = new Map<string, NsDraft>();
+  /** the draft of the schedule on screen; the others wait until their own page is opened */
+  private get _nsPending(): NsDraft | undefined {
+    return this._nsDrafts.get(this._schedLoadedFor ?? '');
+  }
+  /** Why the schedule on screen is not saved. */
+  private _draftError(): string | undefined {
+    return this._nsPending?.error;
+  }
   private _nsTimer?: ReturnType<typeof setTimeout>;
   /** The last +/- tap on a directly written thermostat, until the thermostat reports it. */
   private _setPending: PendingSet | null = null;
@@ -3075,7 +3096,7 @@ export class MzcsCard extends LitElement {
         return;
       }
       await updateScheduleWeek(this.hass, schedId, week, String(item.name ?? schedId.split('.')[1]!));
-      this._dpStored = await this._fetchDaypartItem(slug).then(storedDays, () => undefined);
+      this._dpStored = await this._fetchDaypartItem(slug).then(storedDays, () => storedDays(week));
       if (this._dpRows === saved) {
         this._dpNonUniform = false;
         this._dpDirty = false;

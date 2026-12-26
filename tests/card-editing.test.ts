@@ -47,6 +47,15 @@ describe('schedule temperatures', () => {
     expect(tempLimits({ min_temp: 50, max_temp: 90, temperature: null, current_temperature: 95, target_temp_low: 66 }, 'F')).toMatchObject({ lo: 50, hi: 90 });
     expect(tempLimits({ min_temp: 7, max_temp: 30, temperature: 21 }, 'C')).toMatchObject({ lo: 7, hi: 30 });
     expect(tempLimits({ min_temp: 7, max_temp: 35 }, 'F')).toMatchObject({ lo: 45, hi: 95 });
+    expect(tempLimits({ min_temp: 50, max_temp: 90, temperature: 21 }, 'C')).toMatchObject({ lo: 5, hi: 35 });
+  });
+
+  it('keeps the limits of a thermostat that is off in a room outside them', () => {
+    expect(tempLimits({ min_temp: 50, max_temp: 90, temperature: null, current_temperature: 91 }, 'F')).toMatchObject({ lo: 50, hi: 90 });
+    expect(tempLimits({ min_temp: 61, max_temp: 86, current_temperature: 58 }, 'F')).toMatchObject({ lo: 61, hi: 86 });
+    expect(tempLimits({ min_temp: 10, max_temp: 32, current_temperature: 9.5 }, 'C')).toMatchObject({ lo: 10, hi: 32 });
+    // A metric install whose card config never set `units`.
+    expect(tempLimits({ min_temp: 7, max_temp: 35, temperature: 21 }, 'F')).toMatchObject({ lo: 7, hi: 35 });
   });
 
   it('reads a row without a mode by the temperatures it has', () => {
@@ -92,15 +101,54 @@ describe('saving a schedule day', () => {
     el._nsEdit('monday', block(70), true);
     await el._nsChain;
     expect(updates).toEqual([]);
-    expect(el._schedError).toContain('could not be read');
+    expect(el._draftError()).toContain('could not be read');
     expect(el._nsPending.days.get('monday')).toEqual(block(70));
     up = true;
     el._nsFlush();
     await el._nsChain;
     expect(updates[0].monday[0].data.heat_temp).toBe(70);
     expect(updates[0].tuesday[0].data.heat_temp).toBe(74);
-    expect(el._schedError).toBeUndefined();
+    expect(el._draftError()).toBeUndefined();
     expect(el._nsPending.days.size).toBe(0);
+  });
+
+  it('an edit that could not be saved survives editing another schedule, with its error, and is written only from its own page', async () => {
+    let down = true;
+    const updates: any[] = [];
+    const stored: any = { [HEAT]: weekOf(68), [COOL]: weekOf(78, 'cool') };
+    const { el } = card({}, async (m) => {
+      if (m.type === 'schedule/list') {
+        if (down) throw new Error('timeout');
+        return Object.entries(stored).map(([id, w]: any) => ({ id: id.split('.')[1], name: 'n', ...w }));
+      }
+      updates.push(m);
+      Object.assign(stored[`schedule.${m.schedule_id}`], { monday: m.monday, tuesday: m.tuesday });
+    });
+    const show = async (mode: string) => {
+      el._modeTab = new Map([['upstairs', mode]]);
+      el._renderNestWeek(el._zone());
+      await tick(5);
+    };
+    el._modeTab = new Map([['upstairs', 'heat']]);
+    open(el, HEAT, weekOf(68));
+    el._nsEdit('monday', block(71), true);
+    await el._nsChain;
+    await show('cool');
+    el._schedWeek = weekOf(78, 'cool');
+    down = false;
+    el._nsEdit('tuesday', block(80, 'cool'), true);
+    await el._nsChain;
+    expect(updates.map((u) => u.schedule_id)).toEqual([COOL.split('.')[1]]);
+    expect(el._draftError()).toBeUndefined();
+    down = true;
+    await show('heat');
+    expect(el._nsPending.days.get('monday')).toEqual(block(71));
+    expect(el._draftError()).toContain('could not be read');
+    down = false;
+    el._nsFlush();
+    await el._nsChain;
+    expect(updates[1]).toMatchObject({ schedule_id: HEAT.split('.')[1], monday: row(71) });
+    expect(el._draftError()).toBeUndefined();
   });
 
   it('coming back to a mode waits for its running save before reading the week', async () => {
@@ -135,16 +183,16 @@ describe('saving a schedule day', () => {
     open(el, HEAT, weekOf(68));
     el._nsEdit('monday', block(69), true);
     await el._nsChain;
-    expect(el._schedError).toBe('boom');
+    expect(el._draftError()).toBe('boom');
     fail = false;
     el._nsPending.days.set('tuesday', block(71));
     el._nsFlush();
     await el._nsChain;
-    expect(el._schedError).toBe('boom');
+    expect(el._draftError()).toBe('boom');
     el._nsPending.days.set('monday', block(70));
     el._nsFlush();
     await el._nsChain;
-    expect(el._schedError).toBeUndefined();
+    expect(el._draftError()).toBeUndefined();
   });
 
   it('a failed re-read keeps the week on screen, so a waiting edit still saves', async () => {
@@ -229,6 +277,29 @@ describe('+/- on the dial', () => {
     expect(holds(calls)[1]).toEqual([69, 77]);
   });
 
+  it('room control: once a tap was reported, a later hold from someone else counts', () => {
+    const { el, calls, set } = card(room('heat', 'heat|68|Thermostat'));
+    const id = zoneEntityId('room_hold', 'climate', 'upstairs');
+    const until = Math.floor(Date.now() / 1000) + 3600;
+    el._nudge(1);
+    el._nudge(1);
+    set(id, { state: calls[0][1].value, attributes: {} }); // the first tap's report: the second still counts
+    expect(el._summary(el._zone()).setpoint).toBe(70);
+    set(id, { state: calls[1][1].value, attributes: {} });
+    expect(el._summary(el._zone()).setpoint).toBe(70);
+    set(id, { state: JSON.stringify({ h: 74, c: null, until }), attributes: {} });
+    expect(el._summary(el._zone()).setpoint).toBe(74);
+    el._nudge(1);
+    expect(JSON.parse(calls[2][1].value).h).toBe(75);
+  });
+
+  it('room control: another hold that lands before the tap was seen counts too', () => {
+    const { el, set } = card(room('heat', 'heat|68|Thermostat'));
+    el._nudge(1);
+    set(zoneEntityId('room_hold', 'climate', 'upstairs'), { state: JSON.stringify({ h: 74, c: null, until: Math.floor(Date.now() / 1000) + 3600 }), attributes: {} });
+    expect(el._summary(el._zone()).setpoint).toBe(74);
+  });
+
   it('room control: a tap not answered is forgotten when the block changes', () => {
     const { el, set } = card(room('heat', 'heat|68|Thermostat'));
     el._nudge(1);
@@ -279,6 +350,36 @@ describe('sensor schedule', () => {
     release();
     await p;
     expect(written).toEqual([id('climate')]);
+  });
+
+  it('still notices a change made elsewhere when the read after its last save failed', async () => {
+    const stored: any = item('climate', day('07:00:00', 'sensor.a'));
+    const written: any[] = [];
+    let deaf = false;
+    const { el } = card({}, async (m) => {
+      if (m.type === 'schedule/list') {
+        if (deaf) throw new Error('timeout');
+        return [structuredClone(stored)];
+      }
+      written.push(m);
+      for (const d of DAYS) stored[d] = m[d];
+      deaf = true;
+    });
+    await el._loadDayparts('upstairs');
+    el._dpEdit([{ from: '08:00', to: '', sensor: 'sensor.a' }]);
+    await el._saveDayparts('upstairs');
+    deaf = false;
+    stored.tuesday = day('09:00:00', 'sensor.other');
+    el._dpEdit([{ from: '08:00', to: '', sensor: 'sensor.b' }]);
+    await el._saveDayparts('upstairs');
+    expect(written).toHaveLength(1);
+    expect(el._dpError).toContain('changed elsewhere');
+    // Nothing changed elsewhere: the next save goes straight through.
+    await el._saveDayparts('upstairs');
+    deaf = false;
+    el._dpEdit([{ from: '08:00', to: '', sensor: 'sensor.a' }]);
+    await el._saveDayparts('upstairs');
+    expect(written).toHaveLength(3);
   });
 
   it('asks again when the schedule was changed elsewhere since it was opened', async () => {
@@ -343,6 +444,8 @@ describe('a command that fails', () => {
     el._nestCtx().set({ sheet: 'mode' });
     expect(el._nestCtx().error).toBeUndefined();
     el.hass.callService = async () => { throw new Error('refused'); };
+    await el._pickRoom({ selectId: 'input_select.x' }, 'Bed');
+    expect(el._nestCtx().error).toContain('refused');
     await el._applyNow(el._zone());
     expect(el._schedNotice).toContain('refused');
   });

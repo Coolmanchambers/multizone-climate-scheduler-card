@@ -29,10 +29,11 @@ export function tempLimits(attrs: Record<string, unknown> | undefined, units: 'F
   const c = units === 'C';
   const lo = num(attrs?.min_temp, NaN);
   const hi = num(attrs?.max_temp, NaN);
-  // Some mini-splits report their limits in the other unit (see clampSetpoint):
-  // believed only when a temperature the thermostat reports lies between them (or, with none reported, by size).
-  const seen = [attrs?.temperature, attrs?.target_temp_low, attrs?.target_temp_high, attrs?.current_temperature].filter((v): v is number => typeof v === 'number');
-  const ok = lo < hi && (seen.length ? seen.some((v) => v >= lo && v <= hi) : c === hi <= 45);
+  // Some mini-splits report their limits in the other unit (see clampSetpoint). The size
+  // tells: no thermostat goes above 45 C, or stops at 45 F. So does a reported
+  // temperature between them (a metric install whose config never set `units`).
+  const seen = [attrs?.temperature, attrs?.target_temp_low, attrs?.target_temp_high, attrs?.current_temperature];
+  const ok = lo < hi && (c === hi <= 45 || seen.some((v) => typeof v === 'number' && v >= lo && v <= hi));
   return { lo: ok ? lo : c ? 5 : 45, hi: ok ? hi : c ? 35 : 95, gap: roomLimits(units).gap };
 }
 
