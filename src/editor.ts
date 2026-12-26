@@ -594,7 +594,7 @@ export class MzcsCardEditor extends LitElement {
           them first.
         </p>
 
-        <h4>Off-peak comfort</h4>
+        <h4>Off-peak holidays</h4>
         <label class="fieldrow">
           Off-peak day entity
         </label>
@@ -666,7 +666,8 @@ export class MzcsCardEditor extends LitElement {
           />
         </label>
         <p class="muted">
-          A reading older than this is greyed out and marked stale instead of trusted.
+          A room sensor silent for longer than this is greyed out on the dial. A sensor with a last-seen
+          entity, or one that room control uses, is greyed after an hour at most.
         </p>
 
         <h4>Advanced</h4>
@@ -689,7 +690,7 @@ export class MzcsCardEditor extends LitElement {
         </label>
         <p class="muted">
           Decides the ranges, seeds and units of the degree-valued helpers (deviation
-          thresholds, steering band and target), the
+          thresholds, the largest room-control correction), the
           outdoor and room-temperature sensors' unit and the learning fallback. Default °F.
           Changing it on a provisioned install plans Updates on those helpers, and Home
           Assistant clamps their current values into the new range - re-check them on the

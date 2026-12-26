@@ -171,14 +171,14 @@ happens to the thermostats meanwhile, and how to go back.
 
 ## Requirements
 
-- Home Assistant **2024.8 or newer** (enforced by HACS; developed and tested against 2026.x;
-  requires native `schedule` helpers with custom block data).
+- Home Assistant **2024.10 or newer** (enforced by HACS; developed and tested against 2026.x). The generated
+  automations use syntax older versions refuse.
 - One to four `climate` entities.
 - **Optional:** a `weather` entity — enables outdoor-temperature tracking, runtime learning,
   and the anomaly alert. Everything else works without one, and the preview settles to
   all-Unchanged either way (the two outdoor sensors are simply not created until a weather
   entity exists).
-- **Optional:** temperature sensors per room, shown under the dial with their report ages (and, with room control, the
+- **Optional:** temperature sensors per room, shown under the dial, greyed out when they stop reporting (and, with room control, the
   room the card steers by).
 
 ---
@@ -339,7 +339,7 @@ These are the things most likely to surprise you. Please read them before enabli
 The card cannot see inside your thermostat's app, but it can see most of Home Assistant.
 **Running a dry-run preview also scans your automations and scripts (up to 500) for anything else
 that writes to a scheduled zone** - service calls, UI-built climate device actions, and blueprint
-automations whose inputs name a zone - matching by entity, area, device and label. It is advisory
+automations whose inputs name a zone - matching by entity, area, device and the thermostat's own labels. It is advisory
 and never blocks Apply. What it cannot see is stated in the panel: automations and scripts defined
 in YAML are not readable through Home Assistant's config API, blueprint automations are checked by
 their configured inputs only, scenes are not scanned, and anything outside Home Assistant
@@ -389,7 +389,7 @@ device itself. The editor shows this warning when you untick it.
 
 On days that cost less to run - typically weekends, plus utility holidays - the house is
 usually occupied like a weekend, and a holiday Monday should not run your Monday rows. Point
-`features.off_peak_entity` (editor: **Off-peak day entity**) at a switch or binary sensor that
+`features.off_peak_entity` (editor: **Off-peak day entity**) at a calendar, switch or binary sensor that
 is **ON when today is off-peak**. While it is on, each zone runs the rows its own **On
 off-peak holidays, follow** setting names (see [Which rows a holiday follows](#which-rows-a-holiday-follows)),
 exactly as written. Each zone shows an **Off-peak · <its setting>** chip under its dial and on its
@@ -729,11 +729,11 @@ display:                              # optional, presentation only
 | `features.eco_preset` | string \| `false` | `eco` | Standby preset the engine stands down for; `false` disables the gate. |
 | `units` | `F` \| `C` | `F` | Temperature units for the provisioned helpers and templates (deviation thresholds, largest room-control correction, outdoor and room-temp sensors, the runtime model's temperature scale). The default is °F, as every install before this option was; set `C` on a Celsius install (the settings panel hints when your Home Assistant is metric). Changing it on a provisioned install plans Updates on those helpers, and Home Assistant clamps their current values into the new ranges - re-check Limits afterwards. |
 | `zones[].guard_entity` | string | — | Optional `input_boolean` or `binary_sensor`. While it is **on** the engine stands down for this zone and leaves the thermostat as it is; it resumes at its next trigger once the guard is off. For external writers that are not a thermostat preset - a demand-response bump, a presence flag. |
-| `features.off_peak_entity` | string | — | A `binary_sensor` or `input_boolean` that is **ON when today is off-peak**. While on, each zone runs the rows its holiday setting names, as written. Omit to keep the feature off. See [Off-peak holidays](#off-peak-holidays). (`features.off_peak_offset`, the 0.7.5-0.7.11 comfort-offset seed, is ignored since 0.7.12 and can be deleted from the config.) |
+| `features.off_peak_entity` | string | — | A calendar, `switch`, `binary_sensor` or `input_boolean` that is **ON when today is off-peak**. While on, each zone runs the rows its holiday setting names, as written. Omit to keep the feature off. See [Off-peak holidays](#off-peak-holidays). (`features.off_peak_offset`, the 0.7.5-0.7.11 comfort-offset seed, is ignored since 0.7.12 and can be deleted from the config.) |
 | `features.steering` | bool | `false` | Room control: tap a room and the scheduled targets apply to it, plus an optional room-by-time-of-day schedule. Adds per-zone helpers and one automation per zone with room sensors on the next Apply. See [Room control](#room-control). |
 | `layout` | any | — | Retired in 0.8.0: the round dial is the only layout. A saved value is kept and ignored. |
 | `display.last_seen`, `display.ageing_minutes` | — | — | Retired in 0.8.0 with the old layout; a saved value is kept and ignored. The dial shows report ages on its own. |
-| `display.stale_hours` | number | `3` | Hours without a report before a reading is greyed out and marked stale. |
+| `display.stale_hours` | number | `3` | Hours without a report before a room sensor is greyed out on the dial. A sensor with a `last_seen` entity, or one room control uses, is greyed after an hour at most. |
 
 ---
 
@@ -780,8 +780,9 @@ reopen.
 **My schedule isn't being applied.** Check, in this order: (1) the zone's scheduling switch is
 **On**; (2) the thermostat isn't in its standby preset; (3) the thermostat is in Heat, Cool or
 Heat Cool, and the zone has a schedule for that mode (the Schedule page tab with the dot);
-(4) `automation.<prefix>_schedule_engine` is enabled. The engine watchdog will notify you if that
-automation goes missing or off for five minutes.
+(4) `automation.<prefix>_schedule_engine` is enabled. The engine watchdog notifies you when that
+automation is switched off or unavailable for five minutes. It cannot see one that was deleted: run
+the dry-run preview to find that.
 
 **Setpoints change at times I didn't schedule.** Almost always the vendor app's own schedule is
 still active — see [the warning above](#turn-off-your-thermostats-own-schedule-first).

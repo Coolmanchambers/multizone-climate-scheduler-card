@@ -425,6 +425,14 @@ export class MzcsCard extends LitElement {
     return at?.entity?.startsWith('climate.') ? at : zones.find((z) => z.entity?.startsWith('climate.'));
   }
 
+  private _isNest(zone: ZoneConfig): boolean {
+    return this.hass?.entities?.[zone.entity]?.platform === 'nest';
+  }
+
+  private _hasNest(): boolean {
+    return !!this._config?.zones.some((z) => this._isNest(z));
+  }
+
   private _roomControl(zone: ZoneConfig): RoomControl | null {
     if (!this.hass) return null;
     const p = this._holdPending;
@@ -984,7 +992,7 @@ export class MzcsCard extends LitElement {
         ${tab === 'zones'
           ? html`
               ${this._renderZonesTab()}
-              <p class="setline">Airwave: managed on the thermostat</p>
+              ${this._hasNest() ? html`<p class="setline">Airwave: managed on the thermostat</p>` : nothing}
               ${row('appearance', 'Appearance', 'Theme presets and colours')}
               ${row('advanced', 'Advanced', 'Limits, set up and health, configuration, remove')}
             `
@@ -2012,7 +2020,11 @@ export class MzcsCard extends LitElement {
       offPeak: (z) => this._renderOffPeakChip(z),
       roomNotes: rc
         ? roomNotes(rc)
-        : [cfg.features?.steering === true ? 'Room control is not set up yet. Open the gear, then Set up: preview and apply.' : 'Choose in Google Home'],
+        : cfg.features?.steering === true
+          ? ['Room control is not set up yet. Open the gear, then Set up: preview and apply.']
+          : this._isNest(zone)
+            ? ['Choose in Google Home']
+            : [],
       ecoOn: (z) => preset !== null && ecoActive(hass, z.entity, preset),
       rooms: (z) => {
         const sensors = normalizeRoomSensors(z.room_sensors);

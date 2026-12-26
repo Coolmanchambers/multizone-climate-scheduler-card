@@ -122,7 +122,7 @@ export function configSummary(raw: MzcsCardConfig): SummaryGroup[] {
       value: offPeak ? offPeak.entity : 'Off',
       ...(offPeak ? { detail: 'which rows each zone follows is in the gear settings' } : {}),
     },
-    { label: 'Comfort steering', value: onOff(f.steering === true) },
+    { label: 'Room control', value: onOff(f.steering === true) },
     {
       label: 'Room-trend window (power zones)',
       value:

@@ -211,23 +211,23 @@ heat_cool in `zones[].modes` (absent = all three), schedule storage per §4.
   DESIRED so an existing pair is never planned for delete
 
 **Automations (label `mzcs`):**
-- "Climate: schedule engine" (block transitions → climate.set_temperature / set_hvac_mode incl.
-  heat_cool dual range and off; per-zone enable + applied-block-marker + standby-preset gates;
-  15-min safety tick; season name→key map). The standby gate is configurable via
+- "Climate: schedule engine" (block transitions → climate.set_temperature, single or heat_cool dual
+  range; never the mode since v2.0; per-zone enable + applied-block-marker + standby-preset gates;
+  15-min safety tick). The standby gate is configurable via
   `features.eco_preset` (default `'eco'` = original behavior and byte-identical to the 0.7.0
   generator; a string names a different preset; `false` removes the gate). With
   `features.off_peak_entity` configured (0.7.5, item 7) the engine resolves which schedule a
   zone follows today (§7d) and applies that block AS WRITTEN. (0.7.5 - 0.7.11 it also shifted
   the applied setpoints toward comfort by an offset helper on a shared adjustment step, with
   an `|op<adj>` marker suffix; both retired in 0.7.12, maintainer decision 2026-09-07.)
-  **Marker (0.7.7):** `<season>|<block>|<mode>|<cool>|<heat>` - the block's CONTENT, not its
+  **Marker (0.7.7; first field is the live mode since v2.0):** `<season>|<block>|<mode>|<cool>|<heat>` - the block's CONTENT, not its
   name alone, so a season switch or a same-named block with different setpoints applies at the
   next trigger while a manual thermostat change still holds until the next block. The gate
   also refuses an `unavailable`/`unknown` thermostat (a skipped service call is not "applied"),
   and (until room control) with steering on it kept a zone whose thermostat was not yet cooling. Both changed the
   engine signature deliberately in 0.7.7: every install plans one engine Update (and one
   runtime-learning Update, see below).
-  **Single-target writes (release after 0.7.9, item 62):** the mode is set first, only when the
+  **Single-target writes (release after 0.7.9, item 62; the mode call left in v2.0):** the mode was set first, only when the
   thermostat is not already in it (then the engine waits up to 15 s for it to report the mode),
   and the temperature goes in its own call - a combined call made a SmartThings/Samsung
   mini-split restore its remembered setpoint. **Skip-gate term list, in order:** enabled, block
@@ -387,6 +387,8 @@ failure.
 
 ## 7d. Off-peak holiday source - **SHIPPED in the release after 0.7.9 (item 63)**
 
+(Since v2.0 read "mode" for "season" in this section: each mode schedule has its own twin.)
+
 Per zone, never global; per zone only, not per season (maintainer decision 2026-09-07). On an
 off-peak day (the `features.off_peak_entity` entity is `on` and today is not paused) a zone
 whose `holiday_source` select is not `Weekday rows` follows its
@@ -426,8 +428,7 @@ offset once (the retirement taking effect). A hand change made during the curren
 released by that one re-apply, like any block transition.
 
 Pausing off-peak for the day means "treat today as a normal day": every zone goes back to its
-normal rows until midnight; the chip confirms before pausing. The season-change reminder
-in the gear settings is per browser (localStorage), by decision. Switching a zone away from
+normal rows until midnight; the chip confirms before pausing. Switching a zone away from
 `Custom` rewrites its holiday rows from the season rows (the card confirms first). Removing
 `features.off_peak_entity` un-desires the holiday schedules like every other off-peak object:
 the next Apply deletes them, Custom rows included, snapshot-logged first (§8).

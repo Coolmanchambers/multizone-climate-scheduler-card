@@ -16,6 +16,10 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      # The version in the bundle comes from the source: a tag on an unbumped commit would publish the wrong one.
+      # A unit test keeps package.json and the card's own version equal.
+      - name: Check the tag is this version
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
       - run: npm ci
       - run: npm run typecheck
       - run: npm test

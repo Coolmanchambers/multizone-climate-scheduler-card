@@ -32,7 +32,12 @@ Two things behave differently straight away: an `off` block no longer turns a th
 - The season selector and its settings, the next-block sensor, comfort steering's timer and target, and the tabbed layout.
 
 ### Fixed
-- +/- taps were lost on cloud thermostats that report back slowly.
+- +/- taps were lost on cloud thermostats that report back slowly. Under room control quick taps now add up too.
+- **Apply:** an automation that lost its `mzcs` label is updated together with everything else. Switching room control off is refused, with nothing changed, while the schedule engine is edited by hand, and otherwise applies the schedule's own temperature again. A removed or renamed zone with room control leaves nothing behind. Zone names with accented letters work. A thermostat used by two zones gets a warning.
+- **Upgrade:** the rows of a season you removed from the config, or gave another key, still fill the new schedules.
+- **Schedule page:** a save never puts other days back to old values; if the stored schedule cannot be read, your edit stays on screen with Try again. Add works on an empty day. Temperatures are no longer cut to limits a thermostat reports in the wrong unit. The page opens on the thermostat's mode each time.
+- A room sensor that stopped reporting is greyed out with its age. Today's bar in the history keeps up. A command Home Assistant refuses now says so.
+- Nest-only hints show only for Nest thermostats. Home Assistant 2024.10 is the oldest version that works.
 - Undoing a failed Apply no longer replaces a schedule engine you edited by hand. The log says which zones to check.
 - When deleting old objects fails, Apply no longer says the new ones were rolled back. They are kept.
 - Since beta.8: the 30-day history chart drew no bars; the Apply log could push the setup page wider than a phone screen; several buttons were too small to tap comfortably.

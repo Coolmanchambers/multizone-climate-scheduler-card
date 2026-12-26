@@ -16,6 +16,8 @@ export interface HassEntity {
 
 export interface HassLike {
   states: Record<string, HassEntity | undefined>;
+  /** The frontend's entity registry view: which integration an entity comes from. */
+  entities?: Record<string, { platform?: string } | undefined>;
   /** Core version, for the diagnostics blob. Absent in older fixtures. */
   config?: { version?: string; time_zone?: string; unit_system?: { temperature?: string } };
   callService(
