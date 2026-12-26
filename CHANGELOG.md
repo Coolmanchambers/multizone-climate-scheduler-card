@@ -26,16 +26,16 @@ Two things behave differently straight away: an `off` block no longer turns a th
 - **Settings are one short list**: card control per zone, the holiday choice, Appearance and Advanced, with **Set up: preview and apply** at the top.
 - **First setup is easier**: new cards take Home Assistant's temperature unit, picking a thermostat names the zone, and turning card control on reminds you to switch off the thermostat's own schedule.
 - The off-peak entity can be a calendar, a switch or a binary sensor.
-- If a create or update fails during Apply, the changes are rolled back. If a delete fails, Apply stops and keeps everything it created.
+- If a create or update fails during Apply, the changes are rolled back, except names it already changed, and except when the same Apply switched room control off: then the new automations stay, and the log says so. If a delete fails, Apply stops and keeps everything it created.
 
 ### Removed
 - The season selector and its settings, the next-block sensor, comfort steering's timer and target, and the tabbed layout.
 
 ### Fixed
 - +/- taps were lost on cloud thermostats that report back slowly. Under room control quick taps now add up too.
-- **Apply:** an automation that lost its `mzcs` label is updated together with everything else. Switching room control off is refused, with nothing changed, while the schedule engine is edited by hand, and otherwise applies the schedule's own temperature again. A removed or renamed zone with room control leaves nothing behind. Zone names with accented letters work. A thermostat used by two zones gets a warning.
+- **Apply:** an automation that lost its `mzcs` label is updated together with everything else. Switching room control off is refused, with nothing changed, while the schedule engine is edited by hand, and otherwise brings the schedule's own temperature back within 15 minutes. A removed or renamed zone with room control is switched off first and leaves nothing behind; if Apply is interrupted, the next one finishes the job. Zone names with accented letters work. A thermostat used by two zones gets a warning.
 - **Upgrade:** the rows of a season you removed from the config, or gave another key, still fill the new schedules.
-- **Schedule page:** a save never puts other days back to old values; if the stored schedule cannot be read, your edit stays on screen with Try again. Add works on an empty day. Temperatures are no longer cut to limits a thermostat reports in the wrong unit. The page opens on the thermostat's mode each time.
+- **Schedule page:** a save never puts other days back to old values; if the stored schedule cannot be read, your edit stays with that schedule, with Try again. Add works on an empty day. Temperatures are no longer cut to limits a thermostat reports in the wrong unit. The page opens on the thermostat's mode each time.
 - **After an Off period the next block always applies**, also when it has the same temperatures as the one before. A hand change made before the Off period no longer comes back after it.
 - **Room control:** a thermostat that rounds the temperature, or reports Heat and Cool one after the other, is no longer taken for a hand change. A hand change made while the room sensor is out is kept. Midnight inside an overnight stretch no longer undoes the room you picked.
 - A room sensor that stopped reporting is greyed out with its age. Today's bar in the history keeps up. A command Home Assistant refuses now says so.
