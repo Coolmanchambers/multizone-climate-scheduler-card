@@ -189,11 +189,14 @@ async function entityStillExists(hass: HassLike, entityId: string): Promise<bool
   }
 }
 
-/** Live state of a switch; one that does not exist is not on. Throws when it cannot be read. */
+/**
+ * Whether a zone switch reads exactly `on`, live: the room automation writes only then,
+ * so missing, unavailable and unknown are not on. Throws when it cannot be read.
+ */
 async function switchedOn(hass: HassLike, entityId: string): Promise<boolean> {
   try {
     const s = (await hass.callApi!('GET', `states/${entityId}`)) as { state?: unknown } | null;
-    return s?.state !== 'off';
+    return s?.state === 'on';
   } catch (e) {
     if (isEntityMissing(e)) return false;
     throw e;
@@ -1579,7 +1582,8 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
     }
     ctx.log(
       `ERROR during ${phase}: ${e instanceof Error ? e.message : String(e)} - rolling back this run: updated automations ` +
-        `go back to their previous config and this run's creates are removed. Helper and sensor renames are NOT reverted.`,
+        `go back to their previous config and this run's creates are removed. Helper and sensor renames are NOT reverted.` +
+        (leaving.length ? ` ${leaving.join(', ')} was switched off for its removal and stays off.` : ''),
     );
     // The creates are removed only when every writer that may read them is
     // back to its previous body; otherwise they stay (nothing was deleted, so

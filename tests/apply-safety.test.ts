@@ -191,6 +191,24 @@ describe('a room-controlled zone leaves the config', () => {
     expect(ha.dump().states).toEqual(before.states);
   });
 
+  for (const state of ['unavailable', 'unknown'])
+    it(`can be removed while its switch is ${state}: the room automation writes only while it reads on`, async () => {
+      const ha = await on();
+      ha.set('input_boolean.climate_upstairs_enabled', state);
+      // Home Assistant ignores a service call for an unavailable entity.
+      const r = await apply(ha, rooms(true, { zones: [rooms(true).zones[1]] }), (h) => ({ ...h, callService: (d, s, x) => (d === 'input_boolean' ? Promise.resolve() : h.callService(d, s, x)) }));
+      expect(r.result.ok, r.log.join('\n')).toBe(true);
+      expect(left(ha, 'climate_upstairs')).toEqual([]);
+    });
+
+  it('a failed Apply says that the switch of a removed zone stays off', async () => {
+    const ha = await on();
+    const zones = [rooms(true).zones[1], { entity: 'climate.d', name: 'Den' }];
+    const r = await apply(ha, rooms(true, { zones }), (h) => ({ ...h, callWS: (m) => (m.type === 'timer/create' ? Promise.reject(new Error('boom')) : h.callWS!(m)) }));
+    expect(r.result.ok).toBe(false);
+    expect(r.log.join('\n')).toMatch(/rolling back this run.*upstairs was switched off for its removal and stays off/);
+  });
+
   it('an automation without the label makes no zone claimable', async () => {
     const ha = await installed(rooms(false));
     ha.set('automation.mine', 'on', { id: 'climate_mzcs_room_attic' });

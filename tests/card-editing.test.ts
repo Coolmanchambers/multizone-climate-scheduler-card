@@ -104,7 +104,7 @@ describe('saving a schedule day', () => {
     expect(el._draftError()).toContain('could not be read');
     expect(el._nsPending.days.get('monday')).toEqual(block(70));
     up = true;
-    el._nsFlush();
+    el._nsRetry();
     await el._nsChain;
     expect(updates[0].monday[0].data.heat_temp).toBe(70);
     expect(updates[0].tuesday[0].data.heat_temp).toBe(74);
@@ -145,10 +145,118 @@ describe('saving a schedule day', () => {
     expect(el._nsPending.days.get('monday')).toEqual(block(71));
     expect(el._draftError()).toContain('could not be read');
     down = false;
-    el._nsFlush();
+    el._nsRetry();
     await el._nsChain;
     expect(updates[1]).toMatchObject({ schedule_id: HEAT.split('.')[1], monday: row(71) });
     expect(el._draftError()).toBeUndefined();
+  });
+
+  describe('a draft that could not be saved', () => {
+    /** Monday 68, edited to 71 while Home Assistant does not answer; another device then sets 65. */
+    const waiting = async (elsewhere: number | null = 65) => {
+      const net = { down: true };
+      const stored: any = { id: HEAT.split('.')[1], name: 'n', ...weekOf(68) };
+      const sent: any[] = [];
+      const { el, set } = card({}, async (m) => {
+        if (m.type === 'schedule/list') {
+          if (net.down) throw new Error('timeout');
+          return [structuredClone(stored)];
+        }
+        sent.push(m);
+        for (const d of DAYS) stored[d] = m[d];
+      });
+      open(el, HEAT, weekOf(68));
+      el._nsEdit('monday', block(71), true);
+      await el._nsChain;
+      if (elsewhere !== null) stored.monday = row(elsewhere);
+      net.down = false;
+      return { el, set, stored, sent, net };
+    };
+    const temp = (day: any) => day[0].data.heat_temp;
+
+    it('is never sent by leaving the page, another tab, another day, the timer or a disconnect', async () => {
+      const { el, stored, sent } = await waiting();
+      el._nestCtx().set({ page: 'schedule' });
+      el._renderNestWeek(el._zone());
+      el._nestCtx().set({ page: '' });
+      el._nsClose();
+      el._nestCtx().selectZone(0);
+      el.disconnectedCallback();
+      await el._nsChain;
+      expect(sent).toEqual([]);
+      el._nsEdit('tuesday', block(70));
+      await tick(750);
+      await el._nsChain;
+      expect(sent).toHaveLength(1);
+      expect([temp(stored.monday), temp(stored.tuesday)]).toEqual([65, 70]);
+      expect(el._nsPending.days.has('monday')).toBe(true);
+      expect(el._draftError()).toContain('could not be read');
+    });
+
+    it('Try again tells about a change made elsewhere; a second time sends it', async () => {
+      const { el, stored, sent } = await waiting();
+      el._nsRetry();
+      await el._nsChain;
+      expect(sent).toEqual([]);
+      expect(el._draftError()).toMatch(/Monday was changed elsewhere/);
+      el._nsRetry();
+      await el._nsChain;
+      expect(temp(stored.monday)).toBe(71);
+      expect(el._draftError()).toBeUndefined();
+      expect(el._nsPending.days.size).toBe(0);
+    });
+
+    it('a new edit of that day is told about it too', async () => {
+      const { el, stored, sent } = await waiting();
+      el._nsEdit('monday', block(72), true);
+      await el._nsChain;
+      expect(sent).toEqual([]);
+      expect(el._draftError()).toMatch(/Monday was changed elsewhere/);
+      expect(temp(stored.monday)).toBe(65);
+    });
+
+    it('Try again just saves when nothing changed elsewhere', async () => {
+      const { el, stored } = await waiting(null);
+      el._nsRetry();
+      await el._nsChain;
+      expect(temp(stored.monday)).toBe(71);
+      expect(el._draftError()).toBeUndefined();
+    });
+
+    it('can be dropped: the stored day shows again', async () => {
+      const { el, sent } = await waiting();
+      el._nsDrop(el._zone());
+      await tick(5);
+      expect(sent).toEqual([]);
+      expect(temp(el._schedWeek.monday)).toBe(65);
+      expect(el._draftError()).toBeUndefined();
+      expect(el._nsPending).toBeUndefined();
+    });
+
+    it('stays within reach when the week cannot be loaded either: Try again loads it', async () => {
+      const { el, net } = await waiting(null);
+      net.down = true;
+      Object.assign(el, { _schedLoadedFor: COOL });
+      el._modeTab = new Map([['upstairs', 'heat']]);
+      el._renderNestWeek(el._zone());
+      await tick(5);
+      expect(el._schedWeek).toBeUndefined();
+      const html = JSON.stringify(el._renderNestWeek(el._zone()));
+      expect(html).toContain('Try again');
+      net.down = false;
+      el._reloadWeek(el._zone());
+      await tick(5);
+      expect(temp(el._schedWeek.monday)).toBe(68);
+      expect(el._nsPending.days.get('monday')).toEqual(block(71));
+    });
+
+    it('an edit whose save has not failed is still sent by leaving the page', async () => {
+      const { el, stored } = await waiting(null);
+      el._nsEdit('monday', block(73));
+      el._nestCtx().set({ page: '' });
+      await el._nsChain;
+      expect(temp(stored.monday)).toBe(73);
+    });
   });
 
   it('coming back to a mode waits for its running save before reading the week', async () => {
@@ -189,8 +297,7 @@ describe('saving a schedule day', () => {
     el._nsFlush();
     await el._nsChain;
     expect(el._draftError()).toBe('boom');
-    el._nsPending.days.set('monday', block(70));
-    el._nsFlush();
+    el._nsEdit('monday', block(70), true);
     await el._nsChain;
     expect(el._draftError()).toBeUndefined();
   });

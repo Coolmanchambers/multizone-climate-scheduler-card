@@ -269,11 +269,25 @@ console.info(`%c ${CARD_NAME} %c v${CARD_VERSION}`, 'background:var(--mzcs-accen
 /** The stored schedule could not be read, so nothing was written and the edit can be tried again. */
 class UnreadSchedule extends Error {}
 
+/** The day of a retried draft was changed elsewhere, so nothing was written. */
+class ChangedElsewhere extends Error {
+  constructor(days: DayKey[], public week: Week) {
+    super(`${days.map((d) => d.charAt(0).toUpperCase() + d.slice(1)).join(' and ')} was changed elsewhere since your edit, so nothing was sent. Try again replaces that change with your edit.`);
+  }
+}
+
+/** A stored day as the editor reads it, to tell whether it changed. */
+const dayText = (week: Week | undefined, d: DayKey): string => JSON.stringify(rangesToDayBlocksWithGaps(week?.[d] ?? []));
+
 interface NsDraft {
   schedId: string;
   days: Map<DayKey, ScheduleBlock[]>;
   /** days whose last save failed; the error stays until each is saved */
   failed: Set<DayKey>;
+  /** each edited day as it was stored when its edit was made */
+  base: Map<DayKey, string>;
+  /** edited days that could not be sent once: compared with `base` before they are sent again */
+  recheck: Set<DayKey>;
   error?: string;
 }
 
@@ -2183,7 +2197,12 @@ export class MzcsCard extends LitElement {
       this._loadWeekAfterSave(zone);
     }
     const week = this._schedWeek;
-    if (!week) return html`<p class="n-note">${this._schedError ?? 'Loading…'}</p>`;
+    if (!week) {
+      if (!this._schedError) return html`<p class="n-note">Loading…</p>`;
+      const waiting = this._nsPending?.days.size ? html`<br />Your edit is not saved yet.` : nothing;
+      return html`<div class="n-pad"><p class="n-note">${this._schedError}${waiting}</p>
+        <button class="n-apply" @click=${() => this._reloadWeek(zone)}>Try again</button></div>`;
+    }
 
     // Off periods (from Home Assistant's own editor) show as Off bubbles and are saved back as off.
     const day = (d: DayKey): ScheduleBlock[] =>
@@ -2212,7 +2231,8 @@ export class MzcsCard extends LitElement {
       ${this._draftError()
         ? html`<p class="n-swarn err">Not saved: ${this._draftError()}
             ${this._nsPending?.schedId === schedId && this._nsPending.days.size
-              ? html`<button class="n-apply" @click=${() => this._nsFlush()}>Try again</button>`
+              ? html`<button class="n-apply" @click=${() => this._nsRetry()}>Try again</button>
+                  <button class="n-apply" @click=${() => this._nsDrop(zone)}>Drop my edit</button>`
               : nothing}</p>`
         : nothing}
       ${this._schedNotice ? html`<p class="n-swarn">${this._schedNotice}</p>` : nothing}
@@ -2312,23 +2332,45 @@ export class MzcsCard extends LitElement {
   private _nsEdit(day: DayKey, blocks: ScheduleBlock[], now = false): void {
     const schedId = this._schedLoadedFor;
     if (!schedId) return;
-    if (!this._nsPending) this._nsDrafts.set(schedId, { schedId, days: new Map(), failed: new Set() });
+    if (!this._nsPending) this._nsDrafts.set(schedId, { schedId, days: new Map(), failed: new Set(), base: new Map(), recheck: new Set() });
     const draft = this._nsPending!;
+    if (!draft.days.has(day)) draft.base.set(day, dayText(this._schedWeek, day));
     draft.days.set(day, blocks);
-    draft.error = undefined;
+    draft.failed.delete(day);
+    if (draft.failed.size === 0) draft.error = undefined;
     this.requestUpdate();
     clearTimeout(this._nsTimer);
     if (now) this._nsFlush();
     else this._nsTimer = setTimeout(() => this._nsFlush(), 700);
   }
 
+  /** Try again: the only thing besides a new edit of the day that sends a draft whose save failed. */
+  private _nsRetry(): void {
+    this._nsPending?.failed.clear();
+    this._nsFlush();
+  }
+
+  /** Give up the edits that could not be saved and show what is stored. */
+  private _nsDrop(zone: ZoneConfig): void {
+    this._nsPending?.days.clear(); // also for a save still waiting its turn
+    if (this._schedLoadedFor) this._nsDrafts.delete(this._schedLoadedFor);
+    this._reloadWeek(zone);
+  }
+
+  private _reloadWeek(zone: ZoneConfig): void {
+    this._schedError = undefined;
+    this.requestUpdate();
+    this._loadWeekAfterSave(zone);
+  }
+
   /** Write the pending days. Saves run one after another so none reads a stale week. */
   private _nsFlush(): void {
     clearTimeout(this._nsTimer);
     const pending = this._nsPending;
-    if (!pending || pending.days.size === 0) return;
+    if (!pending) return;
     const { schedId, days } = pending;
-    const batch = [...days];
+    const batch = [...days].filter(([d]) => !pending.failed.has(d));
+    if (batch.length === 0) return;
     const name = this._schedName;
     this._nsChain = this._nsChain.then(async () => {
       // A newer edit of the same day has its own save coming.
@@ -2338,19 +2380,28 @@ export class MzcsCard extends LitElement {
         for (const [d, blocks] of live) if (days.get(d) === blocks) days.delete(d);
       };
       const failed = (e: unknown) => {
-        for (const [d] of live) pending.failed.add(d);
+        // A day edited again meanwhile has its own save coming.
+        for (const [d, blocks] of live) if ((days.get(d) ?? blocks) === blocks) pending.failed.add(d);
         pending.error = errorText(e);
       };
       try {
-        const week = await this._commitSchedule(schedId, live.map(([d, blocks]) => [[d], blocks]), name);
+        const week = await this._commitSchedule(schedId, live.map(([d, blocks]) => [[d], blocks]), name, pending);
         if (this._schedLoadedFor === schedId) this._schedWeek = week;
         done();
-        for (const [d] of live) pending.failed.delete(d);
+        for (const [d] of live) {
+          pending.failed.delete(d);
+          pending.recheck.delete(d);
+          pending.base.set(d, dayText(week, d)); // for a newer edit of the same day
+        }
         if (pending.failed.size === 0) pending.error = undefined;
         await this._syncHolidayFor(schedId);
       } catch (e) {
         // Unreadable: nothing was sent, so the edit stays on screen. Refused: show what is really stored.
-        if (!(e instanceof UnreadSchedule)) done();
+        if (e instanceof ChangedElsewhere) {
+          if (this._schedLoadedFor === schedId) this._schedWeek = e.week;
+          for (const [d] of live) pending.base.set(d, dayText(e.week, d));
+        } else if (e instanceof UnreadSchedule) for (const [d] of live) pending.recheck.add(d);
+        else done();
         failed(e);
       }
       this.requestUpdate();
@@ -2850,11 +2901,14 @@ export class MzcsCard extends LitElement {
     schedId: string,
     sets: Array<[DayKey[], ScheduleBlock[]]>,
     fallbackName: string,
+    draft: Pick<NsDraft, 'base' | 'recheck'>,
   ): Promise<Week> {
     const freshCfg = await fetchScheduleConfig(this.hass!, schedId);
     // Never from the card's own copy: that would put other days back to old values.
     if (!freshCfg) throw new UnreadSchedule('the stored schedule could not be read, so nothing was written.');
     let week = freshCfg.week as Week;
+    const moved = sets.flatMap(([days]) => days).filter((d) => draft.recheck.has(d) && draft.base.get(d) !== dayText(week, d));
+    if (moved.length) throw new ChangedElsewhere(moved, week);
     for (const [days, blocks] of sets) week = replaceSetBlocks(week, days, blocks);
     await updateScheduleWeek(
       this.hass!,
