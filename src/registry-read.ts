@@ -159,18 +159,18 @@ interface EngineMemory {
   /** zone slugs of its per-zone for_each rows */
   zones: string[];
   /** every `schedule.<prefix>_<zone>_<season or mode>` its state trigger watches */
-  schedules: Set<string>;
+  schedules: Map<string, { zone: string; key: string }>;
 }
 
 async function previouslyProvisioned(hass: HassLike, prefix: string): Promise<EngineMemory> {
-  const none: EngineMemory = { read: false, zones: [], schedules: new Set() };
+  const none: EngineMemory = { read: false, zones: [], schedules: new Map() };
   if (!hass.callApi) return none;
   try {
     const cfg = await hass.callApi('GET', `config/automation/config/${prefix}_mzcs_engine`);
     const zones = new Set<string>();
     const seasonKeys = new Set<string>();
     // Contract v2: each row names the modes its zone is scheduled in.
-    const own = new Set<string>();
+    const own = new Map<string, { zone: string; key: string }>();
     const watched = new Set<string>();
     const visit = (n: unknown): void => {
       if (Array.isArray(n)) {
@@ -190,8 +190,8 @@ async function previouslyProvisioned(hass: HassLike, prefix: string): Promise<En
               for (const m of modes) {
                 // Only the generator's own keys: a hand-edited row must not make another instance's schedule claimable.
                 if (!(MODE_KEYS as readonly unknown[]).includes(m)) continue;
-                own.add(`schedule.${prefix}_${z}_${m}`);
-                own.add(`schedule.${prefix}_${z}_${m}_holiday`);
+                own.set(`schedule.${prefix}_${z}_${m}`, { zone: z, key: m as string });
+                own.set(`schedule.${prefix}_${z}_${m}_holiday`, { zone: z, key: m as string });
               }
             }
           }
@@ -218,13 +218,13 @@ async function previouslyProvisioned(hass: HassLike, prefix: string): Promise<En
     // (`climate_house_` also prefixes `climate_house_upstairs_summer`).
     for (const z of zones) {
       for (const k of seasonKeys) {
-        own.add(`schedule.${prefix}_${z}_${k}`);
+        own.set(`schedule.${prefix}_${z}_${k}`, { zone: z, key: k });
         // Item 63: the holiday twin is watched by the same trigger on
         // off-peak installs and is orphaned the same way.
-        own.add(`schedule.${prefix}_${z}_${k}_holiday`);
+        own.set(`schedule.${prefix}_${z}_${k}_holiday`, { zone: z, key: k });
       }
     }
-    const schedules = new Set([...watched].filter((id) => own.has(id)));
+    const schedules = new Map([...own].filter(([id]) => watched.has(id)));
     return { read: true, zones: [...zones], schedules };
   } catch {
     return none;
@@ -276,7 +276,7 @@ export async function fetchExisting(
   // was generated for are claimed; the mzcs label still decides managed. An
   // install with no readable engine claims nothing extra (never applied =
   // nothing to orphan; engine deleted by hand = delete stray schedules by hand).
-  for (const id of memory.schedules) {
+  for (const id of memory.schedules.keys()) {
     if (hass.states[id]) claim(id, 'schedule');
   }
   // ORPHAN ZONES (0.7.7 review E1): a zone removed from (or renamed in) the
@@ -284,7 +284,17 @@ export async function fetchExisting(
   // marker, timer, sensors, k - were invisible: never deleted, missed by
   // teardown, and the removed zone's kill switch kept its state (re-adding
   // the zone resumed driving with an all-noop plan).
-  const orphanZones = memory.zones.filter((z) => !zones.includes(z));
+  // The engine leaves room-controlled zones out of its rows: their own labelled
+  // automations (exact-prefix uid, so instance-scoped too) name them instead.
+  const roomUid = `${prefix}_mzcs_room_`;
+  const roomAutos = Object.keys(hass.states).filter(
+    (id) => id.startsWith('automation.') && String(hass.states[id]?.attributes.id ?? '').startsWith(roomUid),
+  );
+  const roomLabels = await registryFor(hass, roomAutos);
+  const roomZones = roomAutos
+    .filter((id) => roomLabels.get(id)?.labels.includes(MZCS_LABEL))
+    .map((id) => String(hass.states[id]!.attributes.id).slice(roomUid.length));
+  const orphanZones = [...new Set([...memory.zones, ...roomZones])].filter((z) => z && !zones.includes(z));
   if (orphanZones.length) {
     for (const entityId in hass.states) {
       const parsed = parseEntityId(entityId, prefix, orphanZones, seasons);
@@ -356,6 +366,7 @@ export async function fetchExisting(
       spec,
       managed: (registry.get(c.id)?.labels ?? []).includes(MZCS_LABEL),
       ...(week ? { week } : {}),
+      ...(week && memory.schedules.has(c.id) ? { season: memory.schedules.get(c.id)! } : {}),
     });
   }
 

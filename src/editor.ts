@@ -9,6 +9,7 @@ import type { MzcsCardConfig, ZoneConfig } from './types';
 import { normalizeCardConfig, normalizeRoomSensors, tidyRoomSensorRow, resolveDisplay, DEFAULT_AGEING_MINUTES, DEFAULT_STALE_HOURS } from './types';
 import { lastSeenSuggestion, planBulkLastSeen, applyBulkLastSeen, withLastSeen, type BulkLastSeenRow } from './lib/last-seen';
 import { slugify, RESERVED_SLUGS, MODE_KEYS, MODE_LABELS, zoneModes, zoneIsSetUp } from './lib/naming';
+import { sharedThermostats, sharedThermostatText } from './lib/provisioning';
 import { EDITOR_TYPE } from './const';
 
 declare global {
@@ -284,6 +285,7 @@ export class MzcsCardEditor extends LitElement {
     return html`
       <div class="ed">
         <h4>Zones (1-4)</h4>
+        ${sharedThermostats(zones).map((s) => html`<p class="bad">${sharedThermostatText(s)}</p>`)}
         ${zones.map(
           (z, i) => html`
             <div class="zone">
@@ -317,10 +319,16 @@ export class MzcsCardEditor extends LitElement {
                   // Item 43: a name whose slug is a reserved class suffix would
                   // make this zone's entity ids parse as the card's own objects.
                   // Refuse at entry; the field shows why and keeps the old name.
-                  if (RESERVED_SLUGS.has(slugify(name))) {
+                  // A name that leaves no letter or digit gives ids Home Assistant cannot create.
+                  if (RESERVED_SLUGS.has(slugify(name)) || !slugify(name)) {
                     el.value = this._config?.zones?.[i]?.name ?? '';
                     const errs = new Map(this._zoneNameErr);
-                    errs.set(i, `"${name}" is reserved for the card's own entities - pick another name.`);
+                    errs.set(
+                      i,
+                      slugify(name)
+                        ? `"${name}" is reserved for the card's own entities - pick another name.`
+                        : 'A zone name needs at least one letter or digit (a-z, 0-9).',
+                    );
                     this._zoneNameErr = errs;
                     return;
                   }

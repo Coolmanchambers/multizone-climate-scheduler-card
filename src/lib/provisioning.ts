@@ -179,6 +179,11 @@ export interface ExistingObject {
    * Reporting only - NEVER part of `spec` (blocks belong to the editor).
    */
   week?: Partial<Record<DayKey, TimeRange[]>>;
+  /**
+   * Schedules only: the zone and old season the live engine says this schedule
+   * is for, also when the config no longer names that season. Reporting only.
+   */
+  season?: { zone: string; key: string };
 }
 
 export type PlanAction =
@@ -386,7 +391,20 @@ function assertCreatableIds(out: DesiredObject[], input: ProvisionInput): void {
   }
 }
 
+/** Thermostats picked in more than one zone: with both zones on, two schedules set one thermostat. */
+export function sharedThermostats(zones: ReadonlyArray<{ name: string; entity: string }>): Array<{ entity: string; zones: string[] }> {
+  const by = new Map<string, string[]>();
+  for (const z of zones) if (z.entity) by.set(z.entity, [...(by.get(z.entity) ?? []), z.name]);
+  return [...by].filter(([, names]) => names.length > 1).map(([entity, names]) => ({ entity, zones: names }));
+}
+
+export function sharedThermostatText(s: { entity: string; zones: string[] }): string {
+  return `${s.zones.join(' and ')} use the same thermostat (${s.entity}). Turn Card control on for one of them only, or their schedules will fight.`;
+}
+
 export function buildDesired(input: ProvisionInput): DesiredObject[] {
+  const unnamed = input.zones.find((z) => !z.slug);
+  if (unnamed) throw new Error(`Zone "${unnamed.name}" needs at least one letter or digit (a-z, 0-9) in its name. Rename it in the card editor.`);
   assertSeasonNames(input.seasons);
   assertUniqueSeasonKeys(input.seasons, input.zones.length);
   assertUniqueSeasonNames(input.seasons, input.zones.length);
@@ -745,6 +763,8 @@ export function plan(desired: DesiredObject[], existing: ExistingObject[]): Plan
   const out: Plan = { create: [], adopt: [], update: [], delete: [], noop: [] };
   const byId = new Map(existing.map((e) => [e.id, e]));
   const desiredIds = new Set(desired.map((d) => d.id));
+  // Nothing managed = nothing can be deleted (a first run, or labels that could not be read).
+  const anyManaged = existing.some((e) => e.managed);
 
   for (const d of desired) {
     const e = byId.get(d.id);
@@ -757,6 +777,9 @@ export function plan(desired: DesiredObject[], existing: ExistingObject[]): Plan
       out.create.push({ op: 'create', id: d.id, kind: d.kind, spec: d.spec, ...(d.meta ? { meta: d.meta } : {}) });
     } else if (!e.managed) {
       out.adopt.push({ op: 'adopt', id: d.id, kind: d.kind, spec: d.spec });
+      // An automation from an older release still reads objects this plan deletes:
+      // labelling it is not enough. The executor rewrites it only when untouched.
+      if (anyManaged && d.kind === 'automation' && e.spec.sig !== d.spec.sig) out.update.push({ op: 'update', id: d.id, kind: d.kind, spec: d.spec, from: e.spec });
     } else if (!specEqual(e.spec, d.spec)) {
       out.update.push({ op: 'update', id: d.id, kind: d.kind, spec: d.spec, from: e.spec });
     } else {

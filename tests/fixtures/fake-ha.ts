@@ -27,7 +27,8 @@ export interface HaDump {
 export const COLLECTIONS = ['timer', 'input_text', 'input_select', 'input_number', 'input_boolean', 'schedule'];
 const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 
-const slug = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+/** HA's slugify turns accented letters into plain ones first. */
+const slug = (s: string): string => s.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 const notFound = (message: string): Error => Object.assign(new Error(message), { status_code: 404, body: { message } });
 
@@ -171,6 +172,8 @@ export class FakeHa {
     }
     if (t === 'config/entity_registry/get_entries')
       return Object.fromEntries((msg.entity_ids as string[]).map((id) => [id, clone(this.d.registry[id] ?? null)]));
+    if (t === 'config/entity_registry/list')
+      return Object.entries(this.d.registry).map(([entity_id, r]) => ({ entity_id, ...clone(r) }));
     if (t === 'config/entity_registry/update') {
       const id = String(msg.entity_id);
       const row = this.d.registry[id];

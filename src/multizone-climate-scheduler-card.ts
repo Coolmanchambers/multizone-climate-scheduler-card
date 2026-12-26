@@ -189,6 +189,7 @@ import {
   zoneScheduleId,
   zoneHolidayScheduleId,
   automationEntityId,
+  automationUniqueId,
   parseEntityId,
   MODE_KEYS,
   zoneModes,
@@ -211,6 +212,8 @@ import {
   provisionInputFromConfig,
   defaultSeasons,
   steeringRooms,
+  sharedThermostats,
+  sharedThermostatText,
   MZCS_LABEL,
   type Plan,
   type ProvisionInput,
@@ -1051,6 +1054,7 @@ export class MzcsCard extends LitElement {
                 )}
               </div>
               ${this._renderLeftOff(p)}
+              ${sharedThermostats(this._config?.zones ?? []).map((s) => html`<p class="setup-err">${sharedThermostatText(s)}</p>`)}
               ${this._renderApply(p)}
             `
           : nothing}
@@ -1061,7 +1065,7 @@ export class MzcsCard extends LitElement {
   /** Upgrade only: a thermostat an old `off` block turned off stays off after Apply. */
   private _renderLeftOff(p: Plan) {
     const zones = (this._config?.zones ?? []).map((z) => ({ slug: slugify(z.name), name: z.name, entity: z.entity }));
-    const off = zonesLeftOff(this.hass?.states ?? {}, this._prefix, zones, this._config?.seasons ?? [], p.delete);
+    const off = zonesLeftOff(this.hass?.states ?? {}, this._prefix, zones, this._config?.seasons, p.delete);
     if (!off.length) return nothing;
     const one = off.length === 1;
     return html`<p class="setup-err">
@@ -2163,8 +2167,11 @@ export class MzcsCard extends LitElement {
     if (!this.hass) return;
     const marker = zoneEntityId('applied_block_marker', this._prefix, slugify(zone.name));
     // Under room control the room automation is the zone's only writer, not the engine.
+    const states = this.hass.states;
+    const uid = automationUniqueId(this._prefix, `room_${slugify(zone.name)}`);
     const writer = this._roomControl(zone)?.enabled
-      ? automationEntityId(this._prefix, 'room_control', zone.name)
+      ? (Object.keys(states).find((id) => id.startsWith('automation.') && states[id]?.attributes.id === uid) ??
+        automationEntityId(this._prefix, 'room_control', zone.name))
       : automationEntityId(this._prefix, 'engine');
     void applyScheduleNow(this.hass, marker, writer);
   }

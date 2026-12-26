@@ -93,26 +93,26 @@ const DELETABLE_ENTRY_DOMAINS = new Set(['template', 'history_stats', 'statistic
 /**
  * Storage id of a UI-created helper or schedule: the registry unique_id (for
  * collection helpers it IS the storage id), falling back to the entity's
- * object_id when the registry is silent (YAML helpers carry no unique_id;
- * pre-S13 behaviour). Addressing storage by object_id alone rewrote or deleted
+ * object_id when the registry has no unique_id for it (YAML helpers). A registry
+ * that does not answer throws: guessing could rewrite or delete another item. Addressing storage by object_id alone rewrote or deleted
  * the WRONG item once an entity had been renamed: fixed for schedule renames
  * in S13 (A1/F2), and for every other helper update/delete/snapshot in the
  * 0.7.7 review (E3), through this one resolver.
  */
-async function storageIdFor(hass: HassLike, entityId: string): Promise<string> {
+async function storageIdFor(hass: HassLike, entityId: string): Promise<{ id: string; labels?: string[] }> {
   const { objectId } = splitId(entityId);
+  let entries: Record<string, { unique_id?: string; labels?: string[] } | null>;
   try {
-    const entries = (await hass.callWS!({
-      type: 'config/entity_registry/get_entries',
-      entity_ids: [entityId],
-    })) as Record<string, { unique_id?: string } | null>;
-    const uniq = entries?.[entityId]?.unique_id;
-    if (typeof uniq === 'string' && uniq) return uniq;
-  } catch {
-    // registry unreadable -> object_id fallback
+    entries = (await hass.callWS!({ type: 'config/entity_registry/get_entries', entity_ids: [entityId] })) as typeof entries;
+  } catch (e) {
+    throw new Error(`the entity registry did not answer for ${entityId} (${errText(e)})`);
   }
-  return objectId;
+  const entry = entries?.[entityId];
+  return { id: typeof entry?.unique_id === 'string' && entry.unique_id ? entry.unique_id : objectId, labels: entry?.labels };
 }
+
+/** The label was taken off after the preview: the object is no longer the card's to delete. */
+const unlabelled = (labels: unknown): boolean => Array.isArray(labels) && !labels.includes('mzcs');
 
 /**
  * Domain of a config entry, or null when it cannot be read. Deleting a flow-
@@ -248,9 +248,23 @@ async function flowEntityId(hass: HassLike, domain: string, name: string, entryI
     } catch {
       // registry lag - retry below
     }
+    // The name-derived guess misses when HA spells the name differently (an accented letter).
+    const hit = await registryRow(hass, (r) => r.config_entry_id === entryId && String(r.entity_id).startsWith(`${domain}.`));
+    if (hit) return hit;
     await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
   }
   throw new Error(`Could not locate the entity created by flow entry ${entryId} (expected around ${base})`);
+}
+
+/** Entity id of the first registry row that matches, or null. Reads the whole registry: a fallback only. */
+async function registryRow(hass: HassLike, match: (row: Record<string, unknown>) => boolean): Promise<string | null> {
+  try {
+    const rows = (await hass.callWS!({ type: 'config/entity_registry/list' })) as Array<Record<string, unknown>>;
+    const hit = Array.isArray(rows) ? rows.find(match) : undefined;
+    return hit ? String(hit.entity_id) : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Rename an entity to its contract id when HA's name-derived id differs.
@@ -329,6 +343,11 @@ async function labelAutomation(hass: HassLike, uid: string, alias: string, ctx: 
       }
     } catch {
       // registry lag - retry below
+    }
+    const hit = await registryRow(hass, (r) => r.unique_id === uid && String(r.entity_id).startsWith('automation.'));
+    if (hit) {
+      await labelEntity(hass, hit);
+      return;
     }
     await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
   }
@@ -688,12 +707,15 @@ async function createOne(
     // (Home Assistant keeps restore data seven days), so a zone whose switch
     // was ON before a manual delete came back ON. Creation, and only
     // creation, switches it off explicitly; no later code path writes it.
+    // If that fails the zone could start on by itself: undo this Apply.
     if (domain === 'input_boolean') {
+      register({ kind: 'collection', domain, itemId, registered: true });
       try {
         await hass.callService('input_boolean', 'turn_off', { entity_id: a.id });
-      } catch {
-        ctx.log(`NOTE: created ${a.id} but could not confirm it starts OFF - check the zone switch before enabling`);
+      } catch (e) {
+        throw new Error(`${a.id} was created but could not be switched off (${errText(e)})`);
       }
+      return { kind: 'collection', domain, itemId, registered: true };
     }
     if (domain === 'schedule') {
       // Contract v2 delete safety: the old season schedules are deleted later
@@ -855,6 +877,8 @@ export interface ExecResult {
 /** The one-line summary of a failed Apply, from its own log: only one kind of failure rolls anything back. */
 export function applyFailureText(log: readonly string[]): string {
   const has = (re: RegExp) => log.some((l) => re.test(l));
+  if (has(/^ERROR during (create|adopt|update):/) && has(/^KEPT (the new automations|this run's creates)/))
+    return 'Apply failed, and only part of this run could be undone. The log above says what was kept. Run the dry-run preview again.';
   if (has(/^ERROR during (create|adopt|update):/))
     return 'Apply failed, and this run was rolled back. The log above lists anything that could not be undone.';
   if (!has(/^REFUSED:/) && has(/^ERROR during delete:/))
@@ -941,6 +965,7 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
       const body = regen ? automationPayload(engineUid, engineWithout({ ...ctx, steering: false }, left))! : engineBefore!;
       await hass.callApi!('POST', `config/automation/config/${engineUid}`, body);
       if (regen && !left.length) {
+        await reapplyRemovedRooms();
         ctx.log(`REGENERATED ${engineUid}: it schedules every zone, since no room automation is live`);
         return false;
       }
@@ -972,6 +997,18 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
   // its zone again is the NEW one, so a rollback must not put the old back.
   let roomsRemovedEarly = false;
   const removedRooms = new Set<string>();
+  /** Room control shifted these setpoints: forget the applied block, so the engine writes the schedule's own again. */
+  const reapplyRemovedRooms = async (): Promise<void> => {
+    for (const slug of removedRooms) {
+      const marker = zoneEntityId('applied_block_marker', ctx.prefix, slug);
+      if (!hass.states[marker] || !ctx.zones.some((z) => z.slug === slug)) continue;
+      try {
+        await hass.callService('input_text', 'set_value', { entity_id: marker, value: '' });
+      } catch {
+        ctx.log(`NOTE: could not clear ${marker}: ${slug} may keep its room-control temperature until the next block`);
+      }
+    }
+  };
   // The engine as it was before those removals, for a restore that cannot read it.
   let engineSeen: Record<string, unknown> | null = null;
   // A customized (or generator-less) engine or room automation was kept: it may
@@ -1009,6 +1046,27 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
   if (roomSide) {
     const blocker = await oldWriterBlocker(hass, plan, rooms, ctx);
     if (blocker) return refuse(blocker);
+  }
+  // Room control ends for a zone that stays: the engine must take it over, so make
+  // sure it can be rewritten before any room automation is removed.
+  const handedBack = writesEngine
+    ? plan.delete.filter(isRoom).map((a) => a.id.slice(`automation:${uidOf('')}`.length)).filter((s) => ctx.zones.some((z) => z.slug === s))
+    : [];
+  if (handedBack.length) {
+    let why: string | null = null;
+    try {
+      const live = await liveAutomation(hass, engineUid);
+      engineSeen = live;
+      const sig = parseSignature(live?.description);
+      if (live ? !(sig && contentHash(live) === sig) : automationEntityId(hass, engineUid))
+        why = `${engineUid} was ${live ? 'edited by hand' : 'defined in YAML'}, so the card cannot rewrite it. Restore or delete it, then run Apply again`;
+    } catch (e) {
+      why = `${engineUid} could not be read (${errText(e)}). Run Apply again`;
+    }
+    if (why) {
+      ctx.log(`REFUSED: ${handedBack.join(', ')} would have no schedule without room control: ${why}. Nothing was changed.`);
+      return { ...result, ok: false };
+    }
   }
   // The same rule in reverse: a room automation goes first. Until it is confirmed
   // gone it keeps its zone (the engine stays off it) and its helpers.
@@ -1151,7 +1209,7 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
         const { unit, ...rest } = a.spec;
         const payload = { ...rest, ...(unit ? { unit_of_measurement: unit } : {}) };
         try {
-          const storageId = await storageIdFor(hass, a.id);
+          const storageId = (await storageIdFor(hass, a.id)).id;
           await hass.callWS!({ type: `${domain}/update`, [`${domain}_id`]: storageId, ...payload });
           result.updated++;
           ctx.log(`Updated ${a.id}`);
@@ -1232,7 +1290,7 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
         // (scan S13-A1/F2). Fallback to object_id when the registry is silent.
         const { objectId } = splitId(a.id);
         try {
-          const storageId = await storageIdFor(hass, a.id);
+          const storageId = (await storageIdFor(hass, a.id)).id;
           const items = (await hass.callWS({ type: 'schedule/list' })) as Array<Record<string, unknown>>;
           const item = items.find((i) => i.id === storageId);
           if (!item) throw new Error(`no storage item "${storageId}"`);
@@ -1250,6 +1308,7 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
         ctx.log(`KEEP ${a.id} - ${a.kind} updates never overwrite existing content`);
       }
     }
+    await reapplyRemovedRooms();
     phase = 'delete';
     // Automations first: whether a customized writer survives is known before
     // any helper or schedule it may read is touched.
@@ -1296,15 +1355,22 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
         // never remove these sensors).
         let entryId: string | undefined;
         let registryRead = false;
+        let labels: string[] | undefined;
         try {
           const entries = (await hass.callWS!({
             type: 'config/entity_registry/get_entries',
             entity_ids: [a.id],
-          })) as Record<string, { config_entry_id?: string } | null>;
+          })) as Record<string, { config_entry_id?: string; labels?: string[] } | null>;
           entryId = entries?.[a.id]?.config_entry_id;
+          labels = entries?.[a.id]?.labels;
           registryRead = true;
         } catch {
           entryId = undefined;
+        }
+        if (unlabelled(labels)) {
+          result.skipped++;
+          ctx.log(`KEEP ${a.id} - its mzcs label was removed since the preview`);
+          continue;
         }
         if (!entryId) {
           // Home Assistant removes a helper whose SOURCE entity leaves the
@@ -1355,7 +1421,12 @@ export async function executePlan(hass: HassLike, plan: Plan, ctx: ExecContext, 
         const { domain } = splitId(a.id);
         // Storage id via the registry (0.7.7 review E3): after an entity
         // rename the object_id can name a DIFFERENT user's item.
-        const objectId = await storageIdFor(hass, a.id);
+        const { id: objectId, labels } = await storageIdFor(hass, a.id);
+        if (unlabelled(labels)) {
+          result.skipped++;
+          ctx.log(`KEEP ${a.id} - its mzcs label was removed since the preview`);
+          continue;
+        }
         // Steering-off re-apply (QA finding E6): the revert logic lives in the
         // automation being deleted, and deleting an active timer fires NO
         // timer.cancelled event - so without this, an in-flight override

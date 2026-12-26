@@ -13,7 +13,8 @@
 //    Nest did. Every drop is noted.
 // 4. The holiday twin seeds from the SAME season's twin by the same rule, so a
 //    Custom twin survives.
-import { MODE_LABELS, zoneEntityId, zoneHolidayScheduleId, zoneModes, zoneScheduleId, type ScheduleMode } from './naming';
+import { MODE_KEYS, MODE_LABELS, zoneEntityId, zoneHolidayScheduleId, zoneModes, zoneScheduleId, type ScheduleMode } from './naming';
+import { defaultSeasons } from './provisioning';
 import type { DayKey, TimeRange } from './schedule-ranges';
 
 export type SeedWeek = Partial<Record<DayKey, TimeRange[]>>;
@@ -77,11 +78,12 @@ export function convertWeek(week: SeedWeek, m: ScheduleMode): { week: SeedWeek; 
 }
 
 /** Which old season seeds mode M for one zone, or null (default seed). */
-function pickSeason(weeks: Array<{ key: string; week: SeedWeek }>, m: ScheduleMode): string | null {
-  const best = (mode: string): string | null => {
+function pickSeason(weeks: Array<{ key: string; week: SeedWeek; gone?: boolean }>, m: ScheduleMode): string | null {
+  const bestOf = (mode: string, gone: boolean): string | null => {
     let key: string | null = null;
     let most = 0;
     for (const s of weeks) {
+      if (!!s.gone !== gone) continue;
       const n = minutesIn(s.week, mode);
       if (n > most) {
         most = n;
@@ -90,6 +92,8 @@ function pickSeason(weeks: Array<{ key: string; week: SeedWeek }>, m: ScheduleMo
     }
     return key;
   };
+  // A season the config still names wins over one that left it.
+  const best = (mode: string) => bestOf(mode, false) ?? bestOf(mode, true);
   return best(m) ?? (m === 'heat_cool' ? null : best('heat_cool'));
 }
 
@@ -98,13 +102,18 @@ export function modeSeeds(
   prefix: string,
   zones: Array<{ slug: string; name: string; modes?: readonly string[] }>,
   seasons: Array<{ key: string; name?: string }>,
+  /** zone slug -> season keys the live engine still runs that the config no longer names */
+  gone: ReadonlyMap<string, ReadonlySet<string>> = new Map(),
 ): ModeSeeds {
   const seedWeeks: ModeSeeds['seedWeeks'] = {};
   const notes: string[] = [];
   for (const z of zones) {
-    const weeks = seasons
-      .map((s) => ({ key: String(s.key), name: s.name ?? String(s.key), week: live.get(zoneScheduleId(prefix, z.slug, String(s.key))) }))
-      .filter((s): s is { key: string; name: string; week: SeedWeek } => !!s.week);
+    const weeks = [
+      ...seasons.map((s) => ({ key: String(s.key), name: s.name, gone: false })),
+      ...[...(gone.get(z.slug) ?? [])].map((key) => ({ key, name: undefined, gone: true })),
+    ]
+      .map((s) => ({ key: s.key, gone: s.gone, name: s.name ?? s.key, week: live.get(zoneScheduleId(prefix, z.slug, String(s.key))) }))
+      .filter((s): s is { key: string; gone: boolean; name: string; week: SeedWeek } => !!s.week);
     if (!weeks.length) continue;
     for (const m of zoneModes(z)) {
       // An old season keyed exactly like the mode already holds this id: it IS
@@ -152,7 +161,8 @@ export function zonesLeftOff(
   states: Record<string, { state: string } | undefined>,
   prefix: string,
   zones: Array<{ slug: string; name: string; entity: string }>,
-  seasons: Array<{ key: string }>,
+  /** the config's `seasons`; a config without the key runs the default ones */
+  seasons: Array<{ key: string }> = defaultSeasons(),
   deletes: ReadonlyArray<{ id: string }>,
 ): string[] {
   const gone = new Set(deletes.map((d) => d.id));
@@ -174,10 +184,15 @@ export function zonesLeftOff(
  */
 export function withModeSeeds<T extends { prefix: string; zones: Array<{ slug: string; name: string; modes?: readonly string[] }>; seasons: Array<{ key: string; name?: string }> }>(
   input: T,
-  existing: ReadonlyArray<{ id: string; week?: SeedWeek }>,
+  existing: ReadonlyArray<{ id: string; week?: SeedWeek; season?: { zone: string; key: string } }>,
 ): T & { seedWeeks: ModeSeeds['seedWeeks']; seedNotes: string[] } {
   const live = new Map<string, SeedWeek>();
   for (const e of existing) if (e.week) live.set(e.id, e.week);
-  const { seedWeeks, notes } = modeSeeds(live, input.prefix, input.zones, input.seasons);
+  // A current engine watches its own mode schedules: those are not old seasons.
+  const named = new Set<string>([...MODE_KEYS, ...input.seasons.map((s) => String(s.key))]);
+  const gone = new Map<string, Set<string>>();
+  for (const { season } of existing)
+    if (season && !named.has(season.key)) gone.set(season.zone, (gone.get(season.zone) ?? new Set()).add(season.key));
+  const { seedWeeks, notes } = modeSeeds(live, input.prefix, input.zones, input.seasons, gone);
   return { ...input, seedWeeks, seedNotes: notes };
 }
