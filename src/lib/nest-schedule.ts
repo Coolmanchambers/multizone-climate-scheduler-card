@@ -27,7 +27,13 @@ export function blockFields(b: ScheduleBlock): TempField[] {
 export function tempLimits(attrs: Record<string, unknown> | undefined, units: 'F' | 'C'): TempLimits {
   const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
   const c = units === 'C';
-  return { lo: num(attrs?.min_temp, c ? 5 : 45), hi: num(attrs?.max_temp, c ? 35 : 95), gap: roomLimits(units).gap };
+  const lo = num(attrs?.min_temp, NaN);
+  const hi = num(attrs?.max_temp, NaN);
+  // Some mini-splits report their limits in the other unit (see clampSetpoint):
+  // believed only when a temperature the thermostat reports lies between them (or, with none reported, by size).
+  const seen = [attrs?.temperature, attrs?.target_temp_low, attrs?.target_temp_high, attrs?.current_temperature].filter((v): v is number => typeof v === 'number');
+  const ok = lo < hi && (seen.length ? seen.some((v) => v >= lo && v <= hi) : c === hi <= 45);
+  return { lo: ok ? lo : c ? 5 : 45, hi: ok ? hi : c ? 35 : 95, gap: roomLimits(units).gap };
 }
 
 export function snapTime(min: number): number {
@@ -73,17 +79,18 @@ export function stepTemp(b: ScheduleBlock, field: TempField, delta: number, lim:
 /**
  * A new block at the tapped time, copying the mode and targets in force there
  * (before the first block that is the day's last one, the stored overnight
- * rule). null when a block already starts at that quarter hour.
+ * rule), or `seed` on a day with no real block. null when a block already
+ * starts at that quarter hour.
  */
-export function addBlock(blocks: ScheduleBlock[], atMin: number): { blocks: ScheduleBlock[]; idx: number } | null {
+export function addBlock(blocks: ScheduleBlock[], atMin: number, seed?: ScheduleBlock): { blocks: ScheduleBlock[]; idx: number } | null {
   const t = snapTime(atMin);
   const time = minToTime(t);
-  if (blocks.length === 0 || blocks.some((b) => b.time === time)) return null;
+  if (blocks.length === 0 || blocks.some((b) => b.time === time && !b.gap)) return null;
   // Copy the nearest real block before it; an off period has no temperatures to copy.
   const real = blocks.filter((b) => !b.gap);
-  if (real.length === 0) return null;
+  if (real.length === 0 && !seed) return null;
   const before = real.filter((b) => timeToMin(b.time) < t);
-  const { gap: _gap, ...from } = before[before.length - 1] ?? real[real.length - 1]!;
+  const { gap: _gap, ...from } = before[before.length - 1] ?? real[real.length - 1] ?? seed!;
   void _gap;
   // A name no other block of the day has: the applied marker is mode, name and
   // targets, so two equal "New block" rows in a row would look already applied.
@@ -91,7 +98,8 @@ export function addBlock(blocks: ScheduleBlock[], atMin: number): { blocks: Sche
   let n = 1;
   while (names.has(`New block ${n}`)) n++;
   const added: ScheduleBlock = { ...from, time, name: `New block ${n}` };
-  const out = [...blocks, added].sort((a, b) => a.time.localeCompare(b.time));
+  // On the start of an off period it takes that period's place.
+  const out = [...blocks.filter((b) => b.time !== time), added].sort((a, b) => a.time.localeCompare(b.time));
   return { blocks: out, idx: out.indexOf(added) };
 }
 

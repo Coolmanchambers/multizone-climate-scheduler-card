@@ -4,7 +4,7 @@ import { CARD_TYPE, CARD_NAME, CARD_VERSION, EDITOR_TYPE } from './const';
 import { buildDiagnostics } from './lib/diagnostics';
 import type { MzcsCardConfig, ZoneConfig } from './types';
 import { resolveEcoPreset, resolveOffPeak, normalizeRoomSensors, normalizeCardConfig, resolveDisplay, resolveUnits, hassIsMetric } from './types';
-import { renderNest, nestStyles, type NestState } from './nest-layout';
+import { renderNest, nestStyles, type NestCtx, type NestState } from './nest-layout';
 import { renderNestSchedule, nestScheduleStyles, NEW_NEST_SCHED, type NestSchedState } from './nest-schedule';
 import { copyToOtherDays, scheduleTitle, tempLimits } from './lib/nest-schedule';
 import type { HassLike } from './ha-types';
@@ -218,7 +218,7 @@ import {
   type Plan,
   type ProvisionInput,
 } from './lib/provisioning';
-import { defaultSchedules } from './lib/default-schedules';
+import { defaultModeScheduleSet, defaultSchedules } from './lib/default-schedules';
 import { withModeSeeds, zonesLeftOff } from './lib/mode-migration';
 import { buildApplySnapshot, snapshotFileName } from './apply-snapshot';
 
@@ -265,6 +265,12 @@ function modeLabel(m: string): string {
 
 /* eslint-disable no-console */
 console.info(`%c ${CARD_NAME} %c v${CARD_VERSION}`, 'background:var(--mzcs-accent);color:#fff;padding:2px 6px;border-radius:4px 0 0 4px;', 'background:#243039;color:#fff;padding:2px 6px;border-radius:0 4px 4px 0;');
+
+/** The stored schedule could not be read, so nothing was written and the edit can be tried again. */
+class UnreadSchedule extends Error {}
+
+const storedDays = (item: Record<string, unknown>): string => JSON.stringify(ALL_DAYS.map((d) => item[d] ?? []));
+const daysDiffer = (item: Record<string, unknown>): boolean => ALL_DAYS.some((d) => JSON.stringify(item[d] ?? []) !== JSON.stringify(item.monday ?? []));
 
 @customElement(CARD_TYPE)
 export class MzcsCard extends LitElement {
@@ -421,7 +427,26 @@ export class MzcsCard extends LitElement {
 
   private _roomControl(zone: ZoneConfig): RoomControl | null {
     if (!this.hass) return null;
-    return roomControl(this.hass, this._prefix, zone);
+    const p = this._holdPending;
+    const live =
+      p?.holdId === zoneEntityId('room_hold', this._prefix, slugify(zone.name)) &&
+      this.hass.states[p.holdId]?.state !== p.json &&
+      p.block === this._blockKey(zone) &&
+      Date.now() - p.at < PENDING_MS;
+    return roomControl(this.hass, this._prefix, zone, undefined, live ? p.json : undefined);
+  }
+
+  /** The hold the last +/- tap wrote, until Home Assistant reports it: the next tap counts from it. */
+  private _holdPending?: { holdId: string; json: string; block: string; at: number };
+
+  /** What the zone's schedule says right now; changes at every block change. */
+  private _blockKey(zone: ZoneConfig): string {
+    return JSON.stringify([this.hass?.states[zone.entity]?.state, this._inForce(zone).block]);
+  }
+
+  private _marker(entity: string): string | undefined {
+    const zone = this._config?.zones.find((z) => z.entity === entity);
+    return zone && this.hass?.states[zoneEntityId('applied_block_marker', this._prefix, slugify(zone.name))]?.state;
   }
 
   /** What the hero and dial show and +/- counts from: the target under room control, else any tap not yet reported. */
@@ -435,7 +460,7 @@ export class MzcsCard extends LitElement {
   private _queueSet(entity: string, mode: string, t: Pick<PendingSet, 'setpoint' | 'targetLow' | 'targetHigh'>): void {
     // Another thermostat's tap still waiting goes out first.
     if (this._setPending && !this._setPending.sent && this._setPending.entity !== entity) this._sendSet();
-    this._setPending = { entity, mode, ...t, at: Date.now() };
+    this._setPending = { entity, mode, marker: this._marker(entity), ...t, at: Date.now() };
     this.requestUpdate();
     clearTimeout(this._setTimer);
     this._setTimer = setTimeout(() => this._sendSet(), SEND_DELAY_MS);
@@ -447,8 +472,9 @@ export class MzcsCard extends LitElement {
     const p = this._setPending;
     if (!p || p.sent || !this.hass) return;
     const zone = this._config?.zones.find((z) => z.entity === p.entity);
-    // Not when room control took the zone meanwhile (it is the only writer), or the thermostat changed mode.
-    if (!zone || this._roomControl(zone)?.enabled || climateSummary(this.hass, p.entity).mode !== p.mode) {
+    // Not when room control took the zone meanwhile (it is the only writer), the thermostat changed mode,
+    // or a new block was applied: the tap was meant for the old one.
+    if (!zone || this._roomControl(zone)?.enabled || this._marker(p.entity) !== p.marker || climateSummary(this.hass, p.entity).mode !== p.mode) {
       this._setPending = null;
       this.requestUpdate();
       return;
@@ -460,8 +486,8 @@ export class MzcsCard extends LitElement {
       p.setpoint != null
         ? setTemperature(this.hass, p.entity, p.setpoint)
         : this.hass.callService('climate', 'set_temperature', { entity_id: p.entity, target_temp_low: p.targetLow, target_temp_high: p.targetHigh });
-    void call.catch(() => {
-      if (this._setPending !== sent) return;
+    void this._run(call).then(() => {
+      if (!this._cmdError || this._setPending !== sent) return;
       this._setPending = null;
       this.requestUpdate();
     });
@@ -483,14 +509,31 @@ export class MzcsCard extends LitElement {
     if (target === s.setpoint) return;
     // Room control: the automation owns the thermostat, so +/- moves the TARGET
     // or, while it is stood down, does nothing (the room notes say why).
-    if (rc?.enabled) return rc.holds ? this._hold(rc, rc.mode === 'heat' ? 'h' : 'c', target) : undefined;
+    if (rc?.enabled) return rc.holds ? this._hold(zone, rc, rc.mode === 'heat' ? 'h' : 'c', target) : undefined;
     this._queueSet(zone.entity, s.mode, { setpoint: target, targetLow: null, targetHigh: null });
   }
 
   /** Store a hold: it lasts until the block changes (24 h fallback, ROOM_HOLD_MAX_S). */
-  private _hold(rc: RoomControl, end: 'h' | 'c', value: number): void {
+  private _hold(zone: ZoneConfig, rc: RoomControl, end: 'h' | 'c', value: number): void {
     const json = holdValue(rc, end, value, Math.floor(Date.now() / 1000) + ROOM_HOLD_MAX_S, this._units());
-    if (json !== null) void this.hass!.callService('input_text', 'set_value', { entity_id: rc.holdId, value: json });
+    if (json === null) return;
+    const mine = { holdId: rc.holdId, json, block: this._blockKey(zone), at: Date.now() };
+    this._holdPending = mine;
+    this.requestUpdate();
+    void this._run(this.hass!.callService('input_text', 'set_value', { entity_id: rc.holdId, value: json })).then(() => {
+      if (this._cmdError && this._holdPending === mine) this._holdPending = undefined;
+    });
+  }
+
+  /** A command that failed says so on the zone page. */
+  @state() private _cmdError?: string;
+  private async _run(command: Promise<unknown>): Promise<void> {
+    this._cmdError = undefined;
+    try {
+      await command;
+    } catch (e) {
+      this._cmdError = `Home Assistant did not do that: ${errorText(e)}`;
+    }
   }
 
   private _pickRoom(rc: RoomControl, option: string): void {
@@ -1882,7 +1925,10 @@ export class MzcsCard extends LitElement {
   protected willUpdate(changed: Map<string, unknown>): void {
     // A sent tap is done once reported, on a mode change, or after its wait.
     const p = this._setPending;
-    if (p?.sent && this.hass && !pendingLive(climateSummary(this.hass, p.entity), p, p.entity, Date.now())) this._setPending = null;
+    if (p && this.hass && this._marker(p.entity) !== p.marker) {
+      clearTimeout(this._setTimer);
+      this._setPending = null;
+    } else if (p?.sent && this.hass && !pendingLive(climateSummary(this.hass, p.entity), p, p.entity, Date.now())) this._setPending = null;
     // The drawer's week was read once per zone/mode and never again, so an
     // edit made in HA's native schedule editor or on another device (a
     // supported second editing surface, CONTRACT §4) never showed here until
@@ -1895,7 +1941,7 @@ export class MzcsCard extends LitElement {
     if (!prev || !schedId || this._schedBusy || (this._nsPending?.schedId === schedId && this._nsPending.days.size > 0)) return;
     if (prev.states[schedId] === this.hass.states[schedId]) return;
     const zone = this._zone();
-    if (zone && this._scheduleEntityId(zone) === schedId) queueMicrotask(() => void this._loadWeek(zone));
+    if (zone && this._scheduleEntityId(zone) === schedId) this._loadWeekAfterSave(zone);
   }
 
   protected shouldUpdate(changed: Map<string, unknown>): boolean {
@@ -1929,8 +1975,12 @@ export class MzcsCard extends LitElement {
     return this._renderNestLayout();
   }
 
-  /** `layout: nest`: gather what the renderer needs; it draws, this reads and writes. */
   private _renderNestLayout() {
+    return renderNest(this._nestCtx());
+  }
+
+  /** `layout: nest`: gather what the renderer needs; it draws, this reads and writes. */
+  private _nestCtx(): NestCtx {
     const hass = this.hass!;
     const cfg = this._config!;
     const zones = cfg.zones.filter((z) => z.entity?.startsWith('climate.'));
@@ -1950,7 +2000,7 @@ export class MzcsCard extends LitElement {
         if (this._roomOk(roomReading(hass, rs.entity, ref, { staleMs, lastSeenEntity: rs.last_seen }), ref)) canPick.add(rs.entity);
       }
     }
-    return renderNest({
+    return {
       hass,
       zones,
       zoneIndex: Math.max(0, zones.indexOf(zone)),
@@ -1969,7 +2019,10 @@ export class MzcsCard extends LitElement {
         const ref = reportReference(hass, sensorRefs(z));
         return sensors.map((rs) => {
           const r = roomReading(hass, rs.entity, ref, { staleMs, lastSeenEntity: rs.last_seen });
-          return { key: rs.entity, name: rs.name?.trim() || r.name, temp: r.temp, ageMs: r.ageMs };
+          const e = hass.states[rs.entity];
+          const raw = e?.last_reported ?? e?.last_updated;
+          const ageMs = r.ageMs ?? (r.stale && raw ? ref - Date.parse(raw) : undefined);
+          return { key: rs.entity, name: rs.name?.trim() || r.name, temp: r.temp, ageMs, stale: r.stale };
         });
       },
       set: (patch) => {
@@ -1978,7 +2031,10 @@ export class MzcsCard extends LitElement {
         if (patch.page !== undefined && patch.page !== 'schedule') {
           this._nsClose();
           this._schedTab = 'temp';
+          this._modeTab = new Map(); // the page opens on the live mode again
         }
+        if (patch.page === 'history') this._rtLoadedFor = undefined; // read the days afresh
+        if (patch.sheet || patch.page !== undefined) this._cmdError = undefined;
         this._nest = { ...this._nest, ...patch };
       },
       selectZone: (i) => {
@@ -1991,10 +2047,14 @@ export class MzcsCard extends LitElement {
           this._rtDaysOpen = new Set();
           this._rtDayErr = new Map();
           this._rtDayLoading = new Set();
+          this._rtLoadedFor = undefined; // a day read still under way is for the old zone
+          this._cmdError = undefined;
         }
       },
       openSetup: () => this._openSetup(),
       nudge: (d) => this._nestNudge(d),
+      run: (command) => this._run(command),
+      ...(this._cmdError ? { error: this._cmdError } : {}),
       prefix: this._prefix,
       ecoPreset: preset,
       fanDurations: cfg.features?.fan_timer ?? [],
@@ -2006,7 +2066,7 @@ export class MzcsCard extends LitElement {
       isDayOpen: (d) => this._rtDaysOpen.has(d),
       toggleDay: (z, d) => void this._openDay(z, d),
       renderDayDetail: (d) => this._renderDayDetail(d),
-    });
+    };
   }
 
   // ---- Schedule page: mode tabs and Temperature | Sensors tabs ----
@@ -2098,7 +2158,7 @@ export class MzcsCard extends LitElement {
       this._schedLoadedFor = schedId;
       this._schedWeek = undefined;
       this._clearSchedEdit();
-      queueMicrotask(() => void this._loadWeek(zone));
+      this._loadWeekAfterSave(zone);
     }
     const week = this._schedWeek;
     if (!week) return html`<p class="n-note">${this._schedError ?? 'Loading…'}</p>`;
@@ -2124,7 +2184,12 @@ export class MzcsCard extends LitElement {
       ${weekHasGaps(week) ? html`<p class="n-swarn">Off: no schedule in force (set in Home Assistant's own editor), so the card writes nothing then. Off periods stay off when you edit a day.</p>` : nothing}
       ${holiday ? html`<div class="n-starget">${target('rows', 'Schedule rows')}${target('holiday', 'Off-peak holiday rows')}</div>` : nothing}
       ${source && (holiday || this._offPeakState()?.active) ? html`<p class="n-swarn">${this._holidayExplain(zone, source)}</p>` : nothing}
-      ${this._schedError ? html`<p class="n-swarn err">Not saved: ${this._schedError}</p>` : nothing}
+      ${this._schedError
+        ? html`<p class="n-swarn err">Not saved: ${this._schedError}
+            ${this._nsPending?.schedId === schedId && this._nsPending.days.size
+              ? html`<button class="n-apply" @click=${() => this._nsFlush()}>Try again</button>`
+              : nothing}</p>`
+        : nothing}
       ${this._schedNotice ? html`<p class="n-swarn">${this._schedNotice}</p>` : nothing}
       ${renderNestSchedule({
         day,
@@ -2132,6 +2197,7 @@ export class MzcsCard extends LitElement {
         state: () => this._ns,
         lim: tempLimits(hass.states[zone.entity]?.attributes, this._units()),
         set: (patch) => (this._ns = { ...this._ns, ...patch }),
+        seed: () => this._addSeed(zone),
         edit: (d, blocks, now) => this._nsEdit(d, blocks, now),
         copyDay: (from) => {
           const name = from.charAt(0).toUpperCase() + from.slice(1);
@@ -2141,6 +2207,13 @@ export class MzcsCard extends LitElement {
         },
       })}
     </div>`;
+  }
+
+  /** What Add starts from on a day with no block: another day's block, else the starter one for this tab. */
+  private _addSeed(zone: ZoneConfig): ScheduleBlock | undefined {
+    const mode = this._viewMode(zone);
+    const other = ALL_DAYS.flatMap((d) => rangesToDayBlocksWithGaps((this._schedWeek?.[d] ?? []) as TimeRange[])).find((b) => !b.gap);
+    return other ?? (mode ? (defaultModeScheduleSet(mode, this._units()).sets as Record<string, ScheduleBlock[]>).all![0] : undefined);
   }
 
   /**
@@ -2158,12 +2231,12 @@ export class MzcsCard extends LitElement {
     return html`<div class="n-next">
       <span>${next ? `Next · ${fmtTime(next.time)} ${next.name}${t != null ? ` → ${t}°` : ''}` : 'No next block'}${viewMode && !viewIsLive ? ' (not running)' : ''}</span>
       ${this._renderOffPeakChip(zone)}
-      <button class="n-apply" .disabled=${this._schedBusy} @click=${() => this._applyNow(zone)}>Apply now</button>
+      <button class="n-apply" .disabled=${this._schedBusy} @click=${() => void this._applyNow(zone)}>Apply now</button>
     </div>`;
   }
 
   /** Apply now: forget the block marker so the zone's writer applies the block in force at once. */
-  private _applyNow(zone: ZoneConfig): void {
+  private async _applyNow(zone: ZoneConfig): Promise<void> {
     if (!this.hass) return;
     const marker = zoneEntityId('applied_block_marker', this._prefix, slugify(zone.name));
     // Under room control the room automation is the zone's only writer, not the engine.
@@ -2173,7 +2246,12 @@ export class MzcsCard extends LitElement {
       ? (Object.keys(states).find((id) => id.startsWith('automation.') && states[id]?.attributes.id === uid) ??
         automationEntityId(this._prefix, 'room_control', zone.name))
       : automationEntityId(this._prefix, 'engine');
-    void applyScheduleNow(this.hass, marker, writer);
+    this._schedNotice = undefined;
+    try {
+      await applyScheduleNow(this.hass, marker, writer);
+    } catch (e) {
+      this._schedNotice = `Apply now did not work: ${errorText(e)}`;
+    }
   }
 
   /** Off-peak day: what the zone follows today, and a tap to treat today as a normal day (or undo). */
@@ -2222,8 +2300,7 @@ export class MzcsCard extends LitElement {
   private _nsFlush(): void {
     clearTimeout(this._nsTimer);
     const pending = this._nsPending;
-    const fallback = this._schedWeek;
-    if (!pending || pending.days.size === 0 || !fallback || this._schedLoadedFor !== pending.schedId) return;
+    if (!pending || pending.days.size === 0 || this._schedLoadedFor !== pending.schedId) return;
     const { schedId, days } = pending;
     const batch = [...days];
     const name = this._schedName;
@@ -2234,17 +2311,29 @@ export class MzcsCard extends LitElement {
       const done = () => {
         for (const [d, blocks] of live) if (days.get(d) === blocks) days.delete(d);
       };
+      const failed = (e: unknown) => {
+        for (const [d] of live) this._nsFailed.add(d);
+        this._schedError = errorText(e);
+      };
       try {
-        const week = await this._commitSchedule(schedId, live.map(([d, blocks]) => [[d], blocks]), fallback, name);
+        const week = await this._commitSchedule(schedId, live.map(([d, blocks]) => [[d], blocks]), name);
         if (this._schedLoadedFor === schedId) this._schedWeek = week;
         done();
+        for (const [d] of live) this._nsFailed.delete(d);
+        if (this._nsFailed.size === 0) this._schedError = undefined;
         await this._syncHolidayFor(schedId);
       } catch (e) {
-        done(); // show what is really stored, with the reason
-        this._schedError = errorText(e);
+        // Unreadable: nothing was sent, so the edit stays on screen. Refused: show what is really stored.
+        if (!(e instanceof UnreadSchedule)) done();
+        failed(e);
       }
       this.requestUpdate();
     });
+  }
+
+  /** A save still running would make the read stale: wait for it. */
+  private _loadWeekAfterSave(zone: ZoneConfig): void {
+    void this._nsChain.then(() => this._loadWeek(zone));
   }
 
   private _nsClose(): void {
@@ -2273,7 +2362,10 @@ export class MzcsCard extends LitElement {
     }
     const d = this._rtDays;
     if (!d) return undefined;
-    return d.ok ? { rows: d.rows } : { rows: [], error: d.error };
+    if (!d.ok) return { rows: [], error: d.error };
+    // Today is still running: its bar follows the same live sensor as the line above it.
+    const live = Number(hass.states[zoneEntityId('runtime_today', this._prefix, slugify(zone.name))]?.state);
+    return { rows: d.rows.map((r) => ((r.end ?? r.day + 86_400_000) > Date.now() && Number.isFinite(live) ? { ...r, hours: live } : r)) };
   }
 
   /**
@@ -2322,9 +2414,12 @@ export class MzcsCard extends LitElement {
     if (s.setpoint != null) return this._nudge(delta);
     const sel = this._nest.sel;
     if (!sel || s.targetLow == null || s.targetHigh == null) return;
-    const low = sel === 'low' ? s.targetLow + delta : s.targetLow;
-    const high = sel === 'high' ? s.targetHigh + delta : s.targetHigh;
-    if (rc?.enabled) return rc.holds ? this._hold(rc, sel === 'low' ? 'h' : 'c', sel === 'low' ? low : high) : undefined;
+    const attrs = this.hass.states[zone.entity]?.attributes;
+    const moved = (v: number) => clampSetpoint(v + delta, v, attrs?.min_temp, attrs?.max_temp);
+    const low = sel === 'low' ? moved(s.targetLow) : s.targetLow;
+    const high = sel === 'high' ? moved(s.targetHigh) : s.targetHigh;
+    if (low === s.targetLow && high === s.targetHigh) return;
+    if (rc?.enabled) return rc.holds ? this._hold(zone, rc, sel === 'low' ? 'h' : 'c', sel === 'low' ? low : high) : undefined;
     if (high - low < roomLimits(this._units()).gap) return;
     this._queueSet(zone.entity, s.mode, { setpoint: null, targetLow: low, targetHigh: high });
   }
@@ -2687,9 +2782,12 @@ export class MzcsCard extends LitElement {
       // Token guard (QA-R C1-7): the zone/mode may have changed while this
       // fetch was in flight - never render another schedule's week here.
       if (this._schedLoadedFor !== schedId) return;
-      this._schedWeek = (cfg?.week as Week | undefined) ?? undefined;
-      this._schedName = cfg?.name ?? '';
-      this._schedError = cfg ? undefined : 'Could not load schedule config.';
+      // A failed re-read keeps what is on screen: every save reads the stored week again anyway.
+      if (cfg) {
+        this._schedWeek = cfg.week as Week;
+        this._schedName = cfg.name ?? '';
+      }
+      if (this._nsFailed.size === 0) this._schedError = this._schedWeek ? undefined : 'Could not load schedule config.';
       // Item 63: the holiday twin, for the next-block line on a holiday. Only
       // when it exists (off-peak installs after Apply) and the drawer is on
       // the mode's rows - editing the holiday rows loads them as the week.
@@ -2712,6 +2810,8 @@ export class MzcsCard extends LitElement {
   private _clearSchedEdit(): void {
     // A refusal notice refers to edits that no longer exist (QA 2026-09-05).
     this._schedNotice = undefined;
+    this._schedError = undefined;
+    this._nsFailed.clear();
   }
 
   /**
@@ -2722,17 +2822,18 @@ export class MzcsCard extends LitElement {
   private async _commitSchedule(
     schedId: string,
     sets: Array<[DayKey[], ScheduleBlock[]]>,
-    fallback: Week,
     fallbackName: string,
   ): Promise<Week> {
     const freshCfg = await fetchScheduleConfig(this.hass!, schedId);
-    let week = (freshCfg?.week as Week | undefined) ?? fallback;
+    // Never from the card's own copy: that would put other days back to old values.
+    if (!freshCfg) throw new UnreadSchedule('the stored schedule could not be read, so nothing was written.');
+    let week = freshCfg.week as Week;
     for (const [days, blocks] of sets) week = replaceSetBlocks(week, days, blocks);
     await updateScheduleWeek(
       this.hass!,
       schedId,
       week as unknown as Record<string, unknown>,
-      freshCfg?.name ?? fallbackName,
+      freshCfg.name ?? fallbackName,
     );
     return week;
   }
@@ -2786,6 +2887,8 @@ export class MzcsCard extends LitElement {
   @state() private _ns: NestSchedState = NEW_NEST_SCHED;
   /** Unsaved bubble edits, pinned to the schedule they were made on. */
   private _nsPending?: { schedId: string; days: Map<DayKey, ScheduleBlock[]> };
+  /** days whose last save failed; the error line stays until each is saved */
+  private _nsFailed = new Set<DayKey>();
   private _nsTimer?: ReturnType<typeof setTimeout>;
   /** The last +/- tap on a directly written thermostat, until the thermostat reports it. */
   private _setPending: PendingSet | null = null;
@@ -2881,6 +2984,8 @@ export class MzcsCard extends LitElement {
   @state() private _dpNonUniform = false;
   /** rows edited and not yet saved */
   private _dpDirty = false;
+  /** the stored days as last read, to notice a change made elsewhere */
+  private _dpStored?: string;
   @state() private _dpNotice?: string;
 
   private _dpEdit(rows: DaypartRow[]): void {
@@ -2914,18 +3019,16 @@ export class MzcsCard extends LitElement {
     this._dpDirty = false;
     try {
       const item = await this._fetchDaypartItem(slug);
-      const day = (d: string) => JSON.stringify(item[d] ?? []);
       // Backlog 61: a 00:00-x + y-24:00 pair of the same room loads as ONE
       // wrapping row (y -> x); every other range keeps its own end.
       const rows = dayRangesToRows((item.monday ?? []) as Array<Partial<DaypartRange>>);
       if (this._dpZone !== slug) return; // user moved on - discard
       this._dpRows = rows;
+      this._dpStored = storedDays(item);
       // QA finding 3: saving stamps these rows onto EVERY day. If the days
       // currently differ (edited in HA's own helper UI), say so before Save
       // silently flattens them.
-      this._dpNonUniform = ['tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'].some(
-        (d) => day(d) !== day('monday'),
-      );
+      this._dpNonUniform = daysDiffer(item);
     } catch (e) {
       if (this._dpZone === slug) this._dpError = errorText(e);
     }
@@ -2951,9 +3054,16 @@ export class MzcsCard extends LitElement {
     try {
       // Strict re-read: a save must never proceed from a state the storage
       // cannot currently confirm (same QA finding 1 rule as the load).
+      const schedId = zoneEntityId('sensor_schedule', this._prefix, slug); // before the wait: the config can change meanwhile
       const item = await this._fetchDaypartItem(slug);
-      const schedId = zoneEntityId('sensor_schedule', this._prefix, slug);
+      if (this._dpStored !== undefined && storedDays(item) !== this._dpStored) {
+        this._dpStored = storedDays(item);
+        this._dpNonUniform = daysDiffer(item);
+        this._dpError = 'This schedule was changed elsewhere since it was opened. Nothing was saved. Save again to replace it with the rows below.';
+        return;
+      }
       await updateScheduleWeek(this.hass, schedId, week, String(item.name ?? schedId.split('.')[1]!));
+      this._dpStored = await this._fetchDaypartItem(slug).then(storedDays, () => undefined);
       if (this._dpRows === saved) {
         this._dpNonUniform = false;
         this._dpDirty = false;

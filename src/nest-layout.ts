@@ -43,6 +43,7 @@ export interface NestRoom {
   name: string;
   temp: number | null;
   ageMs?: number;
+  stale?: boolean;
 }
 
 export interface NestState {
@@ -75,6 +76,9 @@ export interface NestCtx {
   selectZone: (i: number) => void;
   openSetup: () => void;
   nudge: (delta: number) => void;
+  /** send a command; a failure shows as `error` */
+  run: (command: Promise<unknown>) => Promise<void>;
+  error?: string;
   prefix: string;
   /** thermostat preset the Eco button toggles; null = Eco disabled in config */
   ecoPreset: string | null;
@@ -215,6 +219,7 @@ function zoneView(ctx: NestCtx): TemplateResult {
       </div>
       ${dial(ctx, zone, s, eco, rows)}
       <div class="n-using">${using}</div>
+      ${ctx.error ? html`<div class="n-note" role="alert">${ctx.error}</div>` : nothing}
       <div class="n-opline">${ctx.offPeak(zone)}</div>
       ${sensorList(ctx, rows)}
       ${bar(ctx, zone)}
@@ -278,36 +283,36 @@ function sheetView(ctx: NestCtx, zone: ZoneConfig): TemplateResult | typeof noth
   if (sheet === 'mode') {
     const cur = hass.states[zone.entity]?.state;
     const { main, extra } = modeSections(hvacModes(hass, zone.entity));
-    const opt = (m: string) => html`<button class="opt" @click=${() => { void setHvacMode(hass, zone.entity, m); close(); }}>${NEST_MODE_LABEL[m] ?? fanLabel(m)}${cur === m ? html`<span class="chk">✓</span>` : nothing}</button>`;
+    const opt = (m: string) => html`<button class="opt" @click=${() => { void ctx.run(setHvacMode(hass, zone.entity, m)); close(); }}>${NEST_MODE_LABEL[m] ?? fanLabel(m)}${cur === m ? html`<span class="chk">✓</span>` : nothing}</button>`;
     body = html`<h2>Set thermostat to:</h2>${main.map(opt)}${extra.length ? html`<div class="div"></div>${extra.map(opt)}` : nothing}`;
   } else if (sheet === 'eco' && ctx.ecoPreset) {
     const preset = ctx.ecoPreset;
     const on = ecoActive(hass, zone.entity, preset);
     if (on) {
-      body = html`<h2>Eco Temperatures are on for ${zone.name}.</h2><button class="opt go" @click=${() => { void setEco(hass, zone.entity, false, preset); close(); }}>Stop Eco</button>`;
+      body = html`<h2>Eco Temperatures are on for ${zone.name}.</h2><button class="opt go" @click=${() => { void ctx.run(setEco(hass, zone.entity, false, preset)); close(); }}>Stop Eco</button>`;
     } else {
       const others = ctx.zones.filter((z) => z !== zone && ecoAvailable(hass.states[z.entity]?.attributes, preset));
-      const all = () => { for (const z of [zone, ...others]) void setEco(hass, z.entity, true, preset); close(); };
+      const all = () => { for (const z of [zone, ...others]) void ctx.run(setEco(hass, z.entity, true, preset)); close(); };
       body = html`<h2>Start Eco Temperatures on all thermostats, or just this one?</h2>
-        <button class="opt" @click=${() => { void setEco(hass, zone.entity, true, preset); close(); }}>This one</button>
+        <button class="opt" @click=${() => { void ctx.run(setEco(hass, zone.entity, true, preset)); close(); }}>This one</button>
         ${others.length ? html`<button class="opt" @click=${all}>All thermostats</button>` : nothing}`;
     }
   } else if (sheet === 'fan') {
     const fk = fanKind(attrs, entityExists(hass, fanTimerId(ctx, zone)));
     if (fk === 'speed') {
       const cur = attrs?.fan_mode;
-      body = html`<h2>Fan speed:</h2>${fanSpeeds(attrs).map((f) => html`<button class="opt" @click=${() => { void hass.callService('climate', 'set_fan_mode', { entity_id: zone.entity, fan_mode: f }); close(); }}>${fanLabel(f)}${cur === f ? html`<span class="chk">✓</span>` : nothing}</button>`)}`;
+      body = html`<h2>Fan speed:</h2>${fanSpeeds(attrs).map((f) => html`<button class="opt" @click=${() => { void ctx.run(hass.callService('climate', 'set_fan_mode', { entity_id: zone.entity, fan_mode: f })); close(); }}>${fanLabel(f)}${cur === f ? html`<span class="chk">✓</span>` : nothing}</button>`)}`;
     } else if (fk === 'timer') {
       const left = fanMinutesLeft(ctx, zone);
       const timer = fanTimerId(ctx, zone);
       if (left > 0) {
         // The fan-off automation listens for timer.finished, so finish (not cancel) the timer to stop.
-        body = html`<h2>Fan is running. Remaining time: ${left} min</h2><button class="opt go" @click=${() => { void hass.callService('timer', 'finish', { entity_id: timer }); close(); }}>Stop</button>`;
+        body = html`<h2>Fan is running. Remaining time: ${left} min</h2><button class="opt go" @click=${() => { void ctx.run(hass.callService('timer', 'finish', { entity_id: timer })); close(); }}>Stop</button>`;
       } else {
         const durs = ctx.fanDurations.length ? [...new Set([...ctx.fanDurations, ...FAN_DEFAULT_DURATIONS])].sort((a, b) => a - b) : FAN_DEFAULT_DURATIONS;
         body = html`<h2>Run fan for the next:</h2>
           <div class="durs">${durs.map((d) => html`<button class=${ctx.state.fanDur === d ? 'on' : ''} @click=${() => ctx.set({ fanDur: d })}>${d < 60 ? `${d} min` : `${d / 60} hr`}</button>`)}</div>
-          <button class="opt go" @click=${() => { void startFanTimer(hass, zone.entity, timer, ctx.state.fanDur); close(); }}>Start</button>`;
+          <button class="opt go" @click=${() => { void ctx.run(startFanTimer(hass, zone.entity, timer, ctx.state.fanDur)); close(); }}>Start</button>`;
       }
     }
   }

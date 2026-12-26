@@ -45,6 +45,8 @@ export interface NestSchedCtx {
   /** a day's new block list; `now` saves at once instead of after a pause */
   edit: (day: DayKey, blocks: ScheduleBlock[], now?: boolean) => void;
   copyDay: (day: DayKey) => void;
+  /** what Add starts from on a day with no real block */
+  seed: () => ScheduleBlock | undefined;
 }
 
 const ROW_H = 46;
@@ -179,7 +181,7 @@ export function renderNestSchedule(ctx: NestSchedCtx): TemplateResult {
     stop(e);
     if (!adding) return ctx.set({ sel: null });
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const res = addBlock(ctx.day(day), ((e.clientX - r.left) / r.width) * 1440);
+    const res = addBlock(ctx.day(day), ((e.clientX - r.left) / r.width) * 1440, ctx.seed());
     if (!res) return;
     ctx.edit(day, res.blocks);
     ctx.set({ sel: { day, idx: res.idx }, adding: false });

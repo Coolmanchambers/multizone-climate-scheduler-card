@@ -47,8 +47,9 @@ function json<T>(raw: string | undefined): T {
  * null = Apply has not provisioned room control for this zone. Decided from what
  * exists in Home Assistant, not the card config: the automation keeps running
  * after the option is switched off, until the next Apply removes it.
+ * `pendingHold`: a hold just written that Home Assistant has not reported yet.
  */
-export function roomControl(hass: HassLike, prefix: string, zone: ZoneConfig, nowS = Date.now() / 1000): RoomControl | null {
+export function roomControl(hass: HassLike, prefix: string, zone: ZoneConfig, nowS = Date.now() / 1000, pendingHold?: string): RoomControl | null {
   const rooms = steeringRooms(zone.room_sensors);
   if (!zone.name) return null;
   const slug = slugify(zone.name);
@@ -57,7 +58,7 @@ export function roomControl(hass: HassLike, prefix: string, zone: ZoneConfig, no
   const selectId = zoneEntityId('target_room_select', prefix, slug);
   const holdId = zoneEntityId('room_hold', prefix, slug);
   const st = json<RoomState>(state.state);
-  const stored = json<RoomHold>(hass.states[holdId]?.state);
+  const stored = json<RoomHold>(pendingHold ?? hass.states[holdId]?.state);
   const hold = (stored.until ?? 0) > nowS ? stored : {};
   // k is "mode|target|[target|]room": what the last command was computed from.
   const parts = String(st.k ?? '').split('|');

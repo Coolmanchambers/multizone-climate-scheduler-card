@@ -14,6 +14,8 @@ export interface PendingSet {
   entity: string;
   /** the hvac mode the value was made for */
   mode: string;
+  /** the applied-block marker at the tap: a new block ends the value */
+  marker?: string;
   setpoint: number | null;
   targetLow: number | null;
   targetHigh: number | null;

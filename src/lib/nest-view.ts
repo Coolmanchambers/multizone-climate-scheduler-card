@@ -166,12 +166,13 @@ export interface SensorRow {
  */
 export function sensorRows(
   thermostat: { name: string; temp: number | null },
-  rooms: Array<{ key: string; name: string; temp: number | null; ageMs?: number }>,
+  rooms: Array<{ key: string; name: string; temp: number | null; ageMs?: number; stale?: boolean }>,
   usingKey: string,
 ): SensorRow[] {
   const rows: SensorRow[] = rooms.map((r) => {
     const chip = ageChip(r.ageMs);
-    return { key: r.key, name: r.name, temp: r.temp, chip, ...(r.ageMs !== undefined ? { ageMs: r.ageMs } : {}), stale: chip?.level === 'stale', inUse: false };
+    if (r.stale && chip) chip.level = 'stale';
+    return { key: r.key, name: r.name, temp: r.temp, chip, ...(r.ageMs !== undefined ? { ageMs: r.ageMs } : {}), stale: !!r.stale || chip?.level === 'stale', inUse: false };
   });
   const using = rows.find((r) => r.key === usingKey && !r.stale);
   if (using) using.inUse = true;

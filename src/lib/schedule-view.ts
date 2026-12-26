@@ -19,7 +19,8 @@ function dataOf(r: TimeRange): ScheduleBlock {
   return {
     time: r.from.slice(0, 5),
     name: d.block ?? '?',
-    mode: d.mode ?? 'cool',
+    // A row made in Home Assistant's own editor may have no mode: its temperatures say it.
+    mode: d.mode ?? (d.heat_temp == null ? 'cool' : d.cool_temp == null ? 'heat' : 'heat_cool'),
     cool_temp: d.cool_temp ?? null,
     heat_temp: d.heat_temp ?? null,
   };

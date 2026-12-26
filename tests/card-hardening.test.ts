@@ -99,7 +99,7 @@ describe('C2/C3: runtime drawer freshness and zone isolation', () => {
     const wu = bodyOf('protected willUpdate');
     expect(wu).toContain('(this._nsPending?.schedId === schedId && this._nsPending.days.size > 0)) return;');
     expect(wu).toContain('prev.states[schedId] === this.hass.states[schedId]) return;');
-    expect(wu).toMatch(/queueMicrotask\(\(\) => void this\._loadWeek\(zone\)\)/);
+    expect(wu).toContain('this._loadWeekAfterSave(zone)');
   });
 });
 
@@ -126,7 +126,7 @@ describe('C4/C7: block-name bound, setConfig resets', () => {
     // Under room control the number the card shows - and measures the rooms
     // against - is the TARGET, never the compensated command the thermostat got
     // (tests/room-card.test.ts covers the values; wiring pinned here).
-    expect(bodyOf('private _renderNestLayout')).toContain('summary: (z) => this._summary(z),');
+    expect(bodyOf('private _nestCtx')).toContain('summary: (z) => this._summary(z),');
     // A tap not yet reported shows only where the card writes the thermostat itself.
     expect(bodyOf('private _summary')).toContain('const s = shownSummary(climateSummary(this.hass!, zone.entity), rc);');
     expect(bodyOf('private _summary')).toContain('return rc?.enabled ? s : withPending(s, this._setPending, zone.entity, Date.now());');
@@ -144,7 +144,7 @@ describe('C4/C7: block-name bound, setConfig resets', () => {
     expect(chip).toContain('offPeak.active && holSource');
     expect(chip).toContain('`Off-peak · ${holLive || !holidayRowsInUse(holSource) ? holSource : HOLIDAY_DEFAULT}`');
     expect(chip).toContain('void this._toggleOffPeakPause(offPeak.paused);');
-    expect(bodyOf('private _renderNestLayout')).toContain('offPeak: (z) => this._renderOffPeakChip(z),');
+    expect(bodyOf('private _nestCtx')).toContain('offPeak: (z) => this._renderOffPeakChip(z),');
     expect(bodyOf('private _renderNextLine')).toContain('${this._renderOffPeakChip(zone)}');
   });
 
